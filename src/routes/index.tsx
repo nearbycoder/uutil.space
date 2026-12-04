@@ -20,6 +20,7 @@ import {
 	Check,
 	ChevronDown,
 	Clock3,
+	Coffee,
 	Command,
 	Copy,
 	Diff,
@@ -2255,6 +2256,17 @@ export function ToolingApp({
 					<SelectedToolComponent />
 				</UnixPanelLayoutContext.Provider>
 			</ToolSession>
+			<footer className="mt-8 text-center text-xs text-[color:var(--app-fg-soft)]">
+				<a
+					href="https://buymeacoffee.com/nearbycoder"
+					target="_blank"
+					rel="noreferrer"
+					className="inline-flex items-center gap-1.5 hover:text-[color:var(--app-fg)]"
+				>
+					<Coffee className="size-3.5" aria-hidden="true" />
+					Buy me a coffee
+				</a>
+			</footer>
 		</div>
 	);
 
