@@ -145,8 +145,8 @@ th{color:var(--ink3);font-weight:400}
 .diff{table-layout:fixed;font-size:.9em;border:1px solid var(--line);background:var(--panel)}
 .diff td{min-width:0;padding:.05em .8ch;border:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .diff .n{width:5.5ch;padding-right:1ch;text-align:right;color:var(--ink3);user-select:none}
-.diff [data-k=del]{background:#e62b4526}
-.diff [data-k=add]{background:#3fae5e24}
+.diff[data-view=unified] tr[data-k=del],.diff td[data-k=del]{background:#e62b4526}
+.diff[data-view=unified] tr[data-k=add],.diff td[data-k=add]{background:#3fae5e24}
 .diff :is(del,ins){text-decoration:none}
 .diff del{background:#e62b4566}
 .diff ins{background:#3fae5e59}
