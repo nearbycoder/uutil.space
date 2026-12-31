@@ -33,14 +33,16 @@ priv fn picture(g: encode.qr_grid.Grid) -> str {
     out
 }
 
-/// The page hands a picture over as `WIDTH HEIGHT BASE64`, one grey byte for each pixel.
-priv fn scan(file: str) -> Vec<encode.qr_read.Part> fails { kit.Fail } {
+/// The page hands a picture over as `WIDTH HEIGHT BASE64`, one grey byte for each pixel. A picture
+/// that was shrunk ends in the question that returns it at full size, for codes too small to survive.
+priv fn scan(file: str, env: kit.Env) -> Vec<encode.qr_read.Part> fails { kit.Fail } {
     let parts = encode.codec.split(file, ' ')
-    if parts.len() == 3 && parts[0].len() < 5 && parts[1].len() < 5 {
+    if parts.len() >= 3 && parts[0].len() < 5 && parts[1].len() < 5 {
         let w = std.num.parse_u64(parts[0]) ?? 0
         let h = std.num.parse_u64(parts[1]) ?? 0
         if encode.codec.atob(parts[2]) is .Some(luma) && w * h > 0 && luma.len() == w * h {
             if encode.qr_find.find(luma, w, h) is .Some(found) { return found.clone() }
+            if parts.len() == 4 { return scan(env.ask(parts[3])?, env)? }
             fail .Msg("No QR code detected in the image.")
         }
     }
@@ -78,7 +80,7 @@ priv fn words(parts: [encode.qr_read.Part], env: kit.Env) -> str fails { kit.Fai
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let file = i.get("file")
     if !file.is_empty() {
-        let out = kit.text(words(scan(file)?, i.env)?)
+        let out = kit.text(words(scan(file, i.env)?, i.env)?)
         out.set.push(("file", ""))
         return out
     }

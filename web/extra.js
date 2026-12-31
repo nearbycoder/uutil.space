@@ -7,7 +7,9 @@ const facts = {
 		return new Intl.DateTimeFormat(navigator.language, JSON.parse(s.slice(i + 1))).format(+s.slice(0, i));
 	},
 	/** `zone:NAME:FROM:TO`: UTC offsets of a time zone. */
-	zone: (s) => zone(...s.split(":")),
+	zone: (s) => zone(.../^(.*):(-?\d+):(-?\d+)$/s.exec(s).slice(1)),
+	/** `pixels:N`: the last chosen picture at full size, when a smaller copy was not enough. */
+	pixels: () => grey(picture, 1),
 	/** `text:METHOD:[…]`: full Unicode case mapping or normalization. */
 	text: (s) => {
 		const i = s.indexOf(":");
@@ -72,11 +74,11 @@ function zone(timeZone, first, last) {
 		return (d.setUTCHours(p.hour, p.minute, p.second) - ms) / 1000;
 	};
 	const label = (ms) => n.formatToParts(ms).find((p) => p.type === "timeZoneName").value.replaceAll(" ", "");
-	const start = Date.UTC(from, 0, 1) - 864e5 * 2;
+	const start = new Date(0).setUTCFullYear(from, 0, 1) - 864e5 * 2;
 	let at = start;
 	let cur = offset(at);
 	const out = [`-9000000000000000 ${cur} ${label(at)}`];
-	for (const end = Date.UTC(to + 1, 0, 3); at < end; at += 864e5 * 14) {
+	for (const end = new Date(0).setUTCFullYear(to + 1, 0, 3); at < end; at += 864e5 * 14) {
 		const next = offset(at + 864e5 * 14);
 		if (next === cur) continue;
 		let lo = at / 1000;
@@ -90,6 +92,27 @@ function zone(timeZone, first, last) {
 		out.push(`${hi * 1000} ${cur} ${label(hi * 1000)}`);
 	}
 	return out.join(";");
+}
+
+let picture;
+let pictures = 0;
+/** A picture drawn at `k` times its size, as `WIDTH HEIGHT BASE64` with one grey byte for each pixel. */
+function grey(img, k) {
+	const w = Math.max(1, Math.round(img.naturalWidth * k));
+	const h = Math.max(1, Math.round(img.naturalHeight * k));
+	const c = document.createElement("canvas");
+	c.width = w;
+	c.height = h;
+	const x = c.getContext("2d", { willReadFrequently: true });
+	x.fillStyle = "#fff";
+	x.fillRect(0, 0, w, h);
+	x.drawImage(img, 0, 0, w, h);
+	const d = x.getImageData(0, 0, w, h).data;
+	const g = new Uint8Array(w * h);
+	for (let i = 0, j = 0; i < d.length; i += 4) g[j++] = (d[i] * 54 + d[i + 1] * 183 + d[i + 2] * 19) >> 8;
+	let s = "";
+	for (let i = 0; i < g.length; i += 32768) s += String.fromCharCode(...g.subarray(i, i + 32768));
+	return `${w} ${h} ${btoa(s)}`;
 }
 
 export const readers = {
@@ -112,22 +135,15 @@ export const readers = {
 	async luma([file]) {
 		if (!file.type.startsWith("image/")) throw "Choose a recognized image file.";
 		if (file.size > 10485760) throw "QR images must be 10 MB or smaller.";
-		let bmp;
-		try { bmp = await createImageBitmap(file); } catch { throw "Could not decode uploaded image."; }
-		if (Math.max(bmp.width, bmp.height) > 4096) throw "QR images must be no larger than 4096 × 4096 pixels.";
-		const k = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
-		const w = Math.max(1, Math.round(bmp.width * k));
-		const h = Math.max(1, Math.round(bmp.height * k));
-		const c = document.createElement("canvas");
-		c.width = w;
-		c.height = h;
-		const x = c.getContext("2d", { willReadFrequently: true });
-		x.fillStyle = "#fff";
-		x.fillRect(0, 0, w, h);
-		x.drawImage(bmp, 0, 0, w, h);
-		const d = x.getImageData(0, 0, w, h).data;
-		let s = "";
-		for (let i = 0; i < d.length; i += 4) s += String.fromCharCode((d[i] * 54 + d[i + 1] * 183 + d[i + 2] * 19) >> 8);
-		return `${w} ${h} ${btoa(s)}`;
+		// An <img> also reads SVG, which createImageBitmap refuses.
+		const img = new Image();
+		img.src = URL.createObjectURL(file);
+		try { await img.decode(); } catch { throw "Could not decode uploaded image."; } finally { URL.revokeObjectURL(img.src); }
+		const side = Math.max(img.naturalWidth, img.naturalHeight);
+		if (!side) throw "Could not decode uploaded image.";
+		if (side > 4096) throw "QR images must be no larger than 4096 × 4096 pixels.";
+		if (side <= 1000) return grey(img, 1);
+		picture = img;
+		return `${grey(img, 1000 / side)} pixels:${++pictures}`;
 	},
 };

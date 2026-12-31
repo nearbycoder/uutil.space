@@ -2,7 +2,7 @@
 namespace net.entity
 
 pub fn spec() -> kit.Spec {
-    let area = net.form.area("in", net.form.Names { label: "&amp;", title: "Text / HTML" }, "<div class=\"title\">A & B</div>", 10)
+    let area = net.form.area("in", net.form.Names { label: "&", title: "Text / HTML" }, "<div class=\"title\">A & B</div>", 10)
     area.optional = true
     kit.Spec {
         fields: [move area],

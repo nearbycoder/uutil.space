@@ -15,17 +15,21 @@ let again = false;
 
 /* ---------- Storage ---------- */
 
-const load = () => {
-	try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
+/** The saved text, or nothing when the browser blocks storage. */
+const stored = () => {
+	try { return localStorage.getItem(KEY) || ""; } catch { return ""; }
 };
-const store = (data) => {
+const load = () => {
+	try { return JSON.parse(stored()) || {}; } catch { return {}; }
+};
+const store = (data, quiet) => {
 	try {
 		const raw = typeof data === "string" ? data : JSON.stringify(data);
 		if (raw.length > 2e6) throw 0;
 		localStorage.setItem(KEY, raw);
 		return true;
 	} catch {
-		toast("Browser storage is full or blocked. Export or delete saved items.");
+		if (!quiet) toast("Browser storage is full or blocked. Export or delete saved items.");
 		return false;
 	}
 };
@@ -85,10 +89,14 @@ const isBox = (f) => f.type === "checkbox";
 const read = (f) => (isBox(f) ? f.checked : f.value);
 function write(f, value) {
 	if (isBox(f)) f.checked = value === true || value === "true";
+	else if (f.tagName === "SELECT" && ![...f.options].some((o) => o.value === value)) return;
 	else f.value = value;
 	count(f);
 }
+/** The web font falls back letter by letter, which makes typing in long non-Latin text slow. */
+const plain = (el, text) => { el.style.fontFamily = text.length > 1e4 && /[^\0-\x7f]/.test(text) ? "monospace" : ""; };
 function count(f) {
+	if (f.tagName === "TEXTAREA") plain(f, f.value);
 	const o = document.getElementById(`c-${f.name}`);
 	if (o) o.textContent = f.type === "range" ? f.value : f.value ? `${f.value.length.toLocaleString()} characters` : "";
 	const picker = f.previousElementSibling;
@@ -100,16 +108,20 @@ function count(f) {
 }
 /** What presets, history and links hold: never a password or key. */
 const snapshot = () => fields().filter((f) => f.dataset.secret === undefined).map((f) => ({ label: f.dataset.label, kind: f.dataset.kind, value: read(f) }));
-const firstInput = () => fields().find((f) => f.dataset.kind === "input" && !isBox(f) && f.type !== "hidden");
+const firstInput = () => {
+	const all = fields().filter((f) => f.dataset.kind === "input" && !isBox(f) && f.type !== "hidden");
+	return all.find((f) => f.tagName === "TEXTAREA") || all[0];
+};
 
 /** Loads saved fields (matched by label and kind) or plain text into the current tool. */
 function fill({ fields: saved, text }) {
 	if (saved) {
 		const rest = [...saved];
 		for (const f of fields()) {
-			const i = rest.findIndex((v) => v.label === f.dataset.label && v.kind === f.dataset.kind);
+			const i = rest.findIndex((v) => v.label === f.dataset.label && v.kind === f.dataset.kind && (typeof v.value === "boolean") === isBox(f));
 			if (i >= 0) write(f, rest.splice(i, 1)[0].value);
 		}
+		if (rest.length === saved.length) return toast("None of the saved fields fit this tool, so nothing was loaded.");
 	}
 	if (text !== undefined) {
 		const f = firstInput();
@@ -135,7 +147,10 @@ const NO_LOAD = "This tool could not load. Check your connection and try again."
 /** Resolves once the form's WASM island is attached. */
 async function ready(form) {
 	const root = form.parentNode;
-	while (!window.__bwBoot) await new Promise((r) => setTimeout(r, 10));
+	for (let n = 0; !window.__bwBoot; n++) {
+		if (n > 1500) return toast(NO_LOAD);
+		await new Promise((r) => setTimeout(r, 10));
+	}
 	if (!root.dataset.bwHydrated && !(await window.__bwBoot(root))) toast(NO_LOAD);
 	return !!root.dataset.bwHydrated;
 }
@@ -166,6 +181,9 @@ function before(e) {
 	}
 	// A tool that asked for a fact runs again with the same clock and random bytes.
 	if (!again) {
+		// Large or numerous answers would slow down every later run.
+		const old = $$('input[name^="_?"]', form);
+		for (const i of old) if (old.length > 40 || i.value.length > 1e5) i.remove();
 		hidden(form, "_now", Date.now());
 		hidden(form, "_seed", hex(64));
 	}
@@ -173,7 +191,7 @@ function before(e) {
 	hidden(form, "_tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 	hidden(form, "_loc", navigator.language || "en-US");
 	if (form !== tool) {
-		hidden(form, "store", localStorage.getItem(KEY) || "");
+		hidden(form, "store", stored());
 		hidden(form, "tool", toolId);
 		hidden(form, "fields", JSON.stringify(snapshot()));
 		hidden(form, "origin", location.origin);
@@ -189,6 +207,7 @@ function after(e) {
 	const todo = JSON.parse(raw);
 	// The HTML parser drops NUL characters, so results mark them.
 	for (const n of $$("wbr", form.lastChild)) n.replaceWith("\0");
+	for (const n of $$("pre", form.lastChild)) plain(n, n.textContent);
 	// A chosen file is used once; the next click works on the other fields.
 	if (todo[0]?.[0] !== "need") for (const f of $$(".file input[name]", form)) f.value = "";
 	for (const [name, ...args] of todo) effects[name]?.(form, e.submitter, ...args);
@@ -203,34 +222,43 @@ async function restart(form) {
 	await ready(form);
 }
 
+/** Adds a finished run to the history, when the visitor turned it on. Failed runs count too. */
+function remember(button) {
+	delete tool.lastChild.dataset.stale;
+	const s = load();
+	if (tool.dataset.live || !s.historyEnabled) return;
+	const entry = { id: hex(16), name: (button || $("button[name=_a]", tool))?.textContent || "Run tool", toolId, created: Date.now(), fields: snapshot() };
+	if (entry.fields.some((f) => f.value.length > 1e5) || JSON.stringify(entry).length > 4e5) toast("This input is too large to keep in history.");
+	else store({ ...s, history: [entry, ...list(s.history)].slice(0, 50) });
+}
+
 const effects = {
-	fail: (form) => { delete form.lastChild.dataset.stale; },
+	fail: (form, button) => { if (form === tool) remember(button); },
 	done(form, button) {
 		if (form !== tool) return;
-		delete tool.lastChild.dataset.stale;
+		remember(button);
 		if (tool.dataset.live) return;
-		const s = load();
-		if (s.historyEnabled) {
-			const entry = { id: hex(16), name: (button || $("button[name=_a]", tool))?.textContent || "Run tool", toolId, created: Date.now(), fields: snapshot() };
-			if (JSON.stringify(entry).length < 4e5) store({ ...s, history: [entry, ...list(s.history)].slice(0, 50) });
-			else toast("This input is too large to keep in history.");
-		}
 		const top = form.lastChild.getBoundingClientRect().top;
 		if (top > innerHeight - 180 || top < 0) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 	},
 	async need(form, button, what) {
-		if (!answers.has(what)) {
+		let a = answers.get(what);
+		if (a === undefined) {
 			const m = await extra().catch(() => {});
 			if (!m) return toast(NO_LOAD);
-			answers.set(what, m.answer(what));
+			a = m.answer(what);
+			if (answers.size > 200) answers.clear();
+			if (a.length < 1e5) answers.set(what, a);
 		}
-		hidden(form, `_?${what}`, answers.get(what));
+		hidden(form, `_?${what}`, a);
 		again = true;
 		press(form, button);
 	},
 	set: (form, _b, key, value) => write(form.elements[key], value),
-	shell() {
+	shell(_f, button) {
 		for (const t of $$("time[data-ms]", shell)) t.textContent = new Date(+t.dataset.ms).toLocaleString();
+		// The panel was redrawn; keep the keyboard where it was.
+		if (button && !shell.contains(document.activeElement)) ($$("button[name=_a]", shell).find((b) => b.value === button.value) || $(".result :is(input:not([type=hidden]),button,a)", shell))?.focus();
 	},
 	store: (_f, _b, raw) => { if (store(raw)) paintStar(); },
 	toast: (_f, _b, text) => toast(text),
@@ -401,7 +429,7 @@ addEventListener("keydown", (e) => {
 		e.preventDefault();
 		open("find");
 	} else if (shell.open && /^(find|send)$/.test(shell.dataset.view)) {
-		const items = $$(".hits a,.hits button", shell);
+		const items = $$(".hits a,.hits>button", shell);
 		const at = items.indexOf(document.activeElement);
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
@@ -438,7 +466,10 @@ function recipe() {
 function start() {
 	const s = load();
 	if (s.historyEnabled) s.history = list(s.history).filter((r) => Date.now() - r?.created < (s.retention || 7) * 864e5);
+	const q = new URLSearchParams(location.search);
 	if (!tool) {
+		// Links from before the tools had their own pages.
+		if (location.pathname === "/" && ["input", "inputs", "action"].some((k) => q.has(k))) return location.replace(`/tools/unix-time-converter${location.search}${location.hash}`);
 		// The home page offers recent and favourite tools by reusing its own links.
 		const ids = [...new Set([...list(s.favorites), ...list(s.recent)])].slice(0, 12);
 		const links = ids.map((id) => $(`.bin a[href="/tools/${CSS.escape(id)}"]`)?.closest("li").cloneNode(true)).filter(Boolean);
@@ -448,20 +479,19 @@ function start() {
 		}
 		return recipe();
 	}
-	store({ ...s, recent: [toolId, ...list(s.recent).filter((x) => x !== toolId)].slice(0, 12) });
+	store({ ...s, recent: [toolId, ...list(s.recent).filter((x) => x !== toolId)].slice(0, 12) }, true);
 	paintStar();
 	for (const f of fields()) count(f);
 
-	const q = new URLSearchParams(location.search);
 	const inputs = ["input", "input2", "input3", "input4", "input5", "input6"].filter((k) => q.has(k)).map((k) => q.get(k));
 	if (!inputs.length && q.has("inputs")) {
 		try { inputs.push(...list(JSON.parse(q.get("inputs"))).filter((v) => typeof v === "string")); } catch {}
 	}
 	const slots = fields().filter((f) => /^(TEXTAREA|INPUT)$/.test(f.tagName) && !/^(checkbox|hidden|range)$/.test(f.type));
 	inputs.forEach((v, i) => { if (slots[i]) write(slots[i], v); });
-	const name = q.get("action")?.trim().toLowerCase().replace(/\s+/g, " ");
+	const name = q.get("action")?.trim().toLowerCase().replace(/\s+/g, " ").replace(/^run-tool$/, "run tool");
 	const auto = q.get("autorun") ?? q.get("run");
-	const wanted = auto === null ? inputs.length || name : !/^(0|false|no|off)$/i.test(auto.trim());
+	const wanted = auto === null ? inputs.length : !/^(0|false|no|off)$/i.test(auto.trim());
 
 	let pending;
 	try {

@@ -174,7 +174,9 @@ dialog:is([data-view=find],[data-view=send]) input[name=q],dialog[data-view=past
 :is(.item,dialog .bar) button:hover{color:var(--ink)}
 .acts [aria-pressed]{color:var(--ink3)}
 .acts [aria-pressed=true]{color:var(--redtext)}
-.hits a,.hits button{display:block;width:100%;padding:.45em .9em;color:var(--ink3);border-left:2px solid transparent}
+.head,.hits>div{display:flex;align-items:baseline;gap:1.5ch}
+.head h3{margin-right:auto}
+.hits a,.hits>button{display:block;width:100%;padding:.45em .9em;color:var(--ink3);border-left:2px solid transparent}
 .hits b{font-weight:400;color:var(--ink);margin-right:1.5ch}
 .hits :is(a,button):is(:hover,:focus){outline:0;background:var(--panel);border-color:var(--red)}
 .hits :is(a,button):is(:hover,:focus) b{color:var(--redtext)}

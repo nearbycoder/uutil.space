@@ -57,10 +57,28 @@ priv fn link(mut h: str, t: Tool) {
     kit.put(mut h, "</a>")
 }
 
-priv fn group(mut h: str, title: str, all: [Tool], list: [str]) {
+priv fn favorites(mut h: str, all: [Tool], list: [str]) {
     if list.is_empty() { return }
-    tag(mut h, "h3", title)
+    tag(mut h, "h3", "Favorites")
     kit.put(mut h, "<div class=hits>")
+    for id in list {
+        for t in all {
+            if t.id != id { continue }
+            kit.put(mut h, "<div>")
+            link(mut h, t)
+            kit.put(mut h, "<button name=_a value=\"unstar:${t.id}\" aria-label=\"Remove ")
+            kit.esc(mut h, t.name)
+            kit.put(mut h, " from favorites\">remove</button></div>")
+        }
+    }
+    kit.put(mut h, "</div>")
+}
+
+priv fn recent(mut h: str, all: [Tool], list: [str]) {
+    if list.is_empty() { return }
+    kit.put(mut h, "<div class=head><h3>Recent</h3>")
+    button(mut h, "", "forget", "clear recent tools")
+    kit.put(mut h, "</div><div class=hits>")
     for id in list { for t in all { if t.id == id { link(mut h, t) } } }
     kit.put(mut h, "</div>")
 }
@@ -71,8 +89,8 @@ priv fn find(i: kit.Input, s: Store) -> str {
     let q = i.get("q")
     let all = tools()
     if q.trim().is_empty() {
-        group(mut h, "Favorites", all, s.favorites)
-        group(mut h, "Recent", all, s.recent)
+        favorites(mut h, all, s.favorites)
+        recent(mut h, all, s.recent)
         tag(mut h, "h3", "All tools")
     }
     let hits = search(move all, q)
@@ -218,9 +236,10 @@ priv fn position(runs: [Run], id: str) -> Option<u64> {
 /// The current tool's fields as the page sent them.
 @inline(never)
 priv fn snapshot(i: kit.Input) -> Vec<kit.Json> fails { kit.Fail } {
-    let json = kit.parse_json(i.get("fields"))?
-    match fields(json) {
-        .Some(list) => pick(move list, i.on("include")),
+    let .Arr(all) = kit.parse_json(i.get("fields"))? else { return [] }
+    // Settings can be saved even when what was typed is too large.
+    match fields(.Arr(pick(move all, i.on("include")))) {
+        .Some(list) => move list,
         .None => fail .Msg("This input is too large to save. Leave it out, or use a smaller sample."),
     }
 }
@@ -252,6 +271,8 @@ priv fn act(i: kit.Input, verb: str, id: str, view: str, mut s: Store, mut p: Pa
     } else if verb == "on" { s.keeps = true }
     else if verb == "off" { s.keeps = false; s.history = [] }
     else if verb == "wipe" { s.history = [] }
+    else if verb == "forget" { s.recent = [] }
+    else if verb == "unstar" { s.favorites = [x for x in move std.mem.take(mut s.favorites) if x != id] }
     else if verb == "days" { s.days = std.num.parse_u64(id) ?? 7 }
     else if verb == "tear" { s.pads = tear(std.mem.take(mut s.pads), id) }
     else { changed = false }
