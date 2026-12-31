@@ -79,8 +79,12 @@ pub fn answer(tools: Tools, input: kit.Input) -> (str, str) {
 
 pub fn on_submit(tools: Tools, s: State, payload: [u8], mut arena: web.slots.Arena<Msg>) {
     let (html, fx) = answer(tools, to_input(parse_form(payload)))
+    patch(s, html, fx, mut arena)
+}
+
+/// Shows `html` (already escaped by its builder) and hands `fx` to the page script.
+pub fn patch(s: State, html: str, fx: str, mut arena: web.slots.Arena<Msg>) {
     if !html.is_empty() {
-        // `html` is built by `draw`, which escapes all tool text.
         arena.ops.set_prop_str(s.inst.el(web.slots.ElementSlot.from_offset(3)), "innerHTML", html)
     }
     s.inst.set_text(web.slots.TextSlot.from_offset(2), fx, mut arena.ops)

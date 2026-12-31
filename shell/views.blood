@@ -1,0 +1,332 @@
+/// One submit in, one view out. Values arrive as form fields; `view` picks the panel and `_a` the action.
+namespace shell
+
+/// `fx` holds the page effects as JSON: a list of lists of strings.
+pub struct Page { pub html: str = "", pub fx: str = "[[\"shell\"]" }
+
+/// Asks the page script to do something. Unused arguments are empty.
+@inline(never)
+priv fn tell(mut p: Page, name: str, a: str, b: str = "") {
+    kit.put(mut p.fx, ",[")
+    kit.push_json_str(mut p.fx, name)
+    kit.put(mut p.fx, ",")
+    kit.push_json_str(mut p.fx, a)
+    kit.put(mut p.fx, ",")
+    kit.push_json_str(mut p.fx, b)
+    kit.put(mut p.fx, "]")
+}
+
+priv fn tag(mut h: str, name: str, text: str) {
+    kit.put(mut h, "<$name>")
+    kit.esc(mut h, text)
+    kit.put(mut h, "</$name>")
+}
+
+priv fn note(mut h: str, text: str) {
+    kit.put(mut h, "<p class=note>")
+    kit.esc(mut h, text)
+    kit.put(mut h, "</p>")
+}
+
+/// A submit button. `verb` carries an optional `:id`.
+priv fn button(mut h: str, class: str, verb: str, label: str) {
+    kit.put(mut h, "<button name=_a class=\"$class\" value=\"")
+    kit.esc(mut h, verb)
+    kit.put(mut h, "\">")
+    kit.esc(mut h, label)
+    kit.put(mut h, "</button>")
+}
+
+priv fn check(mut h: str, name: str, on: bool, label: str) {
+    kit.put(mut h, "<label class=check><input type=checkbox value=true data-quiet name=$name")
+    if on { kit.put(mut h, " checked") }
+    kit.put(mut h, ">")
+    kit.esc(mut h, label)
+    kit.put(mut h, "</label>")
+}
+
+priv fn name_of(all: [Tool], id: str) -> str {
+    for t in all { if t.id == id { return t.name.clone() } }
+    ""
+}
+
+priv fn link(mut h: str, t: Tool) {
+    kit.put(mut h, "<a href=\"/tools/${t.id}\">")
+    tag(mut h, "b", t.name)
+    kit.esc(mut h, t.summary)
+    kit.put(mut h, "</a>")
+}
+
+priv fn group(mut h: str, title: str, all: [Tool], list: [str]) {
+    if list.is_empty() { return }
+    tag(mut h, "h3", title)
+    kit.put(mut h, "<div class=hits>")
+    for id in list { for t in all { if t.id == id { link(mut h, t) } } }
+    kit.put(mut h, "</div>")
+}
+
+@inline(never)
+priv fn find(i: kit.Input, s: Store) -> str {
+    let h = ""
+    let q = i.get("q")
+    let all = tools()
+    if q.trim().is_empty() {
+        group(mut h, "Favorites", all, s.favorites)
+        group(mut h, "Recent", all, s.recent)
+        tag(mut h, "h3", "All tools")
+    }
+    let hits = search(move all, q)
+    if hits.is_empty() { note(mut h, "No tool matches “$q”. Try a shorter word, or paste your text and let it guess."); return h }
+    kit.put(mut h, "<div class=hits>")
+    for t in hits { link(mut h, t) }
+    kit.put(mut h, "</div>")
+    h
+}
+
+@inline(never)
+priv fn paste(i: kit.Input) -> str {
+    let h = ""
+    let all = tools()
+    let found = detect(i.get("x"))
+    kit.put(mut h, "<div class=acts><button type=button class=ghost data-do=paste>Paste from clipboard</button></div>")
+    if found.is_empty() { note(mut h, "Paste anything above. It is checked on your device and never run."); return h }
+    kit.put(mut h, "<div class=hits>")
+    for f in found {
+        kit.put(mut h, "<button name=_a value=\"open:${f.0}\">")
+        tag(mut h, "b", name_of(all, f.0))
+        kit.esc(mut h, f.1)
+        kit.put(mut h, "</button>")
+    }
+    kit.put(mut h, "</div>")
+    h
+}
+
+@inline(never)
+priv fn send(i: kit.Input) -> str {
+    let h = ""
+    note(mut h, "Sends ${kit.grouped(kit.js_len(i.get("extra")))} characters to the first text input of a tool. Nothing runs by itself.")
+    kit.put(mut h, "<div class=hits>")
+    for t in search(tools(), i.get("q")) {
+        kit.put(mut h, "<button name=_a value=\"send:${t.id}\">")
+        tag(mut h, "b", t.name)
+        kit.esc(mut h, t.summary)
+        kit.put(mut h, "</button>")
+    }
+    kit.put(mut h, "</div>")
+    h
+}
+
+/// Saved presets or history entries.
+priv fn list(mut h: str, all: [Tool], runs: [Run], tool: str) {
+    let n: u64 = 0
+    for r in runs {
+        if !tool.is_empty() && r.tool != tool { continue }
+        n += 1
+        kit.put(mut h, "<div class=item><p>")
+        kit.esc(mut h, r.name)
+        kit.put(mut h, "<br><small>")
+        kit.esc(mut h, name_of(all, r.tool))
+        kit.put(mut h, " · <time data-ms=${kit.num(r.created)}></time></small></p>")
+        button(mut h, "link", "load:${r.id}", "load")
+        button(mut h, "", "export:${r.id}", "export")
+        button(mut h, "", "drop:${r.id}", "delete")
+        kit.put(mut h, "</div>")
+    }
+    if n == 0 { note(mut h, "Nothing saved yet.") }
+}
+
+@inline(never)
+priv fn presets(i: kit.Input, s: Store) -> str {
+    let h = ""
+    let tool = i.get("tool")
+    if tool.is_empty() {
+        note(mut h, "Open a tool to save its settings as a preset. All saved presets are listed here.")
+    } else {
+        note(mut h, "Saves this tool's settings in this browser. What you typed is left out unless you include it. Up to 50 presets.")
+        kit.put(mut h, "<input name=name data-quiet maxlength=100 placeholder=\"Preset name\" aria-label=\"Preset name\">")
+        check(mut h, "include", false, "Also save my input (it may hold private data)")
+        kit.put(mut h, "<div class=acts>")
+        button(mut h, "stamp", "save", "Save preset")
+        kit.put(mut h, "</div>")
+    }
+    list(mut h, tools(), s.presets, tool)
+    h
+}
+
+@inline(never)
+priv fn history(s: Store) -> str {
+    let h = ""
+    note(mut h, "Off by default. When it is on, what you type into a tool is saved in this browser each time you run it, secrets included. Results are not saved. Turning it off deletes every entry.")
+    kit.put(mut h, "<div class=acts>")
+    button(mut h, if s.keeps { "ghost" } else { "stamp" }, if s.keeps { "off" } else { "on" }, if s.keeps { "Turn off and delete" } else { "Turn history on" })
+    for d in [1u64, 7, 30] {
+        kit.put(mut h, "<button name=_a value=\"days:$d\" aria-pressed=${s.days == d}>$d ${if d == 1 { "day" } else { "days" }}</button>")
+    }
+    if !s.history.is_empty() { button(mut h, "", "wipe", "clear all") }
+    kit.put(mut h, "</div>")
+    if s.keeps { list(mut h, tools(), s.history, "") }
+    h
+}
+
+priv fn pads(s: Store, id: str, name: str, text: str, tool: str) -> str {
+    let h = ""
+    note(mut h, "Snippets kept in this browser. Do not store passwords or keys here.")
+    kit.put(mut h, "<input type=hidden name=pad value=\"")
+    kit.esc(mut h, id)
+    kit.put(mut h, "\"><input name=name data-quiet maxlength=100 placeholder=\"Snippet name\" aria-label=\"Snippet name\" value=\"")
+    kit.esc(mut h, name)
+    kit.put(mut h, "\"><textarea name=text data-quiet rows=7 maxlength=100000 placeholder=\"Snippet text\" aria-label=\"Snippet text\">\n")
+    kit.esc(mut h, text)
+    kit.put(mut h, "</textarea><div class=acts>")
+    button(mut h, "stamp", "pad", "Save snippet")
+    if !tool.is_empty() { button(mut h, "ghost", "use", "Use in this tool") }
+    button(mut h, "", "file", "download")
+    button(mut h, "", "new", "new")
+    kit.put(mut h, "</div>")
+    for p in s.pads {
+        kit.put(mut h, "<div class=item>")
+        tag(mut h, "p", p.name)
+        button(mut h, "link", "edit:${p.id}", "edit")
+        button(mut h, "", "tear:${p.id}", "delete")
+        kit.put(mut h, "</div>")
+    }
+    h
+}
+
+@inline(never)
+priv fn share(i: kit.Input, url: str) -> str {
+    let h = ""
+    if i.get("tool").is_empty() { note(mut h, "Open a tool first. Then you can share it with its settings filled in."); return h }
+    note(mut h, "Makes a link that opens this tool with your settings filled in. What you typed is left out unless you include it. Anyone with the link can read what is in it. Nothing is uploaded.")
+    check(mut h, "include", i.on("include"), "Include my input (check it for secrets first)")
+    kit.put(mut h, "<div class=acts>")
+    button(mut h, "stamp", "link", "Copy link")
+    kit.put(mut h, "</div>")
+    if !url.is_empty() {
+        kit.put(mut h, "<textarea readonly rows=4 aria-label=\"Link\">\n")
+        kit.esc(mut h, url)
+        kit.put(mut h, "</textarea>")
+    }
+    h
+}
+
+priv fn position(runs: [Run], id: str) -> Option<u64> {
+    for n in 0..runs.len() { if runs[n].id == id { return .Some(n) } }
+    .None
+}
+
+/// The current tool's fields as the page sent them.
+@inline(never)
+priv fn snapshot(i: kit.Input) -> Vec<kit.Json> fails { kit.Fail } {
+    let json = kit.parse_json(i.get("fields"))?
+    match fields(json) {
+        .Some(list) => pick(move list, i.on("include")),
+        .None => fail .Msg("This input is too large to save. Leave it out, or use a smaller sample."),
+    }
+}
+
+/// A fresh random id: 32 of the seed's hex digits.
+priv fn id_of(i: kit.Input) -> str { clip(std.text.to_hex(i.env.seed), 32) }
+
+priv fn without(move runs: Vec<Run>, id: str) -> Vec<Run> { [r for r in move runs if r.id != id] }
+
+priv fn tear(move pads: Vec<Pad>, id: str) -> Vec<Pad> { [p for p in move pads if p.id != id] }
+
+@inline(never)
+priv fn act(i: kit.Input, verb: str, id: str, view: str, mut s: Store, mut p: Page) fails { kit.Fail } {
+    let changed = true
+    let tool = i.get("tool")
+    let saved = view == "history"
+    if verb == "save" {
+        let list = snapshot(i)?
+        if list.is_empty() { fail .Msg("This tool has no settings to save. Include your input to save that instead.") }
+        let name = i.get("name").trim().clone()
+        if name.is_empty() { name = "Untitled preset" }
+        let next: Vec<Run> = [Run { id: id_of(i), name: clip(name, 100), tool: tool.clone(), fields: move list, created: i.env.now_ms.to_f64() }]
+        for r in move std.mem.take(mut s.presets) { if next.len() < 50 { next.push(move r) } }
+        s.presets = move next
+        tell(mut p, "toast", "Preset saved on this device.")
+    } else if verb == "drop" {
+        if saved { s.history = without(std.mem.take(mut s.history), id) }
+        else { s.presets = without(std.mem.take(mut s.presets), id) }
+    } else if verb == "on" { s.keeps = true }
+    else if verb == "off" { s.keeps = false; s.history = [] }
+    else if verb == "wipe" { s.history = [] }
+    else if verb == "days" { s.days = std.num.parse_u64(id) ?? 7 }
+    else if verb == "tear" { s.pads = tear(std.mem.take(mut s.pads), id) }
+    else { changed = false }
+    if changed { tell(mut p, "store", s.write()); return }
+
+    if verb == "load" || verb == "export" {
+        let runs = if saved { std.mem.take(mut s.history) } else { std.mem.take(mut s.presets) }
+        let .Some(n) = position(runs, id) else { fail .Msg("This item is gone. Another tab may have deleted it.") }
+        if verb == "export" { tell(mut p, "save", "uutil-preset.json", kit.print(runs[n].json())) }
+        else { tell(mut p, "fill", runs[n].tool.clone(), kit.json_text(.Arr(runs[n].fields.clone()), "")) }
+        if saved { s.history = move runs } else { s.presets = move runs }
+    } else if verb == "open" { tell(mut p, "text", id.clone(), i.get("x")) }
+    else if verb == "send" { tell(mut p, "text", id.clone(), i.get("extra")) }
+    else if verb == "use" { tell(mut p, "text", tool.clone(), i.get("text")) }
+    else if verb == "file" { tell(mut p, "save", "scratchpad.txt", i.get("text")) }
+}
+
+@inline(never)
+priv fn draw_pads(i: kit.Input, verb: str, id: str, mut s: Store, mut p: Page) fails { kit.Fail } {
+    let tool = i.get("tool")
+    if verb == "edit" {
+        for x in s.pads { if x.id == id { p.html = pads(s, x.id, x.name, x.text, tool); return } }
+    }
+    if verb == "pad" {
+        let name = i.get("name").trim().clone()
+        let text = i.get("text")
+        if name.is_empty() || text.is_empty() { fail .Msg("Give the snippet a name and some text.") }
+        let key = i.get("pad")
+        if key.is_empty() { key = id_of(i) }
+        let next: Vec<Pad> = [Pad { id: key.clone(), name: clip(name, 100), text: clip(text, MAX_TEXT) }]
+        for x in move tear(std.mem.take(mut s.pads), key) { if next.len() < 50 { next.push(move x) } }
+        s.pads = move next
+        tell(mut p, "store", s.write())
+        tell(mut p, "toast", "Snippet saved.")
+        p.html = pads(s, key, name, text, tool)
+        return
+    }
+    let fresh = verb.is_empty() || verb == "new"
+    p.html = if fresh { pads(s, "", "", "", tool) } else { pads(s, i.get("pad"), i.get("name"), i.get("text"), tool) }
+}
+
+/// Draws the asked view after carrying out its action.
+pub fn respond(i: kit.Input, action: str) -> Page {
+    let p = Page {}
+    let s = read(i.get("store"), i.env.now_ms)
+    let view = i.get("view")
+    let cut = std.text.find(action, ":") catch { _ => action.len() }
+    let verb = action[0..cut].clone()
+    let id = if cut < action.len() { action[cut + 1..action.len()].clone() } else { "" }
+    let url = ""
+    let problem = try {
+        act(i, verb, id, view, mut s, mut p)?
+        if verb == "link" {
+            url = recipe(i.get("origin"), i.get("tool"), snapshot(i)?)?
+            tell(mut p, "copy", url.clone())
+        }
+        if view == "pads" { draw_pads(i, verb, id, mut s, mut p)? }
+        ""
+    } catch {
+        kit.Fail.Msg(m) => move m,
+        kit.Fail.Need(_) => "",
+    }
+    if !problem.is_empty() { tell(mut p, "toast", problem) }
+    if p.html.is_empty() {
+        p.html = match view {
+            "paste" => paste(i),
+            "send" => send(i),
+            "presets" => presets(i, s),
+            "history" => history(s),
+            "pads" => pads(s, i.get("pad"), i.get("name"), i.get("text"), i.get("tool")),
+            "share" => share(i, url),
+            "offline" => { tell(mut p, "offline", ""); "<div id=offline></div>" },
+            _ => find(i, s),
+        }
+    }
+    kit.put(mut p.fx, "]")
+    p
+}

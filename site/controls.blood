@@ -36,7 +36,7 @@ priv fn control(mut h: str, f: kit.Field) {
         .Area { rows } => {
             h.push("<textarea rows=$rows")
             common(mut h, f)
-            h.push(" data-count=\"c-${f.key}\" autocomplete=off autocapitalize=off spellcheck=false>\n")
+            h.push(" autocomplete=off autocapitalize=off spellcheck=false>\n")
             kit.esc(mut h, f.value)
             h.push("</textarea>")
         },

@@ -1,0 +1,133 @@
+/// The production server. It reads dist/ once at startup and answers every request from memory,
+/// with the compressed copies the build already made. A request path is only ever a lookup key,
+/// so no request can reach the file system.
+namespace server
+
+pub struct File { pub kind: str, pub etag: str, pub cache: str, pub raw: Vec<u8>, pub br: Vec<u8>, pub gz: Vec<u8> }
+
+priv const CSP: str = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://tic.nrby.xyz https://app.bloodhog.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://tic.nrby.xyz https://app.bloodhog.com; frame-src 'self' blob: data:; worker-src 'self'"
+
+priv fn mime(path: str) -> str {
+    for m in [
+        (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"),
+        (".json", "application/json; charset=utf-8"), (".svg", "image/svg+xml"), (".png", "image/png"), (".ico", "image/x-icon"),
+        (".woff2", "font/woff2"), (".txt", "text/plain; charset=utf-8"), (".xml", "application/xml; charset=utf-8"),
+        (".md", "text/markdown; charset=utf-8"),
+    ] {
+        if path.ends_with(m.0) { return m.1.clone() }
+    }
+    "application/octet-stream"
+}
+
+/// The URL a built file answers to: `tools/x/index.html` is `/tools/x`.
+pub fn url_of(rel: str) -> str {
+    if rel == "index.html" { return "/" }
+    if rel.ends_with("/index.html") { return "/${rel[0..rel.len() - 11]}" }
+    "/$rel"
+}
+
+priv fn side(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] } }
+
+/// Adds every file below `dir` to `out`.
+pub fn load(root: str, dir: str, mut out: std.Map<str, File>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(if dir.is_empty() { root } else { "$root/$dir" })? {
+        let rel = if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }
+        let path = "$root/$rel"
+        if e.kind == .Dir { load(root, rel, mut out)?; continue }
+        if e.name.starts_with(".") || rel.ends_with(".br") || rel.ends_with(".gz") || rel == "build-manifest.json" { continue }
+        let raw = std.sys.Fs.read(path)?
+        let hash = std.hash.blake3(raw)
+        let tag: Vec<u8> = [hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7]]
+        out.insert(url_of(rel), File {
+            kind: mime(rel),
+            etag: "\"${std.text.to_hex(tag)}\"",
+            cache: if rel.starts_with("assets/") { "public, max-age=31536000, immutable" } else if rel == "sw.js" { "no-cache" } else { "public, max-age=0, must-revalidate" },
+            raw: move raw,
+            br: side("$path.br"),
+            gz: side("$path.gz"),
+        })
+    }
+}
+
+/// True when a header list names `want` and does not switch it off with `q=0`.
+pub fn accepts(header: str, want: str) -> bool {
+    for part in header.split(",") {
+        let bits = [b.trim().clone() for b in part.split(";")]
+        if bits.is_empty() || bits[0] != want { continue }
+        for b in bits { if b == "q=0" || b == "q=0.0" || b == "q=0.00" || b == "q=0.000" { return false } }
+        return true
+    }
+    false
+}
+
+priv fn secure(move r: http.Response) -> http.Response {
+    r.with_header("Content-Security-Policy", CSP)
+        .with_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("X-Frame-Options", "DENY")
+        .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        .with_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+        .with_header("Cross-Origin-Opener-Policy", "same-origin")
+        .with_header("Cross-Origin-Resource-Policy", "same-origin")
+        .with_header("Origin-Agent-Cluster", "?1")
+}
+
+/// The whole site as a pure function of the request.
+pub fn answer(files: std.Map<str, File>, method: http.Method, path: str, encodings: str, known: str) -> http.Response {
+    if method != .Get && method != .Head { return secure(http.Response.status(405).with_header("Allow", "GET, HEAD")) }
+    if path == "/healthz" { return http.Response.ok("ok").with_header("Cache-Control", "no-store") }
+    if path.len() > 1 && path.ends_with("/") && files.contains_str(path[0..path.len() - 1]) {
+        return secure(http.Response.status(308).with_header("Location", path[0..path.len() - 1].clone()))
+    }
+    let status: u16 = 200
+    let found = files.get_view_str(path)
+    if found.is_none() {
+        found = files.get_view_str("/404.html")
+        status = 404
+    }
+    let .Some(f) = found else { return secure(http.Response.status(404)) }
+    if status == 200 && !known.is_empty() && (known == f.etag || known == "W/${f.etag}") {
+        return secure(http.Response.empty(304).with_header("ETag", f.etag.clone()).with_header("Cache-Control", f.cache.clone()).with_header("Vary", "Accept-Encoding"))
+    }
+    let br = !f.br.is_empty() && accepts(encodings, "br")
+    let gz = !br && !f.gz.is_empty() && accepts(encodings, "gzip")
+    let r = http.Response.bytes(status, if br { f.br.clone() } else if gz { f.gz.clone() } else { f.raw.clone() })
+        .with_content_type(f.kind.clone())
+        .with_header("Vary", "Accept-Encoding")
+        .with_header("Cache-Control", if status == 404 { "no-store" } else { f.cache.clone() })
+    if status == 200 { r = r.with_header("ETag", f.etag.clone()) }
+    if br { r = r.with_header("Content-Encoding", "br") }
+    if gz { r = r.with_header("Content-Encoding", "gzip") }
+    secure(move r)
+}
+
+priv layer Site(files: std.Map<str, File>): http.Exchange {
+    /// No routes: every request, matched or not, reaches `handle`.
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_lossy(req.path())
+        .Reply(answer(files, req.method(), path, req.header("Accept-Encoding") ?? "", req.header("If-None-Match") ?? ""))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let port = std.num.parse_u16(std.sys.Env.var("PORT") ?? "3000") ?? 3000
+    std.sys.Process.ignore_sigpipe()
+    let files: std.Map<str, File> = std.Map.new()
+    try {
+        load("dist", "", mut files)?
+        let count = files.len()
+        provide { Site(files), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+            // 0 is every interface: the container's proxy connects from outside.
+            let (srv, handle) = http.BoundServer.bind(.{ addr: 0, port })?
+            defer handle.release()
+            std.sys.Stdio.eprintln("uutil.space: $count files on port ${srv.port()}")
+            srv.run()?
+        }
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("could not start: $kind"); 1 },
+        _ => { std.sys.Stdio.eprintln("could not start: route conflict"); 1 },
+    }
+}

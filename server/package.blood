@@ -1,0 +1,9 @@
+/// Serves dist/ from memory. Run with `blood run server.main`; PORT picks the port.
+Package {
+    name: "server"
+    src: "."
+    entry: "server.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    test_caps: []
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

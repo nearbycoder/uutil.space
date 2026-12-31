@@ -84,8 +84,10 @@ function write(f, value) {
 	count(f);
 }
 function count(f) {
-	const o = f.dataset.count && document.getElementById(f.dataset.count);
-	if (o) o.textContent = f.value ? `${f.value.length.toLocaleString()} characters` : "";
+	const o = document.getElementById(`c-${f.name}`);
+	if (o) o.textContent = f.type === "range" ? f.value : f.value ? `${f.value.length.toLocaleString()} characters` : "";
+	const picker = f.previousElementSibling;
+	if (picker?.dataset.mirror && /^#[\da-f]{6}$/i.test(f.value)) picker.value = f.value;
 }
 const snapshot = () => fields().map((f) => ({ label: f.dataset.label, kind: f.dataset.kind, value: read(f) }));
 const firstInput = () => fields().find((f) => f.dataset.kind === "input" && !isBox(f) && f.type !== "hidden");
@@ -156,10 +158,10 @@ function before(e) {
 	hidden(form, "_loc", navigator.language || "en-US");
 	hidden(form, "_seed", hex(64));
 	if (form !== tool) {
-		hidden(form, "_store", localStorage.getItem(KEY) || "");
-		hidden(form, "_tool", toolId);
-		hidden(form, "_fields", JSON.stringify(snapshot()));
-		hidden(form, "_origin", location.origin);
+		hidden(form, "store", localStorage.getItem(KEY) || "");
+		hidden(form, "tool", toolId);
+		hidden(form, "fields", JSON.stringify(snapshot()));
+		hidden(form, "origin", location.origin);
 	}
 	form.firstChild.firstChild.nodeValue = "";
 }
@@ -199,6 +201,9 @@ const effects = {
 		press(form, button);
 	},
 	set: (form, _b, key, value) => write(form.elements[key], value),
+	shell() {
+		for (const t of $$("time[data-ms]", shell)) t.textContent = new Date(+t.dataset.ms).toLocaleString();
+	},
 	store: (_f, _b, raw) => { if (store(raw)) paintStar(); },
 	toast: (_f, _b, text) => toast(text),
 	copy: (_f, _b, text) => copy(text),
@@ -207,7 +212,7 @@ const effects = {
 	text: (_f, _b, id, text) => send(id, { text }),
 	close: () => shell.close(),
 	focus: (_f, _b, selector) => $(selector)?.focus(),
-	offline: async () => (await import($("#shell").dataset.offline)).paint(toast),
+	offline: async () => (await import(shell.dataset.offline)).paint($("#offline")),
 };
 
 /** Facts a tool may ask for: `zone:NAME:FROM:TO` and `date:MS:OPTIONS`. */
@@ -314,14 +319,16 @@ function paintStar() {
 }
 function open(view, extra = "") {
 	const form = $("form", shell);
-	hidden(form, "_view", view);
-	hidden(form, "_extra", extra);
+	hidden(form, "view", view);
+	hidden(form, "extra", extra);
 	shell.dataset.view = view;
+	for (const b of $$(".tabs button", shell)) b.setAttribute("aria-current", b.dataset.view === view);
 	if (!shell.open) shell.showModal();
-	if (view === "find") {
+	if (view === "find" || view === "send") {
 		form.elements.q.value = "";
 		form.elements.q.focus();
 	}
+	if (view === "paste") form.elements.x.focus();
 	run(form);
 }
 
@@ -366,7 +373,7 @@ const clicks = {
 	},
 	async paste() {
 		try {
-			const f = $("textarea", shell);
+			const f = $("form", shell).elements.x;
 			f.value = (await navigator.clipboard.readText()).slice(0, 1e5);
 			run(f.form);
 		} catch {
@@ -388,6 +395,7 @@ let typing;
 addEventListener("input", (e) => {
 	const f = e.target;
 	if (f.dataset.label) count(f);
+	if (f.dataset.mirror) write(f.form.elements[f.dataset.mirror], f.value);
 	const form = f.form;
 	if (!form?.dataset.live || f.type === "file" || e.isComposing || f.dataset.quiet !== undefined) return;
 	clearTimeout(typing);
@@ -436,6 +444,11 @@ addEventListener("keydown", (e) => {
 		}
 	}
 });
+// Kept for the offline panel, which loads later than this event fires.
+addEventListener("beforeinstallprompt", (e) => {
+	e.preventDefault();
+	window.installPrompt = e;
+});
 addEventListener("storage", (e) => { if (e.key === KEY) paintStar(); });
 addEventListener("hashchange", recipe);
 
@@ -456,6 +469,7 @@ function recipe() {
 
 function start() {
 	const s = load();
+	if (s.historyEnabled) s.history = list(s.history).filter((r) => Date.now() - r?.created < (s.retention || 7) * 864e5);
 	if (!tool) {
 		// The home page offers recent and favourite tools by reusing its own links.
 		const ids = [...new Set([...list(s.favorites), ...list(s.recent)])].slice(0, 12);

@@ -1,0 +1,179 @@
+/// The saved workspace (`uutil.workspace.v1`): favorites, recent tools, presets, scratchpads, history.
+/// Reading repairs or drops anything malformed, so a damaged store never breaks the page.
+namespace shell
+
+pub struct Run { pub id: str, pub name: str, pub tool: str, pub fields: Vec<kit.Json>, pub created: f64 }
+
+pub struct Pad { pub id: str, pub name: str, pub text: str }
+
+pub struct Store {
+    pub favorites: Vec<str> = []
+    pub recent: Vec<str> = []
+    pub presets: Vec<Run> = []
+    pub pads: Vec<Pad> = []
+    pub history: Vec<Run> = []
+    pub keeps: bool = false
+    pub days: u64 = 7
+}
+
+priv const MAX_TEXT: u64 = 100_000
+
+/// At most `n` UTF-16 units, cut between characters.
+priv fn clip(s: str, n: u64) -> str {
+    if kit.js_len(s) <= n { return s.clone() }
+    s[0..kit.js_offset(s, n)].clone()
+}
+
+priv fn text_of(o: kit.JsonObj, key: str) -> Option<str> {
+    match o.get(key) { .Some(.Str(s)) => .Some(s.clone()), _ => .None }
+}
+
+priv fn ids(o: kit.JsonObj, key: str, limit: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(.Arr(items)) = o.get(key) else { return out }
+    for v in items {
+        if v is .Str(s) { if s.len() < 100 && !out.contains(s) && out.len() < limit { out.push(s.clone()) } }
+    }
+    out
+}
+
+/// Checks saved fields. One bad field rejects the whole list, because half a preset is misleading.
+pub fn fields(v: kit.Json) -> Option<Vec<kit.Json>> {
+    let .Arr(items) = v else { return .None }
+    if items.len() > 100 { return .None }
+    let out: Vec<kit.Json> = []
+    for item in items {
+        let .Obj(o) = item else { return .None }
+        let .Some(label) = text_of(o, "label") else { return .None }
+        let .Some(kind) = text_of(o, "kind") else { return .None }
+        if kit.js_len(label) > 500 || (kind != "input" && kind != "setting") { return .None }
+        let clean = kit.JsonObj.new()
+        clean.set("label", .Str(move label))
+        clean.set("kind", .Str(move kind))
+        match o.get("value") {
+            .Some(.Str(s)) => {
+                if kit.js_len(s) > MAX_TEXT { return .None }
+                clean.set("value", .Str(s.clone()))
+            },
+            .Some(.Bool(b)) => clean.set("value", .Bool(b)),
+            _ => return .None,
+        }
+        out.push(.Obj(move clean))
+    }
+    .Some(move out)
+}
+
+priv fn runs(o: kit.JsonObj, key: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let .Some(.Arr(items)) = o.get(key) else { return out }
+    for item in items {
+        if out.len() == 50 { break }
+        let .Obj(r) = item else { continue }
+        let .Some(id) = text_of(r, "id") else { continue }
+        let .Some(name) = text_of(r, "name") else { continue }
+        let .Some(tool) = text_of(r, "toolId") else { continue }
+        let .Some(.Num(created)) = r.get("created") else { continue }
+        let .Some(raw) = r.get("fields") else { continue }
+        let .Some(list) = fields(raw) else { continue }
+        out.push(Run { id: clip(id, 100), name: clip(name, 100), tool: clip(tool, 100), fields: move list, created })
+    }
+    out
+}
+
+pub fn read(raw: str, now_ms: i64) -> Store {
+    let s = Store {}
+    if raw.is_empty() || kit.js_len(raw) > 2_000_000 { return s }
+    let json = kit.parse_json(raw) catch { _ => return s }
+    let .Obj(o) = json else { return s }
+    s.favorites = ids(o, "favorites", 100)
+    s.recent = ids(o, "recent", 12)
+    s.keeps = o.get("historyEnabled") is .Some(.Bool(true))
+    if o.get("retention") is .Some(.Num(n)) { if n == 1.0 { s.days = 1 } else if n == 30.0 { s.days = 30 } }
+    s.presets = runs(o, "presets")
+    if s.keeps {
+        for r in move runs(o, "history") {
+            if now_ms.to_f64() - r.created < s.days.to_f64() * 86400000.0 { s.history.push(move r) }
+        }
+    }
+    if o.get("scratchpads") is .Some(.Arr(items)) {
+        for item in items {
+            if s.pads.len() == 50 { break }
+            let .Obj(p) = item else { continue }
+            let .Some(id) = text_of(p, "id") else { continue }
+            let .Some(name) = text_of(p, "name") else { continue }
+            let .Some(text) = text_of(p, "text") else { continue }
+            if kit.js_len(text) <= MAX_TEXT { s.pads.push(Pad { id: clip(id, 100), name: clip(name, 100), text: move text }) }
+        }
+    }
+    s
+}
+
+priv fn strings(xs: [str]) -> kit.Json { .Arr([kit.Json.Str(x.clone()) for x in xs]) }
+
+pub fn Run.json(r: Run) -> kit.Json {
+    let o = kit.JsonObj.new()
+    o.set("id", .Str(r.id.clone()))
+    o.set("name", .Str(r.name.clone()))
+    o.set("toolId", .Str(r.tool.clone()))
+    o.set("fields", .Arr(r.fields.clone()))
+    o.set("created", .Num(r.created))
+    .Obj(move o)
+}
+
+pub fn Store.write(s: Store) -> str {
+    let o = kit.JsonObj.new()
+    o.set("favorites", strings(s.favorites))
+    o.set("recent", strings(s.recent))
+    o.set("presets", .Arr([r.json() for r in s.presets]))
+    let pads: Vec<kit.Json> = []
+    for p in s.pads {
+        let one = kit.JsonObj.new()
+        one.set("id", .Str(p.id.clone()))
+        one.set("name", .Str(p.name.clone()))
+        one.set("text", .Str(p.text.clone()))
+        pads.push(.Obj(move one))
+    }
+    o.set("scratchpads", .Arr(move pads))
+    o.set("history", .Arr([r.json() for r in s.history]))
+    o.set("historyEnabled", .Bool(s.keeps))
+    o.set("retention", .Num(s.days.to_f64()))
+    kit.json_text(.Obj(move o), "")
+}
+
+/// Keeps only settings unless the person chose to include what they typed.
+pub fn pick(move all: Vec<kit.Json>, include: bool) -> Vec<kit.Json> {
+    let out: Vec<kit.Json> = []
+    for f in move all {
+        let setting = false
+        if f is .Obj(o) { setting = o.get("kind") is .Some(.Str("setting")) }
+        if include || setting { out.push(move f) }
+    }
+    out
+}
+
+/// `encodeURIComponent`.
+pub fn encode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let digits = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_alnum(c) || "-_.!~*'()".contains(std.text.from_utf8_lossy([c])) { out.push_byte(c & 127) }
+        else {
+            out.push_byte('%')
+            out.push_byte(digits.byte((c >> 4).to_u64()))
+            out.push_byte(digits.byte((c & 15).to_u64()))
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A link that opens the tool with these fields. It never runs the tool by itself.
+pub fn recipe(origin: str, tool: str, move list: Vec<kit.Json>) -> str fails { kit.Fail } {
+    let o = kit.JsonObj.new()
+    o.set("version", .Num(1.0))
+    o.set("toolId", .Str(tool.clone()))
+    o.set("fields", .Arr(move list))
+    let raw = kit.json_text(.Obj(move o), "")
+    if kit.js_len(raw) > 24_000 { fail .Msg("This is too large for a link. Leave the input out or use a smaller sample.") }
+    "$origin/tools/$tool#recipe=${encode(raw)}"
+}

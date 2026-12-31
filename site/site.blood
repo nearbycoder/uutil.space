@@ -86,7 +86,7 @@ priv fn index_main(all: [Tool]) -> str {
 }
 
 priv fn hero(count: u64) -> str {
-    let h = "<h1 class=lead>$count <b class=stamp>instant</b> tools for text, data and numbers.<br>they run <b class=stamp>on your device</b>. what you paste <b class=stamp>never leaves it</b>.<br>no account. works <b class=stamp>offline</b>.</h1><p>not sure which one you need? paste the text and let it guess.</p><div class=tabs><button type=button data-do=open data-view=find aria-current=true>Find</button><button type=button data-do=open data-view=paste>Paste</button><button type=button data-do=open data-view=batch>Batch</button></div><button type=button class=find data-do=open data-view=find><span>find a tool, like <b>json</b>, <b>jwt</b> or <b>time zone</b></span><kbd>ctrl k</kbd></button><nav class=jump aria-label=Categories>"
+    let h = "<h1 class=lead>$count <b class=stamp>instant</b> tools for text, data and numbers.<br>they run <b class=stamp>on your device</b>. what you paste <b class=stamp>never leaves it</b>.<br>no account. works <b class=stamp>offline</b>.</h1><p>not sure which one you need? paste the text and let it guess.</p><div class=tabs><button type=button data-do=open data-view=find aria-current=true>Find</button><button type=button data-do=open data-view=paste>Paste</button><a href=/batch>Batch</a></div><button type=button class=find data-do=open data-view=find><span>find a tool, like <b>json</b>, <b>jwt</b> or <b>time zone</b></span><kbd>ctrl k</kbd></button><nav class=jump aria-label=Categories>"
     for g in GROUPS { h.push("<a href=\"#${std.text.lower(g.0)}\">${std.text.lower(g.0)}</a>") }
     h.push("</nav>")
     h

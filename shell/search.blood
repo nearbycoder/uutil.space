@@ -1,0 +1,125 @@
+/// Finds tools by name, id, category and summary.
+namespace shell
+
+pub struct Tool { pub id: str, pub name: str, pub category: str, pub summary: str }
+
+pub fn tools() -> Vec<Tool> {
+    let out: Vec<Tool> = []
+    for line in catalog.TABLE.lines() {
+        let c = [x.clone() for x in line.split("\t")]
+        if c.len() == 4 { out.push(Tool { id: c[0].clone(), name: c[1].clone(), category: c[2].clone(), summary: c[3].clone() }) }
+    }
+    out
+}
+
+/// Lowercase words, split where names and ids are usually split.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let low = std.text.ascii_lower_str(s)
+    for i in 0..low.len() + 1 {
+        let cut = i == low.len()
+        if !cut { cut = match low.byte(i) { ' ' | '\t' | '\n' | '\r' | '/' | '.' | '_' | '-' => true, _ => false } }
+        if cut {
+            if i > from { out.push(low[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+priv fn all_in(tokens: [str], hay: str) -> bool {
+    for t in tokens { if !hay.contains(t) { return false } }
+    true
+}
+
+/// How well a tool matches, or 0. Exact names win, then prefixes, then word starts, then anything else.
+pub fn score(t: Tool, query: str, tokens: [str]) -> u64 {
+    let name = std.text.ascii_lower_str(t.name)
+    let cat = std.text.ascii_lower_str(t.category)
+    let sum = std.text.ascii_lower_str(t.summary)
+    let known = "$name ${t.id}"
+    if !all_in(tokens, "$known $cat $sum") { return 0 }
+    if name == query || t.id == query { return 1000 }
+    if name.starts_with(query) { return 800 }
+    let parts = words(name)
+    let starts = true
+    for tok in tokens {
+        let hit = false
+        for p in parts { if p.starts_with(tok) { hit = true } }
+        if !hit { starts = false }
+    }
+    if starts { return if parts[0].starts_with(tokens[0]) { 690 } else { 650 } }
+    if name.contains(query) { return 550 }
+    if all_in(tokens, known) { return if name.starts_with(tokens[0]) { 450 } else { 420 } }
+    if cat.contains(query) || sum.contains(query) { return 280 }
+    160
+}
+
+/// Best matches first; equal scores keep the catalogue's order. An empty query returns everything.
+pub fn search(move all: Vec<Tool>, query: str) -> Vec<Tool> {
+    let q = std.text.ascii_lower_str(query.trim())
+    let tokens = words(q)
+    if tokens.is_empty() { return all }
+    let scores = [score(t, q, tokens) for t in all]
+    let out: Vec<Tool> = []
+    for want in [1000u64, 800, 690, 650, 550, 450, 420, 280, 160] {
+        for n in 0..all.len() { if scores[n] == want { out.push(all[n].clone()) } }
+    }
+    out
+}
+
+priv fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '-' }
+
+priv fn only(s: str, extra: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && !extra.contains(std.text.from_utf8_lossy([c])) { return false }
+    }
+    true
+}
+
+priv fn is_token(s: str) -> bool {
+    let parts = [x.clone() for x in s.split(".")]
+    if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    for p in parts { for i in 0..p.len() { if !is_word(p.byte(i)) { return false } } }
+    true
+}
+
+priv fn is_stamp(s: str) -> bool {
+    let d = if s.starts_with("-") { s[1..s.len()].clone() } else { s.clone() }
+    if d.len() != 10 && d.len() != 13 { return false }
+    for i in 0..d.len() { if d.byte(i) < '0' || d.byte(i) > '9' { return false } }
+    true
+}
+
+priv fn has_percent(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && std.text.is_ascii_hexdigit(s.byte(i + 1)) && std.text.is_ascii_hexdigit(s.byte(i + 2)) { return true }
+    }
+    false
+}
+
+priv fn is_base64(s: str) -> bool {
+    if s.len() < 8 || s.len() % 4 != 0 { return false }
+    let body = if s.ends_with("==") { s[0..s.len() - 2].clone() } else if s.ends_with("=") { s[0..s.len() - 1].clone() } else { s.clone() }
+    only(body, "+/")
+}
+
+/// Guesses which tools fit a piece of text: `(tool id, reason)`, most specific first.
+pub fn detect(text: str) -> Vec<(str, str)> {
+    let v = text.trim()
+    let out: Vec<(str, str)> = []
+    if v.is_empty() { return out }
+    let low = std.text.ascii_lower_str(v)
+    if v.starts_with("-----BEGIN CERTIFICATE-----") || v.starts_with("-----BEGIN X509 CERTIFICATE-----") { out.push(("certificate-decoder", "PEM certificate")) }
+    if is_token(v) { out.push(("jwt-debugger", "JWT-shaped token")) }
+    if low.starts_with("http://") || low.starts_with("https://") { out.push(("url-parser", "Web URL")) }
+    if is_stamp(v) { out.push(("unix-time-converter", "Unix timestamp")) }
+    let json = try { let _ = kit.strict_json(v)?; true } catch { _ => false }
+    if json { out.push(("json-format-validate", "Valid JSON")) }
+    if has_percent(v) { out.push(("url-encode-decode", "Percent-encoded text")) }
+    if is_base64(v) { out.push(("base64-string", "Possibly Base64")) }
+    if out.is_empty() { out.push(("text-redactor", "Review text for secrets before sharing")) }
+    out
+}

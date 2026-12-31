@@ -1,0 +1,8 @@
+/// The workspace dialog: search, smart paste, presets, history, scratchpads, sharing.
+Package {
+    name: "shell"
+    src: "."
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "kit" }, Dep { name: "catalog" }]
+}
