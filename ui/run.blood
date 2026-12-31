@@ -28,6 +28,13 @@ pub fn mount(mut s: State, mut arena: web.slots.Arena<Msg>) {
     s.inst = tpl.spawn(web.ROOT_ID, no_ts, no_tv, binds, mut arena)
 }
 
+/// ASCII lower case; field labels need no more, and the Unicode tables are 23 KB.
+priv fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { out.push_byte(std.text.ascii_lower(s.byte(i))) }
+    out.to_str() ?? ""
+}
+
 /// Checks what the form itself cannot promise: size, required fields and closed lists.
 pub fn validate(spec: kit.Spec, input: kit.Input) fails { kit.Fail } {
     let total: u64 = 0
@@ -38,7 +45,7 @@ pub fn validate(spec: kit.Spec, input: kit.Input) fails { kit.Fail } {
         if f.kind is .Select(opts) {
             let ok = false
             for o in opts { if o.0 == v { ok = true } }
-            if !ok { fail .Msg("Choose a valid ${std.text.lower(f.label)}.") }
+            if !ok { fail .Msg("Choose a valid ${lower(f.label)}.") }
         }
     }
     if total > spec.limit { fail .Msg("Keep combined input below ${kit.grouped(spec.limit)} characters.") }

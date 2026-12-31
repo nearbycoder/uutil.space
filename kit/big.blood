@@ -188,7 +188,9 @@ pub fn shortest(x: f64) -> (str, i64) {
             if near_low && near_high {
                 let twice = Big { w: r.w.clone() }
                 twice.shl(1)
-                round_up = twice.cmp(s) >= 0
+                // An exact tie takes the even digit, as JavaScript does.
+                let half = twice.cmp(s)
+                round_up = half > 0 || (half == 0 && d % 2 == 1)
             }
             if round_up { d += 1 }
             out.push_byte('0' + d % 10)
