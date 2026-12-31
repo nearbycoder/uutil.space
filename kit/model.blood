@@ -81,6 +81,7 @@ pub struct Input {
 }
 
 /// The field's current text, or `""`.
+@inline(never)
 pub fn Input.get(i: Input, key: str) -> str {
     for n in 0..i.values.len() {
         if i.values[n].0 == key { return i.values[n].1.clone() }
@@ -106,6 +107,7 @@ pub enum Fail {
     Need(str)
 }
 
+@inline(never)
 pub fn bad(move msg: str) -> Fail { .Msg(move msg) }
 
 /// A small set of result shapes shared by every tool.

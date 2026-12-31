@@ -2,6 +2,7 @@
 namespace kit
 
 /// `text.length` as JavaScript counts it.
+@inline(never)
 pub fn js_len(s: str) -> u64 {
     let n: u64 = 0
     for i in 0..s.len() {

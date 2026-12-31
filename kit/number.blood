@@ -35,6 +35,7 @@ pub fn push_num(mut out: str, x: f64) {
     }
 }
 
+@inline(never)
 pub fn num(x: f64) -> str {
     let s = ""
     push_num(mut s, x)
@@ -70,6 +71,7 @@ pub fn to_num(text: str) -> Option<f64> {
 }
 
 /// The original tools' whole-number field check.
+@inline(never)
 pub fn integer(value: str, min: i64, max: i64) -> i64 fails { Fail } {
     let n = to_num(value) ?? 0.5
     if !is_whole(n) || n < min.to_f64() || n > max.to_f64() {

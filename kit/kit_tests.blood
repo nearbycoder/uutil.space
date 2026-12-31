@@ -68,6 +68,20 @@ test "large objects stay consistent through the index" {
     assert !o.has("k0")
 }
 
+test "many integer-like keys stay ordered and fast" {
+    let src = "{\"z\":0"
+    for i in 0..40000 { src.push(",\"${40000 - i}\":$i") }
+    src.push("}")
+    let .Obj(o) = parse_json(src)? else { fail bad("not an object") }
+    assert o.len() == 40001 && o.items[0].0 == "1" && o.items[40000].0 == "z"
+    assert o.find("39999") == .Some(39998)
+    let p = JsonObj.from_items([("b", .Null), ("", .Null), ("2", .Null), ("10", .Null), ("1", .Null)])
+    p.set("3", .Null)
+    p.set("a", .Null)
+    p.set("11", .Null)
+    assert json_text(.Obj(move p), "") == "{\"1\":null,\"2\":null,\"3\":null,\"10\":null,\"11\":null,\"b\":null,\"\":null,\"a\":null}"
+}
+
 test "UTF-16 lengths and offsets" {
     assert js_len("a😀é") == 4
     assert js_offset("a😀é", 3) == 5
