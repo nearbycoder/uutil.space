@@ -61,10 +61,10 @@ kbd{font:inherit;color:var(--ink3);border-bottom:1px solid var(--line)}
 .rail{display:flex;flex-direction:column;gap:1em;align-items:flex-start}
 .rail p{color:var(--ink2);text-wrap:pretty}
 .rail nav{display:flex;flex-direction:column;gap:.15em}
-.rail nav a{color:var(--ink2)}
+.rail nav a{color:var(--ink2);padding-left:2.4ch;text-indent:-2.4ch}
 .rail nav a:hover{color:var(--ink)}
 .rail nav a::before{content:"▸";color:var(--red);margin-right:.6ch}
-.rail .related h2,.help h2{font-size:1em;color:var(--ink2);margin-top:.8em}
+.rail .related h2,.help h2{font-size:1em;color:var(--ink2);margin:.8em 0 .4em}
 .do{display:flex;flex-wrap:wrap;gap:.2em 1.4em}
 .do button{color:var(--ink3)}
 .do button:hover{color:var(--ink)}
