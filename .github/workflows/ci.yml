@@ -42,6 +42,12 @@ jobs:
           curl -fsS http://127.0.0.1:3000/tools/json-format-validate | grep -o '/assets/[a-z0-9.-]*' | sort -u > assets
           curl -fsS http://127.0.0.1:3000/sw.js > sw
           while read -r f; do grep -q "$f" sw || { echo "not cached offline: $f"; exit 1; }; done < assets
+      - run: npm install --prefix tests/browser --no-save playwright-core@1.66.1 && node tests/browser/node_modules/playwright-core/cli.js install --with-deps chromium-headless-shell
+      - run: |
+          # Every recorded case through the real pages, then the workspace, files, batch and offline mode.
+          for t in shell files compat batch offline every golden; do
+            echo "== $t"; node "tests/browser/$t.mjs" > "$t.txt" || { cat "$t.txt"; exit 1; }; tail -1 "$t.txt"
+          done
       - run: |
           # A deploy stops the old container: it must end by itself, not wait to be killed.
           docker stop -t 20 uutil && test "$(docker inspect -f '{{.State.ExitCode}}' uutil)" = 0

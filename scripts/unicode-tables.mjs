@@ -24,9 +24,7 @@ function add(name, doc, bytes) {
 	const br = brotliCompressSync(Buffer.from(bytes)).length;
 	console.log(`${name.padEnd(12)} ${bytes.length} raw ${br} br`);
 	tables.push(
-		`/// ${doc}\npub const ${name}: [u8; ${bytes.length}] = [\n${bytes
-			.join(", ")
-			.replace(/(.{1,180})(?:, |$)/g, "    $1,\n")}]\n`,
+		`/// ${doc}\npub const ${name}: [u8; ${bytes.length}] = [\n${bytes.join(", ").replace(/(.{1,180})(?:, |$)/g, "    $1,\n")}]\n`,
 	);
 }
 
@@ -268,7 +266,11 @@ function ranges(classOf) {
 	add("DECOMP_GAPS", "Decompositions: distance between decomposing characters.", gaps);
 	add("DECOMP_HEADS", "Result length * 4 + kind (0 composes, 1 canonical only, 2 compatibility).", heads);
 	add("DECOMP_FIRST", "Signed distance between first result characters.", first);
-	add("DECOMP_REST", "Signed distances of the other characters, from the same place in the previous result or, when that was shorter, from the character before.", rest);
+	add(
+		"DECOMP_REST",
+		"Signed distances of the other characters, from the same place in the previous result or, when that was shorter, from the character before.",
+		rest,
+	);
 }
 {
 	// Canonical combining class, recovered by sorting: x sorts before y when ccc(x) > ccc(y).
