@@ -170,4 +170,4 @@ pub fn esc(mut out: str, s: str) {
 /// `put(mut out, s)` kept out of line. Text assembly is most of a bundle's code, and the inlined
 /// fast path costs about 150 bytes at every call.
 @inline(never)
-pub fn put(mut out: str, s: str) { out.push(s) }
+pub fn put(mut out: str, s: view str) { out.push(s) }

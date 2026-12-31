@@ -132,7 +132,7 @@ pub fn turn(x: f64) -> f64 { (x % 360.0 + 360.0) % 360.0 }
 
 /// Text between each `sep` (an ASCII character). `std.text.split` brings in a substring search
 /// engine that no tool here needs.
-pub fn cut(s: str, sep: u8) -> Vec<str> {
+pub fn cut(s: view str, sep: u8) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0
     for i in 0..s.len() {
@@ -158,7 +158,7 @@ pub fn lower(s: str) -> str {
 }
 
 /// `text` with each `#` replaced by the next number.
-pub fn fill(text: str, xs: [f64]) -> str {
+pub fn fill(text: view str, xs: [f64]) -> str {
     let out = ""
     let from: u64 = 0
     let n: u64 = 0
