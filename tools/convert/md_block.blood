@@ -1,0 +1,386 @@
+/// Markdown blocks.
+namespace convert.md
+
+/// How deep quotes, lists and emphasis may nest.
+priv const DEEP: u64 = 200
+
+@derive(Copy, Eq)
+priv enum What { Space, Code, Html, Heading, Quote, List, Item, Table, Paragraph, Text }
+
+priv struct Node {
+    what: What
+    /// HTML that is ready, the alignments of a table, or the source of a quote or a list.
+    raw: str = ""
+    /// Where its text is in the queue.
+    text: u64 = 0
+    /// The level of a heading, the rows of a table, a task's box, or the start of a list plus one.
+    n: u64 = 0
+    kids: Vec<Node> = []
+}
+
+/// Adds a block without blocks inside of it.
+@inline(never)
+priv fn add(mut out: Vec<Node>, what: What, move raw: str, text: u64, n: u64) { out.push(Node { what: what, raw: move raw, text: text, n: n }) }
+
+priv struct Link { label: str, href: str, title: str }
+
+priv struct Reader {
+    /// Inline text waits here until every definition is known.
+    queue: Vec<str> = []
+    links: Vec<Link> = []
+    /// What is left of the work one document may take.
+    fuel: u64 = 250_000_000
+    depth: u64 = 0
+    /// Something nested too deeply.
+    deep: bool = false
+    /// Paragraphs are allowed. Text right inside of a list item is none.
+    top: bool = true
+    in_link: bool = false
+    /// Inside of `<pre>`, `<code>`, `<kbd>` or `<script>`, where text is not escaped.
+    raw: bool = false
+    /// The text being read has a link.
+    linked: bool = false
+}
+
+@inline(never)
+priv fn spend(mut r: Reader, n: u64) { r.fuel = if n < r.fuel { r.fuel - n } else { 0 } }
+
+/// Stops at nesting that is too deep or text that takes too long.
+@inline(never)
+priv fn spent(mut r: Reader) -> bool {
+    r.deep = r.deep || r.depth > DEEP
+    r.deep || r.fuel == 0
+}
+
+@inline(never)
+priv fn later(mut r: Reader, move text: str) -> u64 {
+    r.queue.push(move text)
+    r.queue.len() - 1
+}
+
+/// Adds a line to the text that was queued last.
+@inline(never)
+priv fn extend(mut r: Reader, line: str) {
+    let n = r.queue.len()
+    if n == 0 { return }
+    convert.byte(mut r.queue[n - 1], '\n')
+    kit.put(mut r.queue[n - 1], line)
+}
+
+/// Reads blocks. `join` lets the first paragraph continue the last one.
+priv fn read_blocks(mut r: Reader, s: str, mut out: Vec<Node>, join: bool) {
+    let joins = join
+    r.depth += 1
+    spend(mut r, s.len() + 200)
+    // No underlined heading starts before this line.
+    let plain: u64 = 0
+    let i: u64 = 0
+    while i < s.len() && !spent(mut r) {
+        let last = if out.is_empty() { What.Code } else { out[out.len() - 1].what }
+        let open = last == .Paragraph || last == .Text
+        spend(mut r, 100)
+
+        let end = blank_lines(s, i)
+        if end > i {
+            if end == i + 1 && !out.is_empty() {
+                let n = out.len() - 1
+                if last == .Space || last == .Quote || last == .List { convert.byte(mut out[n].raw, '\n') }
+            } else { add(mut out, .Space, convert.part(s, i, end), 0, 0) }
+            i = end
+            continue
+        }
+
+        if indented(s, i) > 0 {
+            end = i
+            while indented(s, end) > 0 && !eol(s, indented(s, end)) {
+                end = line_end(s, end)
+                if end < s.len() { end = blank_lines(s, end + 1) }
+            }
+            end = trim_lines(s, i, end)
+            let text = outdent(s[i..end])
+            i = end
+            if open { extend(mut r, text) } else { add(mut out, .Code, code("", text), 0, 0) }
+            continue
+        }
+
+        let k = fence(s, i, 3, true)
+        if k > 0 {
+            let (html, end) = fenced(s, i, k)
+            add(mut out, .Code, html.clone(), 0, 0)
+            i = end
+            continue
+        }
+
+        k = hashes(s, i)
+        if k > 0 && eol(s, dots(s, k)) {
+            end = line_end(s, k)
+            let to = convert.trim_to(s, k, end)
+            let mark = to
+            while mark > k && s.byte(mark - 1) == '#' { mark -= 1 }
+            if convert.trim_to(s, k, mark) == k || blank(s.byte(mark - 1)) { to = mark }
+            add(mut out, .Heading, "", later(mut r, convert.trimmed(s[k..to])), k - lead(s, i, 3))
+            i = end
+            continue
+        }
+
+        end = rule(s, i, 3)
+        if end > 0 {
+            add(mut out, .Html, "<hr>\n", 0, 0)
+            i = end
+            continue
+        }
+
+        if at(s, lead(s, i, 3)) == '>' {
+            let node = read_quote(mut r, s, i)
+            i += node.raw.len()
+            while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+            out.push(move node)
+            continue
+        }
+
+        if bullet(s, i, 3) > 0 {
+            if read_list(mut r, s, i) is .Some(node) {
+                i += node.raw.len()
+                out.push(node)
+                continue
+            }
+        }
+
+        end = html(s, i)
+        if end > 0 {
+            end = trim_lines(s, i, end)
+            add(mut out, .Html, convert.part(s, i, end), 0, 0)
+            i = end
+            continue
+        }
+
+        if definition(s, i) is .Some((link, end)) {
+            if open {
+                extend(mut r, s[i..end])
+            } else if find_link(mut r, link.label) is .None {
+                r.links.push(link)
+                add(mut out, .Html, "", 0, 0)
+            }
+            i = end
+            continue
+        }
+
+        let t = table(s, i)
+        if t.end > 0 {
+            if read_rows(mut r, s, t) is .Some((node, end)) {
+                out.push(node)
+                i = end
+                continue
+            }
+        }
+
+        if i >= plain {
+            let (to, failed) = heading_text(s, i)
+            if to > 0 {
+                let line = lead(s, to + 1, 3)
+                end = underline(s, to + 1)
+                add(mut out, .Heading, "", later(mut r, convert.trimmed(s[i..to])), if s.byte(line) == '=' { 1 } else { 2 })
+                i = end
+                continue
+            }
+            plain = failed
+        }
+
+        end = line_end(s, i)
+        if r.top {
+            while end + 1 < s.len() && s.byte(end + 1) != '\n' && !interrupts(s, end + 1, .Paragraph) { end = line_end(s, end + 1) }
+            if joins && last == .Paragraph { extend(mut r, s[i..end]) } else { add(mut out, .Paragraph, "", later(mut r, convert.part(s, i, end)), 0) }
+            joins = false
+        } else if last == .Text {
+            extend(mut r, s[i..end])
+        } else {
+            add(mut out, .Text, "", later(mut r, convert.part(s, i, end)), 0)
+        }
+        i = end
+    }
+    r.top = true
+    r.depth -= 1
+}
+
+/// Removes the indentation of indented code.
+priv fn outdent(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let from = indented(s, i)
+        if from == 0 { from = lead(s, i, 4) }
+        let end = dots(s, from)
+        if end < s.len() { end += convert.char_len(s, end) }
+        convert.copy(mut out, s, from, end)
+        i = end
+    }
+    out
+}
+
+priv fn code(lang: str, text: str) -> str {
+    let out = "<pre><code"
+    if !lang.is_empty() {
+        kit.put(mut out, " class=\"language-")
+        escape(mut out, lang, false)
+        convert.byte(mut out, '"')
+    }
+    convert.byte(mut out, '>')
+    escape(mut out, text, true)
+    if !text.is_empty() && !text.ends_with("\n") { convert.byte(mut out, '\n') }
+    kit.put(mut out, "</code></pre>\n")
+    out
+}
+
+/// Fenced code at `i` whose opening fence ends at `mark`.
+priv fn fenced(s: str, i: u64, mark: u64) -> (str, u64) {
+    let open = lead(s, i, 3)
+    let c = s.byte(open)
+    let info = line_end(s, mark)
+    let from = std.num.min(info + 1, s.len())
+    let to = from
+    let end = from
+    let text = ""
+    // How much indentation the lines lose. Fences of `~` keep it, as in marked.
+    let strip = if c == '`' { open - i } else { 0 }
+    while true {
+        let k = lead(s, end, 3)
+        let shut = run(s, k, c)
+        if shut >= k + (mark - open) {
+            while at(s, shut) == '`' || at(s, shut) == '~' { shut += 1 }
+            shut = spaces(s, shut)
+            if eol(s, shut) {
+                end = shut
+                break
+            }
+        }
+        if end == s.len() { break }
+        let cut = end
+        for _ in 0..strip {
+            if !eol(s, cut) { cut += convert.space_len(s, cut) }
+        }
+        to = line_end(s, end)
+        if end > from { convert.byte(mut text, '\n') }
+        convert.copy(mut text, s, cut, to)
+        end = std.num.min(to + 1, s.len())
+        if to == s.len() { break }
+    }
+    let lang = unescape(convert.trimmed(s[mark..info]))
+    let k: u64 = 0
+    while k < lang.len() && convert.space_len(lang, k) == 0 { k += 1 }
+    (code(lang[0..k], text), end)
+}
+
+/// `[label]: address "title"`, and where it ends.
+priv fn definition(s: str, i: u64) -> Option<(Link, u64)> {
+    let from = lead(s, i, 3)
+    if at(s, from) != '[' { return .None }
+    let shut = label_end(s, from + 1, std.u64.MAX)
+    if shut == 0 || at(s, shut + 1) != ':' { return .None }
+    let p = spaces(s, shut + 2)
+    if at(s, p) == '\n' { p = blanks(s, p + 1) }
+    let end = p
+    let bent = at(s, p) == '<'
+    let most = if bent { dots(s, p) } else { s.len() }
+    if !bent { while end < s.len() && convert.space_len(s, end) == 0 { end += 1 } }
+    if end == p && !bent { return .None }
+    while true {
+        if bent {
+            end = convert.seek(s, end, '>') + 1
+            if end > most { return .None }
+        }
+        // A title needs a space or a line break before it.
+        let t = spaces(s, end)
+        let stop: u64 = 0
+        let title = ""
+        if at(s, t) == '\n' || t > end {
+            if at(s, t) == '\n' { t = blanks(s, t + 1) }
+            stop = title_end(s, t, false)
+            if stop > 0 { title = unescape(s[t + 1..stop - 1]) }
+        }
+        if stop == 0 { stop = end }
+        if closes(s, stop, false) {
+            let href = if bent { convert.part(s, p + 1, end - 1) } else { convert.part(s, p, end) }
+            return .Some((Link { label: fold(s[from + 1..shut], true), href: unescape(href), title: move title }, spaces(s, stop)))
+        }
+        if !bent { return .None }
+    }
+    .None
+}
+
+@inline(never)
+priv fn find_link(mut r: Reader, label: str) -> Option<u64> {
+    spend(mut r, r.links.len() / 8)
+    for i in 0..r.links.len() { if r.links[i].label == label { return .Some(i) } }
+    .None
+}
+
+/// Splits the row of a table. `most` is the number of columns, 0 for any.
+priv fn cells(s: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let cell = ""
+    let from: u64 = 0
+    let slash = false
+    let first = true
+    for i in 0..=s.len() {
+        let c = at(s, i)
+        if i == s.len() || c == '|' {
+            if i < s.len() && slash {
+                convert.copy(mut cell, s, from, i - 1)
+                from = i
+            } else {
+                convert.copy(mut cell, s, from, i)
+                from = i + 1
+                let text = convert.trimmed(std.mem.take(mut cell))
+                // The first cell may be nothing but the space in front of the first bar.
+                if !first || !text.is_empty() { out.push(move text) }
+                first = false
+            }
+        }
+        slash = c == '\\' && !slash
+    }
+    if !out.is_empty() && out[out.len() - 1].is_empty() { out.truncate(out.len() - 1) }
+    if most > 0 {
+        for _ in out.len()..most { out.push("") }
+        out.truncate(most)
+    }
+    out
+}
+
+/// A table whose first two lines are known.
+priv fn read_rows(mut r: Reader, s: str, t: Table) -> Option<(Node, u64)> {
+    let marks = convert.part(s, t.align, t.end)
+    if !convert.has(marks, '|') && !convert.has(marks, ':') { return .None }
+    let align = ""
+    let from: u64 = 0
+    for i in 0..=marks.len() {
+        if i < marks.len() && marks.byte(i) != '|' { continue }
+        let a = spaces(marks, from)
+        let b = i
+        while b > a && marks.byte(b - 1) == ' ' { b -= 1 }
+        if b > a {
+            let left = marks.byte(a) == ':'
+            let right = marks.byte(b - 1) == ':'
+            convert.byte(mut align, if left && right { 'c' } else if right { 'r' } else if left { 'l' } else { '-' })
+        }
+        from = i + 1
+    }
+    let head = cells(s[t.from..t.to], 0)
+    let n = head.len()
+    if n != align.len() { return .None }
+    let first = r.queue.len()
+    for c in head { r.queue.push(c.clone()) }
+    let end = t.end
+    let rows: u64 = 0
+    let filled = false
+    while end + 1 < s.len() && !interrupts(s, end + 1, .Rows) {
+        let from = end + 1
+        let to = line_end(s, from)
+        // Blanks at the very end are no row.
+        if dots(s, from) != to || blanks(s, from) == s.len() { break }
+        for c in cells(s[from..to], n) { r.queue.push(c.clone()) }
+        filled = filled || convert.skip_space(s, from) < to
+        rows += 1
+        end = to
+    }
+    .Some((Node { what: .Table, raw: move align, text: first, n: if filled { rows } else { 0 } }, end))
+}

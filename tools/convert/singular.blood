@@ -1,0 +1,128 @@
+/// English plural to singular, with the rules and word lists of the `pluralize` package.
+namespace convert
+
+/// `plural:singular` for words no rule covers. The first match wins.
+priv const IRREGULAR: str = " we:i us:me they:she them:them ourselves:myself yourselves:yourself themselves:themself themselves:itself themselves:herself themselves:himself they:he are:is were:was have:has these:this those:that echoes:echo dingoes:dingo volcanoes:volcano tornadoes:tornado torpedoes:torpedo genera:genus viscera:viscus stigmata:stigma stomata:stoma dogmata:dogma lemmata:lemma schemata:schema anathemata:anathema oxen:ox axes:axe dice:die yeses:yes feet:foot eaves:eave geese:goose teeth:tooth quizzes:quiz humans:human proofs:proof carves:carve valves:valve looies:looey thieves:thief grooves:groove pickaxes:pickaxe whiskies:whiskey "
+
+priv const UNCOUNTABLE: str = " advice adulthood agenda aid alcohol ammo athletics bison blood bream buffalo butter carp cash chassis chess clothing commerce cod cooperation corps digestion debris diabetes energy equipment elk excretion expertise flounder fun gallows garbage graffiti headquarters health herpes highjinks homework housework information jeans justice kudos labour literature machinery mackerel mail media mews moose music news pike plankton pliers pollution premises rain research rice salmon scissors series sewage shambles shrimp species staff swine trout traffic transporation tuna wealth welfare whiting wildebeest wildlife you "
+
+/// Suffix rules, one per line: `stems|endings|replacement`. The first line that matches wins and turns
+/// stem + ending into stem + replacement. In a stem, `<` is a word boundary, `^` the start or a non-word
+/// character, `~` any character but a vowel and `?` any character but a, o and u. `=` keeps the word.
+priv const RULES: str = "pox ois deer fish sheep measles ~ese||=
+|men|man
+eau|x -|
+child|ren|
+pe|rson ople|rson
+matr append|ices|ix
+cod mur sil vert ind|ices|ex
+alumn alg vertebr|ae|a
+apheli hyperbat periheli asyndet noumen phenomen criteri organ prolegomen hedr automat|a|on
+agend addend millenni dat extrem bacteri desiderat strat candelabr errat ov symposi curricul quor|a|um
+alumn syllab octop vir radi nucle fung cact stimul termin bacill foc uter loc strat|us i|us
+cris test diagnos|is es|is
+movie twelve|s|
+emu enu|s -|
+x ch ss sh zz tto go cho alias ?us tlas gas hero ato gro ris|es -|
+seraph cherub|im|
+m l|ice|ouse
+<mon <smil|ies|ey
+<p <l <zomb <t <neckt <crosst <coll <faer <food <gen <goon <group <lass <talk <goal <cut|ies|ie
+|ies|y
+ar wol al el ea eo oa oo|ves|f
+wi kni afterli halfli highli lowli midli nonli nightli ^li|ves|fe
+analy ba diagno parenthe progno synop the|sis ses|sis
+ss||=
+|s|"
+
+/// Gives `s` the case of `like`: all capitals, a leading capital, or lower case. Letters beyond ASCII
+/// only take part in the comparison, because type names drop them.
+priv fn like_case(like: str, s: str) -> str {
+    if like == s || s.is_empty() { return s.clone() }
+    let upper = true
+    for i in 0..like.len() {
+        let c = like.byte(i)
+        // Lower-case ASCII, or the lower-case Latin letters of U+00E0 to U+00FF.
+        if (c >= 'a' && c <= 'z') || (c >= 0xA0 && c < 0xC0 && i > 0 && like.byte(i - 1) == 0xC3) {
+            upper = false
+        }
+    }
+    let title = !(like.byte(0) >= 'a' && like.byte(0) <= 'z')
+    if title && !upper && s.byte(0) < 128 {
+        let out = recase(s[0..1], true)
+        kit.put(mut out, recase(s[1..s.len()], false))
+        return out
+    }
+    recase(s, upper)
+}
+
+priv const NONE_FOUND: u64 = std.u64.MAX
+
+/// Where a match of `stem` that ends at `end` starts.
+priv fn stem_at(w: str, end: u64, stem: str) -> u64 {
+    let wild = !stem.is_empty() && !std.text.is_ascii_alpha(stem.byte(0))
+    let rest: view str = if wild { stem[1..] } else { stem }
+    if end < rest.len() { return NONE_FOUND }
+    let at = end - rest.len()
+    if !std.text.matches_at(w, at, rest) { return NONE_FOUND }
+    if !wild { return at }
+    let mark = stem.byte(0)
+    if at == 0 { return if mark == '<' || mark == '^' { 0 } else { NONE_FOUND } }
+    let before = at - 1
+    while before > 0 && !w.is_char_boundary(before) { before -= 1 }
+    let c = w.byte(before)
+    if mark == '<' || mark == '^' {
+        if std.text.is_ascii_alnum(c) || c == '_' { return NONE_FOUND }
+        return (if mark == '^' { before } else { at })
+    }
+    let vowel = c == 'a' || c == 'o' || c == 'u' || (mark == '~' && (c == 'e' || c == 'i'))
+    if vowel { NONE_FOUND } else { before }
+}
+
+/// The singular of `word`, keeping its case.
+pub fn singular(word: str) -> str {
+    let low = recase(word, false)
+    if low.is_empty() { return low }
+    if std.text.skip_bytes(low, 0, { b => std.text.is_ascii_alpha(b) }) == low.len() {
+        if word_at(IRREGULAR, ':', low, ' ').is_some() { return like_case(word, low) }
+        if word_at(IRREGULAR, ' ', low, ':') is .Some(at) {
+            let end = at
+            while IRREGULAR.byte(end) != ' ' { end += 1 }
+            return like_case(word, convert.part(IRREGULAR, at, end))
+        }
+        if one_of(low, UNCOUNTABLE) { return word.clone() }
+    }
+    let next: u64 = 0
+    while next < RULES.len() {
+        let one = convert.seek(RULES, next, '|')
+        let two = convert.seek(RULES, one + 1, '|')
+        let end = convert.seek(RULES, two + 1, '\n')
+        let put: view str = RULES[two + 1..end]
+        let best = NONE_FOUND
+        let stop: u64 = 0
+        let e = one + 1
+        while e <= two {
+            let to = std.num.min(convert.seek(RULES, e, ' '), two)
+            let tail: view str = if RULES.byte(e) == '-' { "" } else { RULES[e..to] }
+            e = to + 1
+            if !low.ends_with(tail) { continue }
+            let left = low.len() - tail.len()
+            let k = next
+            while k <= one {
+                let to = std.num.min(convert.seek(RULES, k, ' '), one)
+                let at = stem_at(low, left, RULES[k..to])
+                if at < best { best = at; stop = left }
+                k = to + 1
+            }
+        }
+        next = end + 1
+        if best == NONE_FOUND { continue }
+        if put == "=" { return word.clone() }
+        let made = convert.part(word, best, stop)
+        kit.put(mut made, put)
+        let out = convert.part(word, 0, best)
+        kit.put(mut out, like_case(word[best..word.len()], made))
+        return out
+    }
+    word.clone()
+}

@@ -1,0 +1,388 @@
+/// Text inside of Markdown blocks.
+namespace convert.md
+
+/// What was found at a place in a text: its end, and the text inside of it.
+@derive(Copy)
+priv struct Span { end: u64 = 0, from: u64 = 0, to: u64 = 0, tag: u8 = 0 }
+
+/// The characters of an e-mail address before the `@`, as the text rule of marked sees them.
+priv fn mail_char(c: u8) -> bool { alnum(c) || among(c, ".!#$$%&'*+/=?_`{|}~-") }
+
+/// Text as HTML, or as plain text for the description of an image.
+priv fn read_text(mut r: Reader, s: str, plain: bool) -> str {
+    let out = ""
+    r.depth += 1
+    spend(mut r, s.len() + 16)
+    // The text with links, code and escapes blanked out, once something needs it.
+    let mask = ""
+    // Text that is not written yet starts here.
+    let from: u64 = 0
+    let raw = false
+    // The character before a delimiter: ASCII as it is, `a`, `.` or a space for others, 1 for the rest.
+    let prev: u8 = 0
+    let next_prev: u8 = 0
+    // The last run of e-mail characters.
+    let mail = Span {}
+    let i: u64 = 0
+    while i < s.len() && !spent(mut r) {
+        prev = next_prev
+        next_prev = 0
+        let c = s.byte(i)
+        let end: u64 = 0
+        let html = ""
+
+        if c == '\\' && class(s, i + 1) == '.' && s.byte(i + 1) < 128 {
+            end = i + 2
+            if plain { convert.copy(mut html, s, i + 1, end) } else { escape(mut html, s[i + 1..end], false) }
+        } else if c == '<' {
+            end = markup_tag(mut r, s, i)
+            if end > 0 {
+                convert.copy(mut html, s, i, end)
+            } else {
+                let a = angle(s, i)
+                end = a.end
+                if end > 0 { auto_link(mut html, s[a.from..a.to], if a.tag == '@' { "mailto:" } else { "" }, plain) }
+            }
+        } else if c == '[' || (c == '!' && at(s, i + 1) == '[') {
+            end = read_link(mut r, s, i, plain, mut html)
+            if end == 0 {
+                end = read_reference(mut r, s, i, plain, mut html)
+                if end == OPEN {
+                    // Not a link: the bracket is text.
+                    if from == i { raw = false }
+                    i += 1
+                    continue
+                }
+            }
+        } else if c == '*' || c == '_' || c == '~' {
+            if opens(s, i, prev) {
+                if mask.is_empty() { mask = masked(mut r, s) }
+                let d = delimited(mut r, s, mask, i, prev)
+                end = d.end
+                if end > 0 {
+                    let text = read_text(mut r, s[d.from..d.to], plain)
+                    if plain { text = convert.part(s, d.from, d.to) }
+                    wrap(mut html, text, if d.tag == 'e' { "em>" } else if d.tag == 's' { "strong>" } else { "del>" }, plain)
+                }
+            }
+        } else if c == '`' {
+            let d = code_span(mut r, s, i)
+            end = d.end
+            if end > 0 {
+                let text = convert.swap(s[d.from..d.to], '\n', " ")
+                let n = text.len()
+                if text.byte(0) == ' ' && text.byte(n - 1) == ' ' && spaces(text, 0) < n { text = convert.part(text, 1, n - 1) }
+                let shown = ""
+                if plain { shown = move text } else { escape(mut shown, text, true) }
+                wrap(mut html, shown, "code>", plain)
+            }
+        }
+        if end == 0 && (c == ' ' || c == '\\') {
+            let k = if c == ' ' { spaces(s, i) } else { i + 1 }
+            if at(s, k) == '\n' && (c == '\\' || k > i + 1) && convert.skip_space(s, k) < s.len() {
+                end = blanks(s, k + 1)
+                if !plain { kit.put(mut html, "<br>") }
+            }
+        }
+        if end == 0 && !r.in_link {
+            let (stop, before) = address(mut r, s, i, mut mail)
+            end = stop
+            if end > 0 { auto_link(mut html, s[i..end], before, plain) }
+        }
+
+        if end > 0 {
+            flush(mut out, s[from..i], plain || raw)
+            kit.put(mut out, html)
+            from = end
+            i = end
+            continue
+        }
+        if from == i { raw = r.raw }
+        i = text_end(s, i, mut mail)
+        let k = before(s, i)
+        let b = s.byte(k)
+        next_prev = if b == '_' { prev } else if b < 128 { b } else {
+            let what = class(s, k)
+            if what == '?' || b >= 240 { 1 } else { what }
+        }
+    }
+    flush(mut out, s[from..s.len()], plain || raw)
+    r.depth -= 1
+    out
+}
+
+@inline(never)
+priv fn flush(mut out: str, s: str, raw: bool) { if raw { kit.put(mut out, s) } else { escape(mut out, s, false) } }
+
+@inline(never)
+priv fn wrap(mut out: str, text: str, tag: str, plain: bool) {
+    if !plain {
+        convert.byte(mut out, '<')
+        kit.put(mut out, tag)
+    }
+    kit.put(mut out, text)
+    if !plain {
+        kit.put(mut out, "</")
+        kit.put(mut out, tag)
+    }
+}
+
+/// A link that is its own text.
+@inline(never)
+priv fn auto_link(mut out: str, text: str, scheme: str, plain: bool) {
+    if !plain {
+        kit.put(mut out, "<a href=\"")
+        kit.put(mut out, scheme)
+        escape_url(mut out, text, true)
+        kit.put(mut out, "\">")
+    }
+    if plain { kit.put(mut out, text) } else { escape(mut out, text, true) }
+    if !plain { kit.put(mut out, "</a>") }
+}
+
+/// HTML inside of text. Links and raw elements change how the text behind them is read.
+priv fn markup_tag(mut r: Reader, s: str, i: u64) -> u64 {
+    let end = markup(s, i, true)
+    if end == OPEN {
+        spend(mut r, s.len() - i)
+        return 0
+    }
+    if end == 0 { end = tag(s, i, true) }
+    if end == 0 { return 0 }
+    let shut = at(s, i + 1) == '/'
+    let from = i + (if shut { 2 } else { 1 })
+    let to = from
+    while letter(at(s, to)) { to += 1 }
+    let closed = at(s, to) == '>'
+    if to == from || !(closed || convert.space_len(s, to) > 0) { return end }
+    let name = convert.recase(s[from..to], false)
+    if name == "a" {
+        if if shut { closed } else { at(s, to) == ' ' } { r.in_link = !shut }
+    } else if convert.one_of(name, " pre code kbd script ") { r.raw = !shut }
+    end
+}
+
+/// `<https://…>` or `<name@example.com>`.
+priv fn angle(s: str, i: u64) -> Span {
+    let from = i + 1
+    let j = from
+    while alnum(at(s, j)) || among(at(s, j), "+.-") { j += 1 }
+    if letter(at(s, from)) && at(s, j) == ':' && j - from > 1 && j - from < 33 {
+        while j < s.len() && s.byte(j) > 31 && !among(s.byte(j), "<>") && convert.space_len(s, j) == 0 { j += 1 }
+        return if at(s, j) == '>' { Span { end: j + 1, from: from, to: j } } else { Span {} }
+    }
+    j = from
+    while mail_char(at(s, j)) { j += 1 }
+    if j == from || at(s, j) != '@' { return Span {} }
+    let names: u64 = 0
+    while true {
+        let a = j + 1
+        j = a
+        while alnum(at(s, j)) || at(s, j) == '-' { j += 1 }
+        if j == a || j > a + 63 || s.byte(a) == '-' || s.byte(j - 1) == '-' { return Span {} }
+        names += 1
+        if at(s, j) != '.' { break }
+    }
+    if names > 1 && at(s, j) == '>' { Span { end: j + 1, from: from, to: j, tag: '@' } } else { Span {} }
+}
+
+/// Is `@` behind the e-mail characters that start at `i`?
+@inline(never)
+priv fn mail_at(s: str, i: u64, mut seen: Span) -> bool {
+    if i < seen.from || i >= seen.to {
+        let j = i
+        while mail_char(at(s, j)) { j += 1 }
+        seen = Span { from: i, to: j }
+    }
+    seen.to > i && at(s, seen.to) == '@'
+}
+
+/// How long the `https://`, `http://` or `ftp://` that starts here is.
+@inline(never)
+priv fn protocol(s: str, i: u64) -> u64 {
+    let c = at(s, i) | 32
+    if c != 'h' && c != 'f' { return 0 }
+    if begins(s, i, "http://", true) { 7 } else if begins(s, i, "https://", true) { 8 } else if begins(s, i, "ftp://", true) { 6 } else { 0 }
+}
+
+/// An address in plain text, and what its link needs in front.
+priv fn address(mut r: Reader, s: str, i: u64, mut seen: Span) -> (u64, str) {
+    let www = begins(s, i, "www.", false)
+    let n = if www { 4 } else { protocol(s, i) }
+    let end = i + n
+    if n > 0 && (alnum(at(s, end)) || at(s, end) == '-') {
+        while end < s.len() && s.byte(end) != '<' && convert.space_len(s, end) == 0 { end += convert.char_len(s, end) }
+        return (trail(s, i, end), if www { "http://" } else { "" })
+    }
+    if !mail_at(s, i, mut seen) { return (0, "") }
+    // The run is the same for every character in it.
+    let known = std.num.max(i, seen.end)
+    let j = known
+    while alnum(at(s, j)) || among(at(s, j), "._+-") { j += 1 }
+    seen.end = j
+    spend(mut r, j - known + 1)
+    if j == i || at(s, j) != '@' { return (0, "") }
+    let k = host(s, j + 1)
+    if k == j + 1 { return (0, "") }
+    end = k
+    let dotted = false
+    while at(s, end) == '.' {
+        k = host(s, end + 1)
+        if k == end + 1 || !alnum(s.byte(k - 1)) { break }
+        end = k
+        dotted = true
+    }
+    if dotted { (end, "mailto:") } else { (0, "") }
+}
+
+priv fn host(s: str, from: u64) -> u64 {
+    let i = from
+    while wordy(at(s, i)) || at(s, i) == '-' { i += 1 }
+    i
+}
+
+/// Takes punctuation off the end of an address, and brackets that do not close.
+priv fn trail(s: str, from: u64, to: u64) -> u64 {
+    let end = to
+    while true {
+        let i = from
+        let stop = end
+        while i < end {
+            let c = s.byte(i)
+            if among(c, "?!.,:;*_'\"~)") {
+                let k = i
+                while k < end && among(s.byte(k), "?!.,:;*_'\"~)") { k += 1 }
+                if k == end {
+                    // One at a time, but only the last one can matter for `&`.
+                    stop = if k > i + 1 { i + 1 } else { i }
+                    break
+                }
+                i = k
+            } else if c == '(' {
+                let k = convert.seek(s, i, ')')
+                if k >= end { stop = i; break }
+                i = k + 1
+            } else if c == '&' {
+                let k = i + 1
+                while alnum(at(s, k)) { k += 1 }
+                if k > i + 1 && k + 1 == end && s.byte(k) == ';' { stop = i; break }
+                i += 1
+            } else { i += 1 }
+        }
+        if stop == end { return end }
+        end = stop
+    }
+    end
+}
+
+/// Are there two spaces and a line break here?
+@inline(never)
+priv fn hard_break(s: str, i: u64) -> bool {
+    if at(s, i) != ' ' || at(s, i + 1) != ' ' { return false }
+    at(s, spaces(s, i)) == '\n'
+}
+
+/// Where plain text that starts at `i` has to stop because something else may start.
+priv fn text_end(s: str, i: u64, mut seen: Span) -> u64 {
+    let c = s.byte(i)
+    let p = if c == '`' || c == '~' { run(s, i, c) } else { i + convert.char_len(s, i) }
+    if at(s, p) == '`' || at(s, p) == '~' || hard_break(s, p) || mail_at(s, p, mut seen) { return p }
+    while p < s.len() {
+        let b = s.byte(p)
+        if among(b, "\\<![`*~_") || (b == 'w' && begins(s, p, "www.", false)) || protocol(s, p) > 0 { break }
+        p += convert.char_len(s, p)
+        if (b != ' ' && hard_break(s, p)) || (!mail_char(b) && mail_at(s, p, mut seen)) { break }
+    }
+    p
+}
+
+/// Code between two runs of backticks of the same length.
+priv fn code_span(mut r: Reader, s: str, i: u64) -> Span {
+    let from = run(s, i, '`')
+    let k = from
+    while true {
+        k = convert.seek(s, k, '`')
+        if k == s.len() { break }
+        let end = run(s, k, '`')
+        if end - k == from - i { return Span { end: end, from: from, to: k } }
+        k = end
+    }
+    spend(mut r, k - i)
+    Span {}
+}
+
+/// Can the run of `*`, `_` or `~` at `i` start emphasis?
+priv fn opens(s: str, i: u64, prev: u8) -> bool {
+    let c = s.byte(i)
+    let e = run(s, i, c)
+    let next = if c == '~' { class(s, e) } else { beside(s, e, '*') }
+    if next == 0 || next == ' ' || (c == '~' && e > i + 2) { return false }
+    if next != '.' { return c != '_' || !alnum(prev) }
+    prev == 0 || prev == ' ' || (prev > 8 && prev < 14) || (prev > 31 && prev < 127 && !alnum(prev) && prev != '*' && prev != '_')
+}
+
+/// The class of the character at `i` for a run of `c`: next to `*`, a `~` counts as a letter.
+@inline(never)
+priv fn beside(s: str, i: u64, c: u8) -> u8 { if c == '*' && at(s, i) == '~' { 'a' } else { class(s, i) } }
+
+/// Finds the run that ends the emphasis at `i`.
+priv fn delimited(mut r: Reader, s: str, mask: str, i: u64, prev: u8) -> Span {
+    let c = s.byte(i)
+    let e = run(s, i, c)
+    let size = (e - i).to_i64()
+    let open = size
+    let extra: i64 = 0
+    let k = orphan(mask, e, c)
+    while true {
+        let a = convert.seek(mask, k, c)
+        if a == mask.len() { break }
+        k = run(mask, a, c)
+        let n = (k - a).to_i64()
+        if c == '~' && n != size { continue }
+        let left = beside(mask, before(mask, a), c)
+        let right = beside(mask, k, c)
+        let solid = right != ' ' && right != 0
+        if left == ' ' || (left == '.' && solid && right != '.') {
+            // Only a start.
+            if solid { open += n }
+            continue
+        }
+        if solid && right != '.' && c == '_' { continue }
+        if c != '~' && solid && (left == '.' || right != '.') {
+            // Start or end.
+            if size % 3 != 0 && (size + n) % 3 == 0 {
+                extra += n
+                continue
+            }
+            if prev == c { break }
+        }
+        open -= n
+        if open > 0 { continue }
+        let used = std.num.min(n, n + open + extra)
+        spend(mut r, k - i)
+        let end = a + used.to_u64()
+        if c == '~' { return Span { end: end, from: e, to: end - (e - i), tag: 'd' } }
+        return if std.num.min(size, used) % 2 == 1 { Span { end: end, from: i + 1, to: end - 1, tag: 'e' } } else { Span { end: end, from: i + 2, to: end - 2, tag: 's' } }
+    }
+    spend(mut r, mask.len() - i)
+    Span {}
+}
+
+/// In `__a*b__` the lone `*` does not count. Returns where to go on.
+priv fn orphan(s: str, from: u64, c: u8) -> u64 {
+    let other: u8 = if c == '*' { '_' } else { '*' }
+    if c == '~' { return from }
+    let i = mark(s, from)
+    if at(s, i) != other || at(s, i + 1) != other { return from }
+    i = mark(s, i + 2)
+    if at(s, i) != c { return from }
+    i = mark(s, i + 1)
+    if at(s, i) == other && at(s, i + 1) == other { i } else { from }
+}
+
+@inline(never)
+priv fn mark(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '*' && s.byte(i) != '_' { i += 1 }
+    i
+}

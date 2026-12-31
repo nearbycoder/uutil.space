@@ -1,0 +1,9 @@
+/// Format conversion and preview tools.
+Package {
+    name: "convert"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Stdio]
+    deps: [Dep { name: "kit" }]
+    test_deps: [Dep { name: "golden", caps: [.Fs] }]
+}

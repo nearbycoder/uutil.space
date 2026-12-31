@@ -1,0 +1,23 @@
+{"id":"html-to-jsx","cases":[
+{"action":0,"values":{},"out":["<div className=\"card\"><h2>Hello</h2></div>"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":"  <br>  "},"out":["<br />"]},
+{"action":0,"values":{"in":"<label for=\"x\" class='a' tabindex=1 MAXLENGTH=5 readOnly=\"\">T</label>"},"out":["<label htmlFor=\"x\" className='a' tabIndex=1 maxLength=5 readOnly=\"\">T</label>"]},
+{"action":0,"values":{"in":"<img src=\"a.png\"><br><hr class=\"x\"><input type=text>"},"out":["<img src=\"a.png\" /><br /><hr className=\"x\" /><input type=text />"]},
+{"action":0,"values":{"in":"<img src=\"/a.png\"><img src='a.png' />"},"out":["<img src=\"/a.png\"><img src='a.png' />"]},
+{"action":0,"values":{"in":"<BR><Img SRC=x><colgroup><col span=2></colgroup>"},"out":["<BR /><Img SRC=x /><colgroup><col span=2 /></colgroup>"]},
+{"action":0,"values":{"in":"<br/><br /><wbr><embed><param name=a>"},"out":["<br/><br /><wbr /><embed /><param name=a />"]},
+{"action":0,"values":{"in":"data-class=\"x\" myclass=1 _for=2 -for=3"},"out":["data-className=\"x\" myclass=1 _for=2 -htmlFor=3"]},
+{"action":0,"values":{"in":"<meta charset=utf-8>\r\n<link rel=x href=y>\r\n"},"out":["<meta charset=utf-8 />\r\n<link rel=x href=y />"]},
+{"action":0,"values":{"in":"<br\n  class=\"a\"\n>"},"out":["<br\n  className=\"a\"\n />"]},
+{"action":0,"values":{"in":"<br <img x>"},"out":["<br <img x />"]},
+{"action":0,"values":{"in":"<svg class=\"é\" for=\"日本\">😀<br></svg>"},"out":["<svg className=\"é\" htmlFor=\"日本\">😀<br /></svg>"]},
+{"action":0,"values":{"in":"<!-- class= --><script>for=1;class=2</script>"},"out":["<!-- className= --><script>htmlFor=1;className=2</script>"]},
+{"action":0,"values":{"in":"é class=x éclass=y"},"out":["é className=x éclassName=y"]},
+{"action":0,"values":{"in":"<a href=\"/x\" tabIndex=\"0\">"},"out":["<a href=\"/x\" tabIndex=\"0\">"]},
+{"action":0,"values":{"in":"<area><base><source src=a><track>"},"out":["<area /><base /><source src=a /><track />"]},
+{"action":0,"values":{"in":" <hr> "},"out":["<hr />"]},
+{"action":0,"values":{"in":"<input value=\"a>b\" disabled>"},"out":["<input value=\"a />b\" disabled>"]},
+{"action":0,"values":{"in":"</br><brx><br x>"},"out":["</br><brx><br x />"]},
+{"action":0,"values":{"in":"plain text only"},"out":["plain text only"]}
+]}

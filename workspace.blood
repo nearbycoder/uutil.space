@@ -6,6 +6,10 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/convert",
         "wasm/core",
+        "wasm/convert",
+        "wasm/markdown",
+        "wasm/yaml",
     ]
 }

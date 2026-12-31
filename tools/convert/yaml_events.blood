@@ -1,0 +1,707 @@
+/// A YAML reader that follows js-yaml 5: the same grammar, limits and backtracking, so that it accepts
+/// and rejects the same documents. This file turns text into a flat list of events.
+namespace convert.yaml
+
+priv const NONE: u64 = std.u64.MAX
+priv const MAX_DEPTH: u64 = 100
+
+@derive(Copy)
+priv enum What { Seq, Map, Scalar, Alias, Pop }
+
+/// Byte range of an anchor's name and of a tag, `NONE` when absent.
+@derive(Copy)
+priv struct Props { anchor: u64 = NONE, anchor_end: u64 = 0, tag: u64 = NONE, tag_end: u64 = 0 }
+
+priv fn Props.any(p: Props) -> bool { p.anchor != NONE || p.tag != NONE }
+
+@derive(Copy)
+priv struct Event {
+    what: What
+    from: u64 = NONE
+    to: u64 = NONE
+    props: Props = Props {}
+    /// `'`, `"`, `|`, `>` or 0 for a plain scalar.
+    style: u8 = 0
+    /// `+`, `-` or 0.
+    chomp: u8 = 0
+    indent: i64 = -1
+}
+
+/// Where the reader is. Copied to try something and come back.
+@derive(Copy)
+priv struct Spot { at: u64 = 0, line: u64 = 0, start: u64 = 0, indent: i64 = 0, tab: u64 = NONE, events: u64 = 0 }
+
+@derive(Copy, Eq)
+priv enum Place { FlowIn, FlowOut, BlockIn, BlockOut }
+
+priv struct Reader {
+    s: str
+    p: Spot = Spot {}
+    depth: u64 = 0
+    events: Vec<Event> = []
+    /// `%TAG` handles and their prefixes.
+    tags: Vec<(str, str)> = []
+}
+
+@inline(never)
+priv fn Reader.err(r: Reader, what: str) -> kit.Fail { fault(r.s, r.p.at, what) }
+
+@inline(never)
+priv fn fault(s: str, at: u64, what: str) -> kit.Fail { .Msg("$what at ${kit.position(s, at)}.") }
+
+@inline(never)
+priv fn Reader.ch(r: Reader, ahead: u64) -> u8 { if r.p.at + ahead < r.s.len() { r.s.byte(r.p.at + ahead) } else { 0 } }
+
+@inline(never)
+priv fn eol(c: u8) -> bool { c == '\n' || c == '\r' }
+
+@inline(never)
+priv fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// White space, a line end or the end of the text.
+@inline(never)
+priv fn gap(c: u8) -> bool { c == 0 || blank(c) || eol(c) }
+
+@inline(never)
+priv fn among(c: u8, set: str) -> bool {
+    for i in 0..set.len() { if set.byte(i) == c { return true } }
+    false
+}
+
+@inline(never)
+priv fn bracket(c: u8) -> bool { among(c, ",[]{}") }
+
+@inline(never)
+priv fn Reader.push(mut r: Reader, e: Event) {
+    r.events.push(e)
+    r.p.events = r.events.len()
+}
+
+@inline(never)
+priv fn Reader.back(mut r: Reader, to: Spot) {
+    r.events.truncate(to.events)
+    r.p = to
+}
+
+@inline(never)
+priv fn Reader.empty(mut r: Reader) { r.push(Event { what: .Scalar }) }
+
+priv fn Reader.newline(mut r: Reader) {
+    r.p.at += if r.ch(0) == '\r' && r.ch(1) == '\n' { 2 } else { 1 }
+    r.p.line += 1
+    r.p.start = r.p.at
+    r.p.indent = 0
+    r.p.tab = NONE
+}
+
+/// Skips blanks, line ends and comments. True when a line ended.
+@inline(never)
+priv fn Reader.space(mut r: Reader, comments: bool) -> bool {
+    let from = r.p.line
+    let apart = r.p.at == r.p.start || (r.p.at > 0 && gap(r.s.byte(r.p.at - 1)))
+    while true {
+        while blank(r.ch(0)) {
+            apart = true
+            if r.ch(0) == '\t' && r.p.tab == NONE { r.p.tab = r.p.at }
+            r.p.at += 1
+        }
+        if comments && apart && r.ch(0) == '#' { r.to_eol() }
+        if !eol(r.ch(0)) { break }
+        r.newline()
+        apart = true
+        while r.ch(0) == ' ' { r.p.indent += 1; r.p.at += 1 }
+    }
+    r.p.line > from
+}
+
+priv fn Reader.to_eol(mut r: Reader) { while r.ch(0) != 0 && !eol(r.ch(0)) { r.p.at += 1 } }
+
+/// `---` or `...` here, followed by a gap.
+@inline(never)
+priv fn Reader.marker(r: Reader) -> bool {
+    let c = r.ch(0)
+    (c == '-' || c == '.') && c == r.ch(1) && c == r.ch(2) && gap(r.ch(3))
+}
+
+priv fn Reader.bom(mut r: Reader) {
+    if r.p.at == r.p.start && std.text.matches_at(r.s, r.p.at, "\u{FEFF}") {
+        r.p.at += 3
+        r.p.start = r.p.at
+    }
+}
+
+/// Does another document start on this line?
+@inline(never)
+priv fn Reader.boundary(mut r: Reader) -> bool {
+    if r.p.at != r.p.start { return false }
+    if r.marker() { return true }
+    if r.ch(0) != 0xEF { return false }
+    let was = r.p
+    r.bom()
+    if r.p.at == was.at { return false }
+    let _ = r.space(true)
+    let found = r.p.at == r.p.start && (r.ch(0) == '%' || (r.ch(0) == '-' && r.marker()))
+    r.p = was
+    found
+}
+
+priv fn Reader.printable(r: Reader, from: u64, to: u64) fails { kit.Fail } {
+    for i in from..to {
+        let c = r.s.byte(i)
+        if c >= 32 && c != 0x7F && c != 0xC2 && c != 0xEF { continue }
+        if c == '\t' || eol(c) { continue }
+        if c == 0xC2 && (r.s.byte(i + 1) >= 0xA0 || r.s.byte(i + 1) == 0x85) { continue }
+        if c == 0xEF && (r.s.byte(i + 1) != 0xBF || r.s.byte(i + 2) < 0xBE) { continue }
+        fail fault(r.s, i, "Remove the control character")
+    }
+}
+
+/// Characters allowed in a tag. `whole` also allows the ones a full tag address may hold.
+priv fn tag_ok(t: str, whole: bool) -> bool {
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '%' {
+            if i + 2 >= t.len() || hex(t.byte(i + 1)) > 15 || hex(t.byte(i + 2)) > 15 { return false }
+            i += 3
+            continue
+        }
+        let ok = std.text.is_ascii_alnum(c) || among(c, "-#;/?:@&=+$$.~*'()_") || (whole && among(c, ",!]["))
+        if !ok { return false }
+        i += 1
+    }
+    true
+}
+
+/// 0–15, or more when `c` is not a hexadecimal digit.
+priv fn hex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let low = c | 32
+    if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { 99 }
+}
+
+/// `!`, `!!` or `!name!`.
+priv fn handle_ok(t: str) -> bool {
+    if t == "!" || t == "!!" { return true }
+    if t.len() < 3 || !t.starts_with("!") || !t.ends_with("!") { return false }
+    for i in 1..t.len() - 1 { if !std.text.is_ascii_alnum(t.byte(i)) && t.byte(i) != '-' { return false } }
+    true
+}
+
+priv fn prefix(r: Reader, handle: str) -> Option<str> {
+    for t in r.tags { if t.0 == handle { return .Some(t.1.clone()) } }
+    .None
+}
+
+priv fn Reader.tag(mut r: Reader, mut props: Props, flow: bool) -> bool fails { kit.Fail } {
+    if r.ch(0) != '!' { return false }
+    if props.tag != NONE { fail r.err("Two tags on one value") }
+    let from = r.p.at
+    r.p.at += 1
+    let name = r.p.at
+    let whole = r.ch(0) == '<'
+    if whole {
+        name += 1
+        while r.ch(0) != 0 && r.ch(0) != '>' { r.p.at += 1 }
+        if r.ch(0) == 0 { fail r.err("Unclosed tag") }
+        r.p.at += 1
+    } else {
+        while !gap(r.ch(0)) && !(flow && bracket(r.ch(0))) {
+            if r.ch(0) == '!' {
+                if name > from + 1 { fail r.err("Unexpected ! in a tag") }
+                name = r.p.at + 1
+            }
+            r.p.at += 1
+        }
+        let handle: view str = r.s[from..name]
+        if !handle_ok(handle) || (handle.len() > 2 && prefix(r, handle).is_none()) { fail r.err("Unknown tag") }
+    }
+    let body: view str = r.s[name..r.p.at - (if whole { 1 } else { 0 })]
+    if !tag_ok(body, whole) { fail r.err("Invalid tag") }
+    props.tag = from
+    props.tag_end = r.p.at
+    true
+}
+
+/// The name after `&` or `*`.
+priv fn Reader.name(mut r: Reader) -> (u64, u64) fails { kit.Fail } {
+    r.p.at += 1
+    let from = r.p.at
+    while !gap(r.ch(0)) && !bracket(r.ch(0)) { r.p.at += 1 }
+    if r.p.at == from { fail r.err("Missing anchor name") }
+    (from, r.p.at)
+}
+
+priv fn Reader.anchor(mut r: Reader, mut props: Props) -> bool fails { kit.Fail } {
+    if r.ch(0) != '&' { return false }
+    if props.anchor != NONE { fail r.err("Two anchors on one value") }
+    let (from, to) = r.name()?
+    props.anchor = from
+    props.anchor_end = to
+    true
+}
+
+priv fn Reader.quoted(mut r: Reader, indent: i64, props: Props) fails { kit.Fail } {
+    let quote = r.ch(0)
+    r.p.at += 1
+    let from = r.p.at
+    while r.ch(0) != 0 {
+        let c = r.ch(0)
+        if c == quote {
+            if quote == '\'' && r.ch(1) == quote { r.p.at += 2; continue }
+            let to = r.p.at
+            r.p.at += 1
+            r.push(Event { what: .Scalar, from: from, to: to, props: props, style: quote })
+            return
+        }
+        if quote == '"' && c == '\\' {
+            r.p.at += 1
+            let e = r.ch(0)
+            if !eol(e) {
+                let more: u64 = match e {
+                    'x' => 2,
+                    'u' => 4,
+                    'U' => 8,
+                    '0' | 'a' | 'b' | 't' | '\t' | 'n' | 'v' | 'f' | 'r' | 'e' | ' ' | '"' | '/' | '\\' | 'N' | '_' | 'L' | 'P' => 0,
+                    _ => fail r.err("Unknown escape"),
+                }
+                r.p.at += 1
+                for _k in 0..more {
+                    if hex(r.ch(0)) > 15 { fail r.err("Expected a hexadecimal digit") }
+                    r.p.at += 1
+                }
+                continue
+            }
+        }
+        if eol(r.ch(0)) {
+            let _ = r.space(false)
+            if r.p.indent < indent { fail r.err("Not enough indentation") }
+        } else if r.p.at == r.p.start && r.marker() {
+            fail r.err("The document ends inside a quoted string")
+        } else if c < 32 && c != '\t' {
+            fail r.err("Unexpected control character")
+        } else {
+            r.p.at += 1
+        }
+    }
+    fail r.err("Unclosed string")
+}
+
+/// A `|` or `>` scalar. `parent` is the indentation it has to exceed, plus one.
+priv fn Reader.block(mut r: Reader, parent: i64, props: Props) fails { kit.Fail } {
+    let style = r.ch(0)
+    let chomp: u8 = 0
+    let indent: i64 = -1
+    let fixed = false
+    r.p.at += 1
+    while true {
+        let c = r.ch(0)
+        if c == '+' || c == '-' {
+            if chomp != 0 { fail r.err("Use only one of + and -") }
+            chomp = c
+        } else if std.text.is_ascii_digit(c) {
+            if fixed || c == '0' { fail r.err("Use one digit from 1 to 9 for the indentation of a block") }
+            indent = parent + (c - '0').to_i64() - 1
+            fixed = true
+        } else {
+            break
+        }
+        r.p.at += 1
+    }
+    if blank(r.ch(0)) {
+        while blank(r.ch(0)) { r.p.at += 1 }
+        if r.ch(0) == '#' { r.to_eol() }
+    }
+    if eol(r.ch(0)) { r.newline() } else if r.ch(0) != 0 { fail r.err("Expected a line break") }
+    let widest: i64 = 0
+    let from = r.p.at
+    let to = from
+    while r.ch(0) != 0 {
+        let line = r.p.at
+        let col: i64 = 0
+        while r.ch(0) == ' ' { col += 1; r.p.at += 1 }
+        let c = r.ch(0)
+        let end = r.p.at
+        r.p.at = line
+        if c == 0 {
+            if col > std.num.max(indent, 0) { to = end }
+            break
+        }
+        if r.boundary() { break }
+        if eol(c) {
+            if indent == -1 { widest = std.num.max(widest, col) }
+        } else {
+            if indent == -1 {
+                r.p.at = end
+                if c == '\t' && col < parent { fail r.err("Use spaces, not tabs, for indentation") }
+                if col < widest { fail r.err("Inconsistent indentation") }
+                r.p.at = line
+                if col >= parent { indent = col }
+            }
+            if col < (if indent == -1 { parent + 1 } else { indent }) {
+                r.p.indent = col
+                r.p.at = end
+                break
+            }
+        }
+        r.to_eol()
+        to = r.p.at
+        if r.ch(0) != 0 {
+            r.newline()
+            to = r.p.at
+        }
+    }
+    r.printable(from, to)?
+    r.push(Event { what: .Scalar, from: from, to: to, props: props, style: style, chomp: chomp, indent: indent })
+}
+
+priv fn Reader.plain(mut r: Reader, indent: i64, place: Place, props: Props) -> bool fails { kit.Fail } {
+    let flow = place == .FlowIn
+    let c = r.ch(0)
+    if gap(c) || among(c, "#&*!|>'\"%@`") || (flow && bracket(c)) { return false }
+    if (c == '?' || c == '-') && (gap(r.ch(1)) || (flow && bracket(r.ch(1)))) { return false }
+    let from = r.p.at
+    let to = from
+    while r.ch(0) != 0 && !r.boundary() {
+        let c = r.ch(0)
+        if c == ':' {
+            if gap(r.ch(1)) || (flow && bracket(r.ch(1))) { break }
+        } else if c == '#' {
+            if r.p.at > 0 && gap(r.s.byte(r.p.at - 1)) { break }
+        } else if flow && bracket(c) {
+            break
+        } else if eol(c) {
+            let was = r.p
+            let _ = r.space(false)
+            if r.p.indent >= indent { continue }
+            r.p = Spot { tab: r.p.tab, ..was }
+            break
+        }
+        r.p.at += 1
+        if !blank(c) { to = r.p.at }
+    }
+    if to == from { return false }
+    r.printable(from, to)?
+    r.push(Event { what: .Scalar, from: from, to: to, props: props })
+    true
+}
+
+@inline(never)
+priv fn Reader.flow_space(mut r: Reader, indent: i64) fails { kit.Fail } {
+    let moved = r.space(true)
+    if (moved || r.p.tab != NONE) && r.p.indent < indent { fail r.err("Not enough indentation") }
+}
+
+priv fn Reader.flow(mut r: Reader, indent: i64, props: Props) fails { kit.Fail } {
+    let map = r.ch(0) == '{'
+    r.push(Event { what: if map { .Map } else { .Seq }, from: r.p.at, props: props })
+    r.p.at += 1
+    let next = true
+    while r.ch(0) != 0 {
+        r.flow_space(indent)?
+        let c = r.ch(0)
+        if c == (if map { '}' } else { ']' }) {
+            r.p.at += 1
+            r.push(Event { what: .Pop })
+            return
+        }
+        if !next { fail r.err("Missing comma or closing bracket") }
+        if c == ',' { fail r.err("Unexpected comma") }
+        let explicit = c == '?' && r.ch(1) != 0 && gap(r.ch(1))
+        if explicit {
+            r.p.at += 1
+            r.flow_space(indent)?
+        }
+        let line = r.p.line
+        let entry = r.p
+        let key = r.node(indent, .FlowIn, false, true, true)?
+        r.flow_space(indent)?
+        let pair = (map || explicit || r.p.line == line) && r.ch(0) == ':'
+        if pair {
+            r.p.at += 1
+            r.flow_space(indent)?
+        }
+        if (pair || explicit) && !map {
+            r.push(Event { what: .Map, from: entry.at })
+            let k = r.events.len() - 1
+            while k > entry.events {
+                r.events.swap(k, k - 1)
+                k -= 1
+            }
+        }
+        if !key && (map || pair || explicit) { r.empty() }
+        if pair {
+            if !r.node(indent, .FlowIn, false, true, true)? { r.empty() }
+            r.flow_space(indent)?
+        } else if map || explicit {
+            r.empty()
+        }
+        if (pair || explicit) && !map { r.push(Event { what: .Pop }) }
+        next = r.ch(0) == ','
+        if next { r.p.at += 1 }
+    }
+    fail r.err("Unclosed bracket")
+}
+
+@inline(never)
+priv fn Reader.dash(r: Reader) -> bool { r.ch(0) == '-' && gap(r.ch(1)) }
+
+priv fn Reader.sequence(mut r: Reader, indent: i64, props: Props) -> bool fails { kit.Fail } {
+    if r.p.tab != NONE || !r.dash() { return false }
+    r.push(Event { what: .Seq, from: r.p.at, props: props })
+    while r.dash() {
+        if r.p.tab != NONE {
+            r.p.at = r.p.tab
+            fail r.err("Use spaces, not tabs, for indentation")
+        }
+        let line = r.p.line
+        r.p.at += 1
+        let moved = r.space(true)
+        if r.p.tab != NONE && r.dash() { fail r.err("Inconsistent list indentation") }
+        if moved && r.p.indent <= indent { r.empty() } else { let _ = r.node(indent, .BlockIn, false, true, true)? }
+        let _ = r.space(true)
+        if r.p.indent < indent || r.p.at >= r.s.len() { break }
+        if r.p.indent > indent || (r.p.line == line && r.dash()) { fail r.err("Inconsistent list indentation") }
+    }
+    r.push(Event { what: .Pop })
+    true
+}
+
+priv fn Reader.mapping(mut r: Reader, indent: i64, flow_indent: i64, props: Props) -> bool fails { kit.Fail } {
+    let at_key = false
+    let found = false
+    let open = false
+    let waiting = false
+    if r.p.tab != NONE { return false }
+    while r.ch(0) != 0 {
+        if !at_key && r.p.tab != NONE {
+            r.p.at = r.p.tab
+            fail r.err("Use spaces, not tabs, for indentation")
+        }
+        let line = r.p.line
+        let c = r.ch(0)
+        if (c == '?' || c == ':') && gap(r.ch(1)) {
+            if !open {
+                r.push(Event { what: .Map, from: r.p.at, props: props })
+                open = true
+            }
+            // Two `?` in a row, or a `:` without a key, leave an empty key or value.
+            if at_key == (c == '?') { r.empty() }
+            at_key = c == '?'
+            found = true
+            r.p.at += 1
+            waiting = true
+        } else {
+            if at_key {
+                r.empty()
+                at_key = false
+            }
+            let before = r.p
+            if !r.node(flow_indent, .FlowOut, false, true, true)? { break }
+            let same = r.p.line == line
+            if same { while blank(r.ch(0)) { r.p.at += 1 } }
+            if !same || r.ch(0) != ':' {
+                if found { fail r.err(if same { "Expected : after a key" } else { "A key must fit on one line" }) }
+                if !props.any() { return true }
+                r.back(before)
+                return false
+            }
+            r.p.at += 1
+            if !gap(r.ch(0)) { fail r.err("Expected a space after :") }
+            if !open {
+                r.back(before)
+                r.push(Event { what: .Map, from: before.at, props: props })
+                open = true
+                let _ = r.node(flow_indent, .FlowOut, false, true, true)?
+                while blank(r.ch(0)) { r.p.at += 1 }
+                r.p.at += 1
+            }
+            found = true
+            waiting = false
+        }
+        if r.node(indent, .BlockOut, true, waiting, true)? { waiting = false }
+        if !at_key && waiting {
+            r.empty()
+            waiting = false
+        }
+        let _ = r.space(true)
+        if (r.p.line == line || r.p.indent > indent) && r.ch(0) != 0 { fail r.err("Inconsistent indentation") }
+        if r.p.indent < indent { break }
+    }
+    if !found { return false }
+    if at_key { r.empty() }
+    if open { r.push(Event { what: .Pop }) }
+    true
+}
+
+/// Reads a mapping and checks that a mapping event really starts at `r.p.events`.
+@inline(never)
+priv fn Reader.mapped(mut r: Reader, indent: i64, flow_indent: i64, props: Props, first: u64) -> bool fails { kit.Fail } {
+    r.mapping(indent, flow_indent, props)? && first < r.events.len() && r.events[first].what is .Map
+}
+
+/// Reads one value. `seek` allows it to start on a later line, `compact` allows a collection to start
+/// on this one, and `loose` allows properties to belong to the first key of a mapping.
+priv fn Reader.node(mut r: Reader, parent: i64, place: Place, seek: bool, compact: bool, loose: bool) -> bool fails { kit.Fail } {
+    if r.depth >= MAX_DEPTH { fail r.err("Too many nested levels") }
+    r.depth += 1
+    let block = place == .BlockIn || place == .BlockOut
+    let collections = block
+    let moved = false
+    let status: i64 = 1
+    let props = Props {}
+    let first: Option<Spot> = .None
+    let done = false
+    if seek && r.space(true) {
+        moved = true
+        status = r.p.indent - parent
+    }
+    while status > 0 {
+        let c = r.ch(0)
+        let was = r.p
+        if c != '!' && c != '&' { break }
+        if moved && block && props.any() {
+            if r.mapped((r.p.at - r.p.start).to_i64(), parent + 1, props, was.events)? {
+                r.depth -= 1
+                return true
+            }
+            r.back(was)
+        }
+        if moved && (if c == '!' { props.tag } else { props.anchor }) != NONE { break }
+        if !r.tag(mut props, place == .FlowIn)? && !r.anchor(mut props)? { break }
+        if first is .None { first = .Some(was) }
+        if r.space(true) {
+            moved = true
+            collections = block
+            status = r.p.indent - parent
+        } else {
+            collections = false
+        }
+    }
+    if !(moved || compact) { collections = false }
+    let inner = if block { parent + 1 } else { parent }
+    let col = (r.p.at - r.p.start).to_i64()
+    if status > 0 {
+        if collections { done = r.sequence(col, props)? || r.mapping(col, inner, props)? }
+        let c = r.ch(0)
+        if !done && (c == '[' || c == '{') {
+            r.flow(inner, props)?
+            done = true
+        }
+        if !done && loose && block && !collections && c != '|' && c != '>' && first is .Some(start) {
+            let was = r.p
+            r.back(start)
+            done = r.mapped((start.at - start.start).to_i64(), inner, Props {}, was.events)?
+            if !done { r.back(was) }
+        }
+        if !done {
+            done = true
+            if block && (c == '|' || c == '>') { r.block(inner, props)? }
+            else if c == '\'' || c == '"' { r.quoted(inner, props)? }
+            else if c == '*' {
+                if props.any() { fail r.err("An alias cannot have a tag or an anchor") }
+                let (from, to) = r.name()?
+                r.push(Event { what: .Alias, from: from, to: to })
+            }
+            else { done = r.plain(inner, place, props)? }
+        }
+    } else if status == 0 && place == .BlockOut && collections {
+        done = r.sequence(col, props)?
+    }
+    if !done && (props.any() || block) {
+        r.push(Event { what: .Scalar, props: props })
+        done = true
+    }
+    r.depth -= 1
+    done
+}
+
+/// The next word on this line, or `""`.
+@inline(never)
+priv fn Reader.word(mut r: Reader) -> str {
+    let from = r.p.at
+    while blank(r.ch(0)) { r.p.at += 1 }
+    if r.ch(0) == '#' && r.p.at > from { return "" }
+    from = r.p.at
+    while !gap(r.ch(0)) { r.p.at += 1 }
+    convert.part(r.s, from, r.p.at)
+}
+
+/// A `%YAML` or `%TAG` line.
+priv fn Reader.directive(mut r: Reader, mut version: bool) -> bool fails { kit.Fail } {
+    if r.p.indent > 0 || r.ch(0) != '%' { return false }
+    r.p.at += 1
+    if gap(r.ch(0)) { fail r.err("Missing directive name") }
+    let name = r.word()
+    let one = r.word()
+    let two = r.word()
+    let more = r.word()
+    r.to_eol()
+    if eol(r.ch(0)) { r.newline() }
+    let ok = true
+    if name == "YAML" {
+        let dot = convert.seek(one, 0, '.')
+        ok = !version && two.is_empty() && dot > 0 && dot + 1 < one.len()
+        for i in 0..one.len() { if i != dot && !std.text.is_ascii_digit(one.byte(i)) { ok = false } }
+        ok = ok && kit.read_num(one[0..dot]) == 1.0
+        version = true
+    } else if name == "TAG" {
+        ok = handle_ok(one) && prefix(r, one).is_none() && more.is_empty() && !two.is_empty() && tag_ok(two, true) && !among(two.byte(0), ",[]")
+        r.tags.push((move one, move two))
+    }
+    if !ok { fail r.err("Invalid directive") }
+    true
+}
+
+/// Reads one document. False when there was only an end marker.
+priv fn Reader.document(mut r: Reader, first: bool) -> bool fails { kit.Fail } {
+    let _ = r.space(true)
+    let version = false
+    let declared = false
+    while r.directive(mut version)? {
+        declared = true
+        let _ = r.space(true)
+    }
+    let compact = true
+    let opened = r.p.indent == 0 && r.ch(0) == '-' && r.marker()
+    if opened {
+        r.p.at += 3
+        compact = r.space(true)
+    } else if declared {
+        fail r.err("Expected --- after the directives")
+    } else if r.p.at == r.p.start && r.marker() {
+        r.p.at += 3
+        let _ = r.space(true)
+        return false
+    }
+    if !first { fail .Msg("The text holds more than one YAML document. Convert them one at a time.") }
+    if !r.node(r.p.indent - 1, .BlockOut, false, compact, compact)? { r.empty() }
+    let _ = r.space(true)
+    if r.p.at == r.p.start && r.marker() {
+        if r.ch(0) == '-' { return true }
+        let line = r.p.line
+        r.p.at += 3
+        let _ = r.space(true)
+        if r.p.line > line || r.p.at >= r.s.len() { return true }
+    } else if r.p.at >= r.s.len() || r.boundary() {
+        return true
+    }
+    fail r.err("Unexpected text after the document")
+}
+
+/// Reads the events of a text that holds exactly one document.
+priv fn read(s: str) -> Reader fails { kit.Fail } {
+    let r = Reader { s: s.clone() }
+    r.p.at = convert.seek(s, 0, 0)
+    if r.p.at < s.len() { fail r.err("Remove the null character") }
+    r.p.at = 0
+    let any = false
+    while r.p.at < r.s.len() {
+        r.bom()
+        let _ = r.space(true)
+        if r.p.at >= r.s.len() { break }
+        if r.document(!any)? { any = true }
+    }
+    if !any { fail .Msg("Enter a YAML document.") }
+    r
+}

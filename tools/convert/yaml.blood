@@ -1,0 +1,25 @@
+/// YAML to JSON.
+namespace convert.yaml_to_json
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("key: value", "YAML", "name: uutil.space\nactive: true\nfeatures:\n  - json\n  - yaml", 12),
+        actions: [kit.Action { label: "Convert" }],
+        filename: "output.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(kit.print(convert.yaml.load(i.get("in"))?)) }
+
+/// JSON to YAML.
+namespace convert.json_to_yaml
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("{\"a\":1}", "JSON", "{\"name\":\"uutil.space\",\"active\":true}", 12),
+        actions: [kit.Action { label: "Convert" }],
+        filename: "output.yaml",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(convert.yaml.dump(kit.parse_json(i.get("in"))?)) }

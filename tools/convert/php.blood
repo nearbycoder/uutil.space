@@ -1,0 +1,163 @@
+/// JSON to PHP array syntax.
+namespace convert.json_to_php
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("{\"a\":1}", "JSON", "{\"name\":\"uutil\",\"count\":3,\"active\":true}", 12),
+        actions: [kit.Action { label: "Convert to PHP" }],
+        filename: "array.php",
+    }
+}
+
+priv fn quoted(mut out: str, s: str) {
+    kit.put(mut out, "'")
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != '\\' && s.byte(i) != '\'' { continue }
+        convert.copy(mut out, s, from, i)
+        kit.put(mut out, "\\")
+        from = i
+    }
+    convert.copy(mut out, s, from, s.len())
+    kit.put(mut out, "'")
+}
+
+priv fn indent(mut out: str, depth: u64) {
+    kit.put(mut out, "\n")
+    for _d in 0..depth { kit.put(mut out, "  ") }
+}
+
+priv fn write(mut out: str, v: kit.Json, depth: u64) {
+    match v {
+        .Null => kit.put(mut out, "null"),
+        .Bool(b) => kit.put(mut out, if b { "true" } else { "false" }),
+        .Num(x) => kit.push_num(mut out, x),
+        .Str(s) => quoted(mut out, s),
+        .Arr(xs) => {
+            kit.put(mut out, "[")
+            for i in 0..xs.len() {
+                if i > 0 { kit.put(mut out, ",") }
+                indent(mut out, depth + 1)
+                write(mut out, xs[i], depth + 1)
+            }
+            if !xs.is_empty() { indent(mut out, depth) }
+            kit.put(mut out, "]")
+        },
+        .Obj(o) => {
+            kit.put(mut out, "[")
+            for i in 0..o.len() {
+                if i > 0 { kit.put(mut out, ",") }
+                indent(mut out, depth + 1)
+                let key: view str = o.items[i].0
+                if !key.is_empty() && std.text.skip_bytes(key, 0, { b => std.text.is_ascii_digit(b) }) == key.len() {
+                    kit.put(mut out, key)
+                } else {
+                    quoted(mut out, key)
+                }
+                kit.put(mut out, " => ")
+                write(mut out, o.items[i].1, depth + 1)
+            }
+            if o.len() > 0 { indent(mut out, depth) }
+            kit.put(mut out, "]")
+        },
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let out = ""
+    write(mut out, kit.parse_json(i.get("in"))?, 0)
+    kit.text(move out)
+}
+
+/// JSON to PHP's `serialize` format.
+namespace convert.php_serializer
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("{\"a\":1}", "JSON Input", "{\"name\":\"uutil\",\"id\":1}", 12),
+        actions: [kit.Action { label: "Serialize" }],
+        filename: "serialized.txt",
+    }
+}
+
+priv fn text(mut out: str, s: str) {
+    kit.put(mut out, "s:")
+    std.text.push_u64(mut out, s.len())
+    kit.put(mut out, ":\"")
+    kit.put(mut out, s)
+    kit.put(mut out, "\";")
+}
+
+priv fn open(mut out: str, n: u64) {
+    kit.put(mut out, "a:")
+    std.text.push_u64(mut out, n)
+    kit.put(mut out, ":{")
+}
+
+priv fn write(mut out: str, v: kit.Json) {
+    match v {
+        .Null => kit.put(mut out, "N;"),
+        .Bool(b) => kit.put(mut out, if b { "b:1;" } else { "b:0;" }),
+        .Num(x) => {
+            kit.put(mut out, if kit.is_whole(x) && x.abs() < 1e21 { "i:" } else { "d:" })
+            kit.put(mut out, convert.recase(kit.num(x), true))
+            kit.put(mut out, ";")
+        },
+        .Str(s) => text(mut out, s),
+        .Arr(xs) => {
+            open(mut out, xs.len())
+            for i in 0..xs.len() {
+                kit.put(mut out, "i:")
+                std.text.push_u64(mut out, i)
+                kit.put(mut out, ";")
+                write(mut out, xs[i])
+            }
+            kit.put(mut out, "}")
+        },
+        .Obj(o) => {
+            open(mut out, o.len())
+            for i in 0..o.len() {
+                text(mut out, o.items[i].0)
+                write(mut out, o.items[i].1)
+            }
+            kit.put(mut out, "}")
+        },
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let out = ""
+    write(mut out, kit.parse_json(i.get("in"))?)
+    kit.text(move out)
+}
+
+/// PHP's `serialize` format to JSON.
+namespace convert.php_unserializer
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("a:1:{s:3:\"foo\";s:3:\"bar\";}", "Serialized Input", "a:2:{s:4:\"name\";s:5:\"uutil\";s:2:\"id\";i:1;}", 12),
+        actions: [kit.Action { label: "Unserialize" }],
+        filename: "output.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    kit.text(kit.print(convert.unserialize(i.get("in"))?))
+}
+
+/// PHP literals, or serialized PHP, to JSON.
+namespace convert.php_to_json
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("<?php ['a' => 1];", "PHP Source or Serialized Value", "<?php ['name' => 'uutil', 'count' => 3, 'active' => true];", 12),
+        actions: [kit.Action { label: "Convert to JSON" }],
+        filename: "output.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = convert.trimmed(i.get("in"))
+    kit.text(kit.print(if convert.is_serialized(s) { convert.unserialize(s)? } else { convert.php_literal(s)? }))
+}

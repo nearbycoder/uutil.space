@@ -1,0 +1,283 @@
+/// Block quotes and lists.
+namespace convert.md
+
+/// The lines of a block quote at `i`, with the lazy lines that continue its paragraphs.
+priv fn quoted(s: str, i: u64) -> u64 {
+    let end = i
+    while true {
+        let j = lead(s, end, 3)
+        if at(s, j) != '>' { break }
+        j += 1
+        if at(s, j) == ' ' { j += 1 }
+        if !eol(s, j) {
+            j = line_end(s, j)
+            while j + 1 < s.len() && s.byte(j + 1) != '\n' && !interrupts(s, j + 1, .Quote) { j = line_end(s, j + 1) }
+        }
+        end = std.num.min(j + 1, s.len())
+    }
+    while end > i && s.byte(end - 1) == '\n' { end -= 1 }
+    end
+}
+
+/// Removes one `>` from every line. `under` first moves underlines that would make a heading of the
+/// line before the quote.
+priv fn unquote(s: str, under: bool) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let from = i
+        if under && i > 0 && s.byte(i - 1) == '\n' && underline(s, i) > 0 {
+            kit.put(mut out, "    ")
+            from = lead(s, i, 3)
+        } else {
+            let j = lead(s, i, 3)
+            if at(s, j) == '>' { from = if blank(at(s, j + 1)) { j + 2 } else { j + 1 } }
+        }
+        let end = dots(s, from)
+        if end < s.len() { end += convert.char_len(s, end) }
+        convert.copy(mut out, s, from, end)
+        i = end
+    }
+    out
+}
+
+/// A block quote. The length of `raw` is what it takes of the text.
+priv fn read_quote(mut r: Reader, s: str, i: u64) -> Node {
+    let kids: Vec<Node> = []
+    let raw = ""
+    let rest = convert.part(s, i, quoted(s, i))
+    let first = true
+    while !spent(mut r) {
+        // Lines up to the first one that lazily goes on after a `>`.
+        let to: u64 = 0
+        let marked = false
+        let done = false
+        while true {
+            let mark = at(rest, lead(rest, to, 3)) == '>'
+            if marked && !mark { break }
+            marked = mark
+            to = line_end(rest, to)
+            done = to == rest.len()
+            if done { break }
+            to += 1
+        }
+        if !done { to -= 1 }
+        if !first { convert.byte(mut raw, '\n') }
+        first = false
+        convert.copy(mut raw, rest, 0, to)
+        let top = r.top
+        r.top = true
+        read_blocks(mut r, unquote(rest[0..to], true), mut kids, true)
+        r.top = top
+        if done { break }
+        let more = convert.part(rest, to + 1, rest.len())
+        let what = if kids.is_empty() { What.Space } else { kids[kids.len() - 1].what }
+        if what == .Code { break }
+        rest = more.clone()
+        if what != .Quote && what != .List { continue }
+
+        // The lines go on inside of the last quote or list, which is read again with them.
+        let last = kids.len() - 1
+        let old = std.mem.take(mut kids[last].raw)
+        kids.truncate(last)
+        let size = old.len()
+        convert.byte(mut old, '\n')
+        if what == .Quote {
+            kit.put(mut old, unquote(more, false))
+            kids.push(read_quote(mut r, old, 0))
+            convert.byte(mut raw, '\n')
+            kit.put(mut raw, more)
+            break
+        }
+        kit.put(mut old, more)
+        if read_list(mut r, old, 0) is .Some(node) {
+            raw = cut(raw, raw.len() - std.num.min(size, raw.len()))
+            kit.put(mut raw, node.raw)
+            let from = node.raw.len()
+            rest = convert.part(old, from, old.len())
+            kids.push(node)
+        } else { break }
+    }
+    Node { what: .Quote, raw: move raw, kids: move kids }
+}
+
+/// The first `n` bytes. Half a character becomes spaces.
+priv fn cut(s: str, n: u64) -> str {
+    let i = n
+    while !s.is_char_boundary(i) { i -= 1 }
+    let out = convert.part(s, 0, i)
+    while out.len() < n { convert.byte(mut out, ' ') }
+    out
+}
+
+/// Tabs as spaces: up to the next multiple of four from column `from` on, or always four without one.
+priv fn expand(s: str, from: Option<u64>) -> str {
+    let out = ""
+    let column = from ?? 0
+    let i: u64 = 0
+    while i < s.len() {
+        let n = convert.char_len(s, i)
+        if s.byte(i) == '\t' {
+            let more = if from is .Some(_) { 4 - column % 4 } else { 4 }
+            for _ in 0..more { convert.byte(mut out, ' ') }
+            column += more
+        } else {
+            convert.copy(mut out, s, i, i + n)
+            column += 1
+        }
+        i += n
+    }
+    out
+}
+
+/// Behind the first `n` UTF-16 units.
+priv fn skip(s: str, n: u64) -> u64 {
+    let i: u64 = 0
+    let left = n
+    while left > 0 && i < s.len() {
+        let size = convert.char_len(s, i)
+        if size == 4 {
+            if left == 1 { break }
+            left -= 1
+        }
+        left -= 1
+        i += size
+    }
+    i
+}
+
+/// `[ ] ` or `[x] ` and the spaces behind it, in front of text.
+priv fn task(s: str) -> u64 {
+    if box(s, 0) == 0 { return 0 }
+    let end = spaces(s, 3)
+    if end > 3 && end < s.len() && convert.space_len(s, end) == 0 { end } else { 0 }
+}
+
+/// 1 for `[ ]`, 2 for `[x]`.
+priv fn box(s: str, i: u64) -> u64 { if at(s, i) != '[' || at(s, i + 2) != ']' { 0 } else if at(s, i + 1) == ' ' { 1 } else if (at(s, i + 1) | 32) == 'x' { 2 } else { 0 } }
+
+/// Does this line end a list item whose text has `most` spaces before it at the most?
+priv fn ends_item(s: str, i: u64, most: u64) -> bool {
+    let p = lead(s, i, most)
+    let m = bullet(s, i, most)
+    at(s, p) == '#' || at(s, p) == '>' || fence(s, i, most, false) > 0 || rule(s, i, most) > 0 || html_start(s, p, true, true) || (m > 0 && (eol(s, m) || blank(at(s, m))))
+}
+
+/// A list. The length of `raw` is what it takes of the text.
+priv fn read_list(mut r: Reader, s: str, start: u64) -> Option<Node> {
+    let mark: u8 = 0
+    let bodies: Vec<str> = []
+    // The box in an item's source, plus one, for tasks.
+    let boxes: Vec<u64> = []
+    let loose = false
+    let open = false
+    let i = start
+    while i < s.len() {
+        let from = i
+        let b = bullet(s, i, 3)
+        if b == 0 || !(eol(s, b) || blank(s.byte(b))) || rule(s, i, 3) > 0 || (mark != 0 && s.byte(b - 1) != mark) { break }
+        mark = s.byte(b - 1)
+        i = line_end(s, b)
+        let line = expand(s[b..i], .Some(b - from))
+        let empty = convert.skip_space(line, 0) == line.len()
+        let indent = b - from + 1
+        let body = ""
+        i = std.num.min(i + 1, s.len())
+        let done = false
+        if !empty {
+            let n = spaces(line, 0)
+            if n > 4 { n = 1 }
+            indent = b - from + n
+            body = convert.part(line, n, line.len())
+        } else if eol(s, blanks(s, i)) {
+            // An item starts with one empty line at the most.
+            i = std.num.min(line_end(s, i) + 1, s.len())
+            done = true
+        }
+        let most = std.num.min(3, indent - 1)
+        while !done && i < s.len() && !ends_item(s, i, most) {
+            let end = line_end(s, i)
+            let flat = expand(s[i..end], .None)
+            let cut = skip(flat, indent)
+            let space = convert.skip_space(s, i) >= end
+            let n = spaces(flat, 0)
+            if space || (n >= indent && n < flat.len()) {
+                convert.byte(mut body, '\n')
+                convert.copy(mut body, flat, cut, flat.len())
+            } else {
+                let p = lead(line, 0, most)
+                let deep = spaces(line, 0)
+                if empty || (deep >= 4 && deep < line.len()) || fence(line, 0, most, false) > 0 || at(line, p) == '#' || rule(line, 0, most) > 0 { break }
+                convert.byte(mut body, '\n')
+                convert.copy(mut body, s, i, end)
+            }
+            empty = space
+            i = std.num.min(end + 1, s.len())
+            line = convert.part(flat, cut, flat.len())
+        }
+        if open { loose = true }
+        // Two line breaks with nothing between them at the end.
+        let k = i
+        while k > from && blank(s.byte(k - 1)) { k -= 1 }
+        if k > from && s.byte(k - 1) == '\n' {
+            k -= 1
+            while k > from && blank(s.byte(k - 1)) { k -= 1 }
+            open = open || (k > from && s.byte(k - 1) == '\n')
+        }
+        let found: u64 = 0
+        if task(body) > 0 {
+            let k = from
+            while box(s, k) == 0 && k < i { k += 1 }
+            found = if k < i { box(s, k) + 1 } else { 1 }
+        }
+        boxes.push(found)
+        bodies.push(move body)
+        spend(mut r, i - from)
+    }
+    if bodies.is_empty() { return .None }
+    let end = convert.trim_to(s, start, i)
+
+    let items: Vec<Node> = []
+    for k in 0..bodies.len() {
+        let kids: Vec<Node> = []
+        r.top = false
+        let text = std.mem.take(mut bodies[k])
+        if k + 1 == bodies.len() { text = convert.part(text, 0, convert.trim_to(text, 0, text.len())) }
+        read_blocks(mut r, text, mut kids, false)
+        for kid in kids {
+            if kid.what == .Space && convert.seek(kid.raw, line_end(kid.raw, 0) + 1, '\n') < kid.raw.len() { loose = true }
+        }
+        items.push(Node { what: .Item, kids: move kids })
+    }
+
+    // The boxes of tasks leave the text. The queue is searched from its end, as marked does.
+    let q = r.queue.len()
+    for k in 0..items.len() {
+        for j in 0..items[k].kids.len() {
+            let what = items[k].kids[j].what
+            let text = what == .Text || what == .Paragraph
+            if j == 0 && text && boxes[k] > 0 {
+                while q > 0 && task(r.queue[q - 1]) == 0 { q -= 1 }
+                if q > 0 {
+                    let was = std.mem.take(mut r.queue[q - 1])
+                    r.queue[q - 1] = convert.part(was, task(was), was.len())
+                }
+                items[k].kids[j].n = boxes[k] - 1
+            }
+            if text && loose { items[k].kids[j].what = .Paragraph }
+        }
+    }
+    let first = lead(s, start, 3)
+    let n: u64 = 0
+    if std.text.is_ascii_digit(s.byte(first)) {
+        n = 1
+        let k = first
+        let value: u64 = 0
+        while std.text.is_ascii_digit(s.byte(k)) {
+            value = value * 10 + (s.byte(k) - '0').to_u64()
+            k += 1
+        }
+        n = value + 1
+    }
+    .Some(Node { what: .List, raw: convert.part(s, start, end), n: n, kids: move items })
+}

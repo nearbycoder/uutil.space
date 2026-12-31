@@ -1,0 +1,328 @@
+/// JSON to YAML in js-yaml's style: 2 spaces, lines folded at 100 characters, and quotes only where
+/// YAML 1.1 or 1.2 would read plain text as something else.
+namespace convert.yaml
+
+priv const WIDTH: u64 = 100
+
+/// Would a YAML 1.1 or 1.2 reader see something other than text here?
+priv fn means_more(s: str) -> bool {
+    if is_null(s) || convert.one_of(s, " = << y Y yes Yes YES on On ON n N no No NO off Off OFF ") || boolean(s).is_some() { return true }
+    number(s, true, true, false).is_some() || old_number(s) || timestamp(s)
+}
+
+/// Numbers only YAML 1.1 knows: `0b1`, `017`, `1_000`, `1:30`, `1:30.5`.
+priv fn old_number(s: str) -> bool {
+    let (_minus, t) = signed(s)
+    if t.is_empty() { return false }
+    let zero = t.byte(0) == '0'
+    if t.starts_with("0b") || t.starts_with("0x") { return radix(t[2..t.len()], if t.byte(1) == 'b' { 2 } else { 16 }).is_some() }
+    if zero && radix(t, 8).is_some() { return true }
+    let end = if t.byte(0) == '_' { 0 } else { run_end(t, 0, true) }
+    if end > 0 {
+        let groups = end
+        while groups < t.len() && t.byte(groups) == ':' {
+            let to = run_end(t, groups + 1, false)
+            if to == groups + 1 || to > groups + 3 || (to == groups + 3 && t.byte(groups + 1) > '5') { return false }
+            groups = to
+        }
+        if groups > end { return groups == t.len() || (t.byte(groups) == '.' && run_end(t, groups + 1, true) == t.len()) }
+        if end == t.len() { return !zero && finite(t) }
+    }
+    if end >= t.len() || t.byte(end) != '.' { return false }
+    end = run_end(t, end + 1, true)
+    if end < t.len() {
+        if (t.byte(end) | 32) != 'e' || end + 2 >= t.len() || !among(t.byte(end + 1), "+-") || run_end(t, end + 2, false) != t.len() { return false }
+    }
+    finite(t)
+}
+
+/// Is this a finite number once its `_` are gone?
+priv fn finite(t: str) -> bool {
+    let bare = convert.swap(t, '_', "")
+    decimal_end(bare) == bare.len() && !bare.is_empty() && kit.read_num(bare) < 1.0 / 0.0
+}
+
+/// Reads one or two digits (or exactly `least`) and moves past them; more than 99 means none.
+priv fn two(s: str, mut at: u64, least: u64) -> u64 {
+    let end = run_end(s, at, false)
+    if end - at < least || end - at > 2 { return 100 }
+    let n: u64 = 0
+    while at < end { n = n * 10 + (s.byte(at) - '0').to_u64(); at += 1 }
+    n
+}
+
+priv fn step(s: str, mut at: u64, c: u8) -> bool {
+    if at >= s.len() || s.byte(at) != c { return false }
+    at += 1
+    true
+}
+
+priv fn timestamp(s: str) -> bool {
+    if s.len() < 8 || run_end(s, 0, false) != 4 { return false }
+    let year = kit.read_num(s[0..4]).to_u64()
+    let at: u64 = 4
+    if !step(s, mut at, '-') { return false }
+    let month = two(s, mut at, 1)
+    if !step(s, mut at, '-') { return false }
+    let day = two(s, mut at, 1)
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: u64 = match month { 2 => if leap { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 }
+    if month < 1 || month > 12 || day < 1 || day > days { return false }
+    if at == s.len() { return at == 10 }
+    if !step(s, mut at, 'T') && !step(s, mut at, 't') {
+        if !blank(s.byte(at)) { return false }
+        while at < s.len() && blank(s.byte(at)) { at += 1 }
+    }
+    if two(s, mut at, 1) > 23 { return false }
+    for _k in 0..2 { if !step(s, mut at, ':') || two(s, mut at, 2) > 59 { return false } }
+    if step(s, mut at, '.') { at = run_end(s, at, false) }
+    if at == s.len() { return true }
+    while at < s.len() && blank(s.byte(at)) { at += 1 }
+    if step(s, mut at, 'Z') { return at == s.len() }
+    if !step(s, mut at, '+') && !step(s, mut at, '-') { return false }
+    if two(s, mut at, 1) > 23 { return false }
+    if step(s, mut at, ':') && two(s, mut at, 2) > 59 { return false }
+    at == s.len()
+}
+
+/// Can one line of text stand without quotes, as far as its characters go?
+priv fn plain_ok(s: str) -> bool {
+    if s.is_empty() { return false }
+    let c = s.byte(0)
+    let last = s.byte(s.len() - 1)
+    if among(c, "?:-") { if s.len() < 2 || blank(s.byte(1)) { return false } }
+    else if blank(c) || among(c, ",[]{}#&*!|>'\"%@`") { return false }
+    if blank(last) || last == ':' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 32 && c != '\t' { return false }
+        if c == '#' && blank(s.byte(i - 1)) { return false }
+        if c == ':' && blank(s.byte(i + 1)) { return false }
+    }
+    true
+}
+
+/// Characters that only double quotes show: tab, DEL, C1 controls, line separators and the like.
+priv fn invisible(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '\t' || c == 0x7F { return true }
+        if (c == 0xC2 || c == 0xE2 || c == 0xEF) && escape(s, i) > 0 { return true }
+    }
+    false
+}
+
+/// Byte length of the character at `i` when double quotes have to escape it, else 0.
+priv fn escape(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c < 32 || c == '"' || c == '\\' || c == 0x7F { return 1 }
+    if c == 0xC2 && s.byte(i + 1) <= 0xA0 { return 2 }
+    if c == 0xE2 && s.byte(i + 1) == 0x80 && (s.byte(i + 2) == 0xA8 || s.byte(i + 2) == 0xA9) { return 3 }
+    if c == 0xEF && s.byte(i + 1) == 0xBB && s.byte(i + 2) == 0xBF { return 3 }
+    if c == 0xEF && s.byte(i + 1) == 0xBF && s.byte(i + 2) >= 0xBE { return 3 }
+    0
+}
+
+priv fn double(mut out: str, s: str) {
+    kit.put(mut out, "\"")
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let n = escape(s, i)
+        if n == 0 { i += 1; continue }
+        convert.copy(mut out, s, from, i)
+        let cp: u32 = std.text.decode_char(s, i).c
+        i += n
+        from = i
+        let short = match cp {
+            0 => "0", 7 => "a", 8 => "b", 9 => "t", 10 => "n", 11 => "v", 12 => "f", 13 => "r", 27 => "e",
+            34 => "\"", 92 => "\\", 0x85 => "N", 0xA0 => "_", 0x2028 => "L", 0x2029 => "P", _ => "",
+        }
+        kit.put(mut out, "\\")
+        if !short.is_empty() { kit.put(mut out, short); continue }
+        let digits: u32 = if cp > 255 { 4 } else { 2 }
+        kit.put(mut out, if cp > 255 { "u" } else { "x" })
+        for k in 0..digits {
+            let d = ((cp >> (4 * (digits - 1 - k))) % 16).to_u64()
+            kit.put(mut out, "0123456789ABCDEF"[d..d + 1])
+        }
+    }
+    convert.copy(mut out, s, from, s.len())
+    kit.put(mut out, "\"")
+}
+
+priv struct Writer { out: str = "", open: bool = false }
+
+priv fn Writer.line(mut w: Writer, level: u64) {
+    kit.put(mut w.out, "\n")
+    for _k in 0..level { kit.put(mut w.out, "  ") }
+}
+
+/// Adds `line` with spaces turned into line breaks where it would run past `width` UTF-16 units.
+priv fn fold(mut out: str, line: str, width: u64) {
+    let start: u64 = 0
+    // The last place a break could go, and how many units lie between `start`, it and here.
+    let last: u64 = 0
+    let last_n: u64 = 0
+    let n: u64 = 0
+    let bent = !line.is_empty() && blank(line.byte(0))
+    for i in 0..line.len() + 1 {
+        let end = i == line.len()
+        if end || (!bent && line.byte(i) == ' ' && i + 1 < line.len() && !blank(line.byte(i + 1))) {
+            if n > width && !bent && (last > start || !end) {
+                let cut = if last > start { last } else { i }
+                convert.copy(mut out, line, start, cut)
+                kit.put(mut out, "\n")
+                n = if last > start { n - last_n - 1 } else { 0 }
+                start = cut + 1
+                // A break right here leaves nothing between `start` and this space.
+                if cut == i { last = i; last_n = 0; continue }
+            }
+            last = i
+            last_n = n
+        }
+        if end { break }
+        let c = line.byte(i)
+        if c < 128 || c >= 192 { n += if c >= 240 { 2 } else { 1 } }
+    }
+    convert.copy(mut out, line, start, line.len())
+}
+
+/// A `|` scalar, or a folded `>` one when a line is longer than `width`.
+priv fn Writer.block(mut w: Writer, s: str, level: u64, width: u64, long: bool) {
+    kit.put(mut w.out, if long { ">" } else { "|" })
+    let first = std.text.skip_bytes(s, 0, { b => b == '\n' })
+    if first < s.len() && s.byte(first) == ' ' { kit.put(mut w.out, if level == 0 { "3" } else { "2" }) }
+    w.open = s.ends_with("\n\n")
+    if !s.ends_with("\n") { kit.put(mut w.out, "-") } else if w.open { kit.put(mut w.out, "+") }
+    let body = ""
+    if long {
+        // Folding needs one more line break between two lines that are not indented.
+        let deeper = blank(s.byte(0)) || s.byte(0) == '\n'
+        let at: u64 = 0
+        while at < s.len() {
+            let to = convert.seek(s, at, '\n')
+            let more = to > at && blank(s.byte(at))
+            if at > 0 && to > at {
+                if !deeper && !more { kit.put(mut body, "\n") }
+            }
+            fold(mut body, s[at..to], width)
+            if to > at || at == 0 { deeper = more || (at == 0 && deeper) }
+            at = to
+            let next = std.text.skip_bytes(s, at, { b => b == '\n' })
+            convert.copy(mut body, s, at, next)
+            at = next
+        }
+    } else {
+        body = s.clone()
+    }
+    let at: u64 = 0
+    let left = body.len() - (if body.ends_with("\n") { 1 } else { 0 })
+    kit.put(mut w.out, "\n")
+    while at < left {
+        let to = at
+        while to < left && body.byte(to) != '\n' { to += 1 }
+        if to > at { for _k in 0..std.num.max(level, 1) { kit.put(mut w.out, "  ") } }
+        convert.copy(mut w.out, body, at, to)
+        if to < left { kit.put(mut w.out, "\n") }
+        at = to + 1
+    }
+}
+
+priv fn Writer.text(mut w: Writer, s: str, level: u64, key: bool) {
+    w.open = false
+    let lines = convert.has(s, '\n')
+    let blockable = !key
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c < 32 && c != '\t' && c != '\n') || c == 0x7F { blockable = false }
+    }
+    if invisible(s) || (!s.is_empty() && convert.skip_space(s, 0) == s.len()) || (lines && !blockable) { double(mut w.out, s); return }
+    if !key && blockable {
+        let width = std.num.max(40, WIDTH.saturating_sub(2 * std.num.max(1, level)))
+        let long = false
+        let next: u64 = 0
+        while next < s.len() {
+            let from = next
+            next = convert.seek(s, from, '\n') + 1
+            let line: view str = s[from..next - 1]
+            if kit.js_len(line) <= width || line.starts_with(" ") { continue }
+            for i in 1..line.len() { if line.byte(i - 1) == ' ' && !blank(line.byte(i)) { long = true } }
+        }
+        if long || lines { w.block(s, level, width, long); return }
+    }
+    if plain_ok(s) && !means_more(s) && !(level == 0 && (s.starts_with("---") || s.starts_with("...")) && (s.len() == 3 || blank(s.byte(3)))) {
+        kit.put(mut w.out, s)
+        return
+    }
+    for i in 0..s.len() { if s.byte(i) < 32 { double(mut w.out, s); return } }
+    kit.put(mut w.out, "'")
+    kit.put(mut w.out, convert.swap(s, '\'', "''"))
+    kit.put(mut w.out, "'")
+}
+
+/// Does this value go on the lines below its key?
+priv fn is_tall(v: kit.Json) -> bool {
+    match v {
+        .Arr(xs) => !xs.is_empty(),
+        .Obj(o) => o.len() > 0,
+        _ => false,
+    }
+}
+
+/// Writes a value. `inline` puts the first item of a collection on the current line.
+priv fn Writer.value(mut w: Writer, v: kit.Json, level: u64, inline: bool) {
+    match v {
+        .Null => { w.open = false; kit.put(mut w.out, "null") },
+        .Bool(b) => { w.open = false; kit.put(mut w.out, if b { "true" } else { "false" }) },
+        .Num(x) => {
+            w.open = false
+            let t = kit.num(x)
+            if x.abs() == 1.0 / 0.0 { t = if x < 0.0 { "-.inf" } else { ".inf" } }
+            else if x == 0.0 && 1.0 / x < 0.0 { t = "-0.0" }
+            else if !convert.has(t, '.') { t = convert.swap(t, 'e', ".e") }
+            kit.put(mut w.out, t)
+        },
+        .Str(s) => w.text(s, level, false),
+        .Arr(xs) => {
+            if xs.is_empty() { w.open = false; kit.put(mut w.out, "[]") }
+            for i in 0..xs.len() {
+                if i > 0 || !inline { w.line(level) }
+                kit.put(mut w.out, "- ")
+                w.value(xs[i], level + 1, true)
+            }
+        },
+        .Obj(o) => {
+            if o.len() == 0 { w.open = false; kit.put(mut w.out, "{}") }
+            for i in 0..o.len() {
+                if i > 0 || !inline { w.line(level) }
+                let key: view str = o.items[i].0
+                let before = std.mem.take(mut w.out)
+                w.text(key, level + 1, true)
+                let shown = std.mem.replace(mut w.out, move before)
+                let long = convert.has(key, '\n') || chars(shown) > 1024
+                if long { kit.put(mut w.out, "? ") }
+                kit.put(mut w.out, shown)
+                if long { w.line(level) }
+                let value: view kit.Json = o.items[i].1
+                kit.put(mut w.out, if is_tall(value) && !long { ":" } else { ": " })
+                w.value(value, level + 1, long)
+            }
+        },
+    }
+}
+
+/// Length in Unicode characters.
+priv fn chars(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.is_char_boundary(i) { n += 1 } }
+    n
+}
+
+/// Writes a value as one YAML document.
+pub fn dump(v: kit.Json) -> str {
+    let w = Writer {}
+    w.value(v, 0, true)
+    kit.put(mut w.out, if w.open { "\n...\n" } else { "\n" })
+    move w.out
+}
