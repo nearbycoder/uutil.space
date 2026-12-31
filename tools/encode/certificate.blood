@@ -1,0 +1,237 @@
+/// A reader for the parts of DER and X.509 that the certificate tool shows.
+namespace encode.certificate
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "-----BEGIN CERTIFICATE-----", title: "PEM certificate",
+                placeholder: "-----BEGIN CERTIFICATE-----", kind: .Area { rows: 14 },
+            },
+        ],
+        actions: [kit.Action { label: "Decode Certificate" }],
+        filename: "certificate.json",
+    }
+}
+
+/// One tag-length-value item: its tag, content range and the offset after it.
+@derive(Copy)
+priv struct Item { tag: u8, from: u64, end: u64, at: u64 }
+
+priv const BROKEN: str = "The certificate data is damaged or is not an X.509 certificate. Copy the whole PEM block again."
+
+/// Reads the item at `at`, which must end by `limit`. `want` 0 accepts any tag.
+priv fn item(d: [u8], at: u64, limit: u64, want: u8) -> Item fails { kit.Fail } {
+    if at + 2 > limit { fail .Msg(BROKEN) }
+    let tag = d[at]
+    let n = d[at + 1].to_u64()
+    let from = at + 2
+    if n > 127 {
+        let bytes = n - 128
+        n = 0
+        if bytes < 1 || bytes > 4 || from + bytes > limit { fail .Msg(BROKEN) }
+        for _k in 0..bytes {
+            n = n * 256 + d[from].to_u64()
+            from += 1
+        }
+    }
+    if from + n > limit || (want != 0 && tag != want) { fail .Msg(BROKEN) }
+    Item { tag, from, end: from + n, at }
+}
+
+/// Dotted text of an object identifier.
+priv fn oid(d: [u8], it: Item) -> str {
+    let out = ""
+    let n: u64 = 0
+    for i in it.from..it.end {
+        n = (n & 0xFF_FFFF_FFFF_FFFF) << 7 | (d[i] & 127).to_u64()
+        if d[i] > 127 { continue }
+        if out.is_empty() {
+            let top: u64 = if n < 80 { n / 40 } else { 2 }
+            out = "$top.${n - top * 40}"
+        } else {
+            out = "$out.$n"
+        }
+        n = 0
+    }
+    out
+}
+
+/// Known identifiers, each written as ` oid=name`.
+priv const NAMES: str = " 2.5.4.3=CN 2.5.4.7=L 2.5.4.8=ST 2.5.4.10=O 2.5.4.11=OU 2.5.4.6=C 0.9.2342.19200300.100.1.25=DC 1.2.840.113549.1.9.1=E 2.5.4.42=G 2.5.4.43=I 2.5.4.4=SN 2.5.4.12=T "
+priv const ALGORITHMS: str = " 1.2.840.113549.1.1.1=RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.5=RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.11=RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.12=RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.13=RSASSA-PKCS1-v1_5 1.2.840.113549.1.1.10=RSA-PSS 1.2.840.10045.4.1=ECDSA 1.2.840.10045.4.3.2=ECDSA 1.2.840.10045.4.3.3=ECDSA 1.2.840.10045.4.3.4=ECDSA 1.3.101.112=Ed25519 1.3.101.113=EdDSA 1.3.101.110=X25519 1.3.101.111=ECDH-ES 1.3.14.3.2.26=SHA-1 2.16.840.1.101.3.4.2.1=SHA-256 2.16.840.1.101.3.4.2.2=SHA-384 2.16.840.1.101.3.4.2.3=SHA-512 2.16.840.1.101.3.4.3.17=ML-DSA-44 2.16.840.1.101.3.4.3.18=ML-DSA-65 2.16.840.1.101.3.4.3.19=ML-DSA-87 "
+/// Curves WebCrypto has a name for, and the twisted and regular Brainpool family.
+priv const CURVES: str = " 1.2.840.10045.3.1.7= 1.3.132.0.10= 1.3.132.0.34= 1.3.132.0.35= "
+
+/// The name listed for `id`, or `id` itself.
+priv fn name_in(table: str, id: str) -> str {
+    let at = table.find(" $id=") catch { std.NotFound => return id.clone() }
+    let from = at + id.len() + 2
+    let end = from
+    while table.byte(end) != ' ' { end += 1 }
+    table[from..end].clone()
+}
+
+/// The WebCrypto name of an AlgorithmIdentifier.
+priv fn algorithm(d: [u8], seq: Item) -> str fails { kit.Fail } {
+    let first = item(d, seq.from, seq.end, 6)?
+    let id = oid(d, first)
+    if id == "1.2.840.10045.2.1" && first.end < seq.end {
+        let curve = item(d, first.end, seq.end, 0)?
+        let c = oid(d, curve)
+        if curve.tag == 6 && (CURVES.contains(" $c= ") || c.starts_with("1.3.36.3.3.2.8.1.1.")) { return "ECDSA" }
+    }
+    let slh = "2.16.840.1.101.3.4.3."
+    if id.starts_with(slh) {
+        let n = std.num.parse_u64(id[slh.len()..id.len()]) ?? 0
+        if n >= 20 && n < 32 {
+            let k = n - 20
+            let sizes: [str; 3] = ["128", "192", "256"]
+            return "SLH-DSA-${if k < 6 { "SHA2" } else { "SHAKE" }}-${sizes[k / 2 % 3]}${if k % 2 == 0 { "s" } else { "f" }}"
+        }
+    }
+    name_in(ALGORITHMS, id)
+}
+
+/// Text of a directory string, or `#` and the whole item in hex for other types.
+priv fn value(d: [u8], it: Item) -> str {
+    let b = d[it.from..it.end]
+    let wide: u64 = if it.tag == 28 { 4 } else if it.tag == 30 { 2 } else { 1 }
+    if it.tag == 12 && encode.codec.strict_text(b, true) is .Some(s) { return escape(s) }
+    if wide == 1 && it.tag != 12 && it.tag != 19 && it.tag != 20 && it.tag != 22 {
+        return if it.tag == 5 { "" } else { "#${encode.codec.hex(d[it.at..it.end], "", 'a')}" }
+    }
+    let out = ""
+    let hi: u32 = 0
+    for i in 0..b.len() / wide {
+        let c: u32 = 0
+        for k in 0..wide { c = (c & 0xFF_FFFF) << 8 | b[i * wide + k].to_u32() }
+        if c >= 0xD800 && c < 0xDC00 { hi = c; continue }
+        if hi > 0 && c >= 0xDC00 && c < 0xE000 { c = 0x10000 + (hi - 0xD800) * 1024 + (c - 0xDC00) }
+        hi = 0
+        std.text.push_scalar(mut out, if c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) { 0xFFFD } else { c })
+    }
+    escape(out)
+}
+
+/// RFC 4514 escaping as the original wrote it, including its double escape of a lone space.
+priv fn escape(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let mark = c == ',' || c == '+' || c == '"' || c == '\\' || c == '<' || c == '>' || c == ';'
+        if mark || (i == 0 && (c == ' ' || c == '#')) { kit.put(mut out, "\\") }
+        if i + 1 == s.len() && c == ' ' { kit.put(mut out, "\\") }
+        if s.is_char_boundary(i) {
+            let end = i + 1
+            while !s.is_char_boundary(end) { end += 1 }
+            kit.put(mut out, s[i..end])
+        }
+    }
+    for i in 0..out.len() {
+        let c = out.byte(i)
+        if c == '\r' || c == '\n' || c == '\t' {
+            return "${out[0..i]}\\0${if c == '\r' { "D" } else if c == '\n' { "A" } else { "9" }}${out[i + 1..out.len()]}"
+        }
+    }
+    out
+}
+
+/// `CN=example.com, O=Example`; parts of one multi-valued name are joined with `+`.
+priv fn name(d: [u8], seq: Item) -> str fails { kit.Fail } {
+    let out = ""
+    let at = seq.from
+    while at < seq.end {
+        let set = item(d, at, seq.end, 0x31)?
+        if at > seq.from { kit.put(mut out, ", ") }
+        let inner = set.from
+        while inner < set.end {
+            let pair = item(d, inner, set.end, 0x30)?
+            let kind = item(d, pair.from, pair.end, 6)?
+            let val = item(d, kind.end, pair.end, 0)?
+            if inner > set.from { kit.put(mut out, "+") }
+            kit.put(mut out, name_in(NAMES, oid(d, kind)))
+            kit.put(mut out, "=")
+            kit.put(mut out, value(d, val))
+            inner = pair.end
+        }
+        at = set.end
+    }
+    out
+}
+
+/// UTCTime or GeneralizedTime in UTC, as `toISOString` prints it.
+priv fn time(d: [u8], it: Item) -> str fails { kit.Fail } {
+    let b = d[it.from..it.end]
+    let parts: Vec<i64> = []
+    let i: u64 = 0
+    let century: i64 = -1
+    while i + 1 < b.len() && encode.codec.nibble(b[i]) < 10 && encode.codec.nibble(b[i + 1]) < 10 && parts.len() < 6 {
+        let two = (b[i] & 15).to_i64() * 10 + (b[i + 1] & 15).to_i64()
+        if it.tag == 24 && i == 0 { century = two } else { parts.push(two) }
+        i += 2
+    }
+    let ms: i64 = 0
+    if parts.len() == 6 && i < b.len() && b[i] == '.' {
+        i += 1
+        let scale: i64 = 100
+        while i < b.len() && encode.codec.nibble(b[i]) < 10 {
+            ms += (b[i] & 15).to_i64() * scale
+            scale = scale / 10
+            i += 1
+        }
+    }
+    if parts.len() == 5 { parts.push(0) }
+    if (it.tag != 23 && it.tag != 24) || parts.len() < 6 || i + 1 != b.len() || b[i] != 'Z' {
+        fail .Msg("The certificate has a date this tool cannot read.")
+    }
+    let year = parts[0]
+    year += if century >= 0 { century * 100 } else if year < 50 { 2000 } else { 1900 }
+    // Out-of-range months and days roll over, as in `Date.UTC`.
+    let month = parts[1] + 11
+    let days = kit.days_from(year - 1 + month / 12, month % 12 + 1, 1) + parts[2] - 1
+    kit.iso((((days * 24 + parts[3]) * 60 + parts[4]) * 60 + parts[5]) * 1000 + ms)
+}
+
+priv const BEGIN: str = "-----BEGIN CERTIFICATE-----"
+
+priv fn find_from(s: str, what: str, from: u64) -> u64 fails { kit.Fail } {
+    s.find_from(what, from) catch { std.NotFound => fail .Msg("Paste a valid PEM certificate block.") }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    let from = find_from(s, BEGIN, 0)? + BEGIN.len()
+    let end = find_from(s, "-----END CERTIFICATE-----", from)?
+    // RFC 1421 headers (`Name: value`) may come before the data.
+    for k in from..end { if s.byte(k) == ':' { from = k } }
+    if s.byte(from) == ':' { while from < end && s.byte(from) != '\n' { from += 1 } }
+    let bytes = encode.codec.atob(s[from..end]) ?? []
+    let d: [u8] = bytes
+    let cert = item(d, 0, d.len(), 0x30)?
+    let tbs = item(d, cert.from, cert.end, 0x30)?
+    let at = tbs.from
+    let version = item(d, at, tbs.end, 0)?
+    if version.tag == 0xA0 { at = version.end }
+    let serial = item(d, at, tbs.end, 2)?
+    let inner = item(d, serial.end, tbs.end, 0x30)?
+    let issuer = item(d, inner.end, tbs.end, 0x30)?
+    let validity = item(d, issuer.end, tbs.end, 0x30)?
+    let subject = item(d, validity.end, tbs.end, 0x30)?
+    let key = item(d, subject.end, tbs.end, 0x30)?
+    let signed = item(d, tbs.end, cert.end, 0x30)?
+    let before = item(d, validity.from, validity.end, 0)?
+    let after = item(d, before.end, validity.end, 0)?
+    let number = serial.from
+    // A zero byte only there to keep the number positive is not part of the serial.
+    if serial.end - number > 1 && d[number] == 0 && d[number + 1] > 127 { number += 1 }
+    let out = ""
+    encode.codec.text_member(mut out, "subject", name(d, subject)?)
+    encode.codec.text_member(mut out, "issuer", name(d, issuer)?)
+    encode.codec.text_member(mut out, "serialNumber", encode.codec.hex(d[number..serial.end], "", 'a'))
+    encode.codec.text_member(mut out, "validFrom", time(d, before)?)
+    encode.codec.text_member(mut out, "validTo", time(d, after)?)
+    encode.codec.text_member(mut out, "signatureAlgorithm", algorithm(d, signed)?)
+    encode.codec.text_member(mut out, "publicKeyAlgorithm", algorithm(d, item(d, key.from, key.end, 0x30)?)?)
+    encode.codec.object(move out)
+}

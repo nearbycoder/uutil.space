@@ -1,0 +1,48 @@
+namespace encode.random
+
+priv fn check(key: str, label: str, on: bool) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: if on { "true" } else { "false" }, kind: .Check, setting: true }
+}
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "len", label: "Random string length", title: "Length", value: "32", kind: .Number, setting: true },
+            check("lower", "Lowercase", true),
+            check("upper", "Uppercase", true),
+            check("num", "Numbers", true),
+            check("sym", "Symbols", false),
+        ],
+        actions: [kit.Action { label: "Generate" }],
+        filename: "random.txt",
+    }
+}
+
+/// `Number.parseInt(text, 10) || 1`, held at the limit's far side when it is longer than that.
+priv fn length(text: str) -> u64 {
+    let t = encode.codec.trim(text)
+    let b: [u8] = t
+    let i: u64 = 0
+    if b.len() > 0 && (b[0] == '-' || b[0] == '+') { i = 1 }
+    let n: u64 = 0
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' && n < 100_000 {
+        n = n * 10 + (b[i] - '0').to_u64()
+        i += 1
+    }
+    if n == 0 { 1 } else if b[0] == '-' { 0 } else { n }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let pool = ""
+    if i.on("lower") { kit.put(mut pool, "abcdefghijklmnopqrstuvwxyz") }
+    if i.on("upper") { kit.put(mut pool, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") }
+    if i.on("num") { kit.put(mut pool, "0123456789") }
+    if i.on("sym") { kit.put(mut pool, "!@#$%^&*()_+-={}[]<>?") }
+    if pool.is_empty() { fail .Msg("Select at least one character set.") }
+    let n = length(i.get("len"))
+    if n < 1 || n > 16_384 { fail .Msg("Choose a length between 1 and 16,384.") }
+    let source = encode.digest.Random.new(i.env)?
+    let out: Vec<u8> = []
+    for _k in 0..n { out.push(pool.byte(source.below(pool.len()))) }
+    kit.text(encode.codec.ascii(out))
+}

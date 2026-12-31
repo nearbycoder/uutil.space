@@ -1,0 +1,220 @@
+/// MD5, SHA-1, SHA-256, SHA-512, HMAC and a random stream, written for size: the round constants
+/// are computed (roots of primes, sines) instead of stored, which takes under a millisecond.
+namespace encode.digest
+
+priv const LOW: u64 = 0xFFFF_FFFF
+
+/// One algorithm with its tables ready, so many messages share the setup.
+pub struct Hasher {
+    priv name: str
+    /// Starting state and round constants, 32 or 64 bits each.
+    priv state: Vec<u64>
+    priv k: Vec<u64>
+}
+
+/// Schoolbook product of little-endian 32-bit limbs.
+priv fn times(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(a.len() + b.len(), 0)
+    for i in 0..a.len() {
+        let carry: u64 = 0
+        for j in 0..b.len() {
+            let t = out[i + j] + a[i] * b[j] + carry
+            out[i + j] = t & LOW
+            carry = t >> 32
+        }
+        out[i + b.len()] = carry
+    }
+    out
+}
+
+/// The first 64 fraction bits of the square root (`power` 2) or cube root (`power` 3) of `p`.
+priv fn root(p: u64, power: u64) -> u64 {
+    let x: Vec<u64> = [0, 0, 0]
+    let bit: u64 = 67
+    while bit > 0 {
+        bit -= 1
+        let limb = bit / 32
+        let one = 1u64 << (bit % 32)
+        x[limb] += one
+        let y = times(x, x)
+        if power == 3 { y = times(y, x) }
+        // `p` is prime, so the power never equals it: comparing whole parts is enough.
+        if y[power * 2] >= p { x[limb] -= one }
+    }
+    x[1] << 32 | x[0]
+}
+
+pub fn Hasher.new(name: str) -> Hasher {
+    let h = Hasher { name: name.clone(), state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476], k: [] }
+    if name == "SHA1" { h.state.push(0xC3D2E1F0) }
+    if name == "MD5" {
+        let s: f64 = 0.0
+        let c: f64 = 1.0
+        for _i in 0..64 {
+            let next = s * 0.5403023058681398 + c * 0.8414709848078965
+            c = c * 0.5403023058681398 - s * 0.8414709848078965
+            s = next
+            h.k.push((s.abs() * 4294967296.0).to_u64())
+        }
+    }
+    if name.len() == 6 {
+        let wide = h.wide()
+        h.state.clear()
+        let rounds: u64 = if wide { 80 } else { 64 }
+        let p: u64 = 2
+        while h.k.len() < rounds {
+            let prime = true
+            for d in 2..p { if p % d == 0 { prime = false } }
+            if prime {
+                let drop: u64 = if wide { 0 } else { 32 }
+                if h.state.len() < 8 { h.state.push(root(p, 2) >> drop) }
+                h.k.push(root(p, 3) >> drop)
+            }
+            p += 1
+        }
+    }
+    h
+}
+
+priv fn Hasher.wide(h: Hasher) -> bool { h.name == "SHA512" }
+
+priv fn Hasher.block(h: Hasher) -> u64 { if h.wide() { 128 } else { 64 } }
+
+/// Rotates right within 64 or 32 bits.
+priv fn turn(x: u64, n: u64, wide: bool) -> u64 {
+    if wide { x >> n | x << (64 - n) } else { (x >> n | x << (32 - n)) & LOW }
+}
+
+priv const TURNS: [u8; 24] = b"\x1c\x22\x27\x0e\x12\x29\x01\x08\x07\x13\x3d\x06\x02\x0d\x16\x06\x0b\x19\x07\x12\x03\x11\x13\x0a"
+
+/// SHA-2's four mixing functions; the last two shift instead of rotating a third time.
+priv fn mix(x: u64, which: u64, wide: bool) -> u64 {
+    let at = which * 3 + (if wide { 0 } else { 12 })
+    let n = TURNS[at + 2].to_u64()
+    turn(x, TURNS[at].to_u64(), wide) ^ turn(x, TURNS[at + 1].to_u64(), wide) ^ (if which < 2 { turn(x, n, wide) } else { x >> n })
+}
+
+@overflow(wrap)
+priv fn Hasher.sha2(h: Hasher, mut state: Vec<u64>, w: Vec<u64>) {
+    let wide = h.wide()
+    let mask = if wide { 0 - 1u64 } else { LOW }
+    let w2 = w.clone()
+    for i in 16..h.k.len() {
+        w2.push((mix(w2[i - 2], 3, wide) + w2[i - 7] + mix(w2[i - 15], 2, wide) + w2[i - 16]) & mask)
+    }
+    let s = state.clone()
+    for i in 0..h.k.len() {
+        let e = s[4]
+        let t = s[7] + mix(e, 1, wide) + (e & s[5] ^ (~e & s[6])) + h.k[i] + w2[i]
+        let u = mix(s[0], 0, wide) + (s[0] & s[1] ^ (s[0] & s[2]) ^ (s[1] & s[2]))
+        let j: u64 = 7
+        while j > 0 { s[j] = s[j - 1]; j -= 1 }
+        s[4] = (s[4] + t) & mask
+        s[0] = (t + u) & mask
+    }
+    for i in 0..8 { state[i] = (state[i] + s[i]) & mask }
+}
+
+/// MD5 and SHA-1 share their three bit functions and their shape.
+@overflow(wrap)
+priv fn Hasher.old(h: Hasher, mut state: Vec<u64>, w: Vec<u64>) {
+    let md5 = h.name == "MD5"
+    let w2 = w.clone()
+    if !md5 { for i in 16..80 { w2.push(turn(w2[i - 3] ^ w2[i - 8] ^ w2[i - 14] ^ w2[i - 16], 31, false)) } }
+    let (a, b, c, d, e) = (state[0], state[1], state[2], state[3], if md5 { 0 } else { state[4] })
+    let turns: [u8] = b"\x07\x0c\x11\x16\x05\x09\x0e\x14\x04\x0b\x10\x17\x06\x0a\x0f\x15"
+    let odd: [u64; 4] = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6]
+    let rounds: u64 = if md5 { 64 } else { 80 }
+    for i in 0..rounds {
+        let q = if md5 { i / 16 } else { i / 20 }
+        let choose = d ^ (b & (c ^ d))
+        let parity = b ^ c ^ d
+        let next: u64 = 0
+        if md5 {
+            let f = if q == 0 { choose } else if q == 1 { c ^ (d & (b ^ c)) } else if q == 2 { parity } else { c ^ (b | (~d & LOW)) }
+            let g = if q == 0 { i } else if q == 1 { 5 * i + 1 } else if q == 2 { 3 * i + 5 } else { 7 * i }
+            let sum = (a + f + h.k[i] + w2[g % 16]) & LOW
+            next = (b + turn(sum, 32 - turns[q * 4 + i % 4].to_u64(), false)) & LOW
+            a = d
+        } else {
+            let f = if q == 0 { choose } else if q == 2 { b & c | (b & d) | (c & d) } else { parity }
+            next = (turn(a, 27, false) + f + e + odd[q] + w2[i]) & LOW
+            e = d
+        }
+        d = c
+        if md5 { c = b; b = next } else { c = turn(b, 2, false); b = a; a = next }
+    }
+    let now: [u64; 5] = [a, b, c, d, e]
+    for i in 0..state.len() { state[i] = (state[i] + now[i]) & LOW }
+}
+
+pub fn Hasher.digest(h: Hasher, msg: [u8]) -> Vec<u8> {
+    let block = h.block()
+    let little = h.name == "MD5"
+    let size = block / 16
+    // Byte `i` of a word sits `place` bits up.
+    let flip = if little { 0 } else { size - 1 }
+    let data = msg.to_vec()
+    data.push(128)
+    while data.len() % block != block - 8 { data.push(0) }
+    if data.len() - msg.len() < size * 2 - 7 { for _i in 0..block { data.push(0) } }
+    for i in 0..8 { data.push((msg.len() * 8 >> (if little { i } else { 7 - i }) * 8).to_u8()) }
+    let state = h.state.clone()
+    let at: u64 = 0
+    while at < data.len() {
+        let w: Vec<u64> = Vec.filled(16, 0)
+        for i in 0..block { w[i / size] |= data[at + i].to_u64() << (i % size ^ flip) * 8 }
+        if h.name.len() == 6 { h.sha2(mut state, w) } else { h.old(mut state, w) }
+        at += block
+    }
+    let out: Vec<u8> = []
+    for i in 0..state.len() * size { out.push((state[i / size] >> (i % size ^ flip) * 8).to_u8()) }
+    out
+}
+
+/// RFC 2104.
+pub fn Hasher.hmac(h: Hasher, key: [u8], msg: [u8]) -> Vec<u8> {
+    let k = if key.len() > h.block() { h.digest(key) } else { key.to_vec() }
+    while k.len() < h.block() { k.push(0) }
+    let inner = [b ^ 0x36 for b in k]
+    inner.push_bytes(msg)
+    let outer = [b ^ 0x5C for b in k]
+    outer.push_bytes(h.digest(inner))
+    h.digest(outer)
+}
+
+/// An endless random stream: SHA-512 of the page's 64 secret bytes and a counter.
+pub struct Random {
+    priv h: Hasher
+    priv seed: Vec<u8>
+    priv pool: Vec<u8> = []
+}
+
+pub fn Random.new(env: kit.Env) -> Random fails { kit.Fail } {
+    if env.seed.len() < 32 {
+        fail .Msg("Secure random numbers are not available here, so nothing was generated. Reload the page and try again.")
+    }
+    Random { h: Hasher.new("SHA512"), seed: env.seed.clone() }
+}
+
+pub fn Random.byte(mut r: Random) -> u8 {
+    if r.pool.is_empty() {
+        // Counts in the seed's own first bytes: a 512-bit counter that starts at a secret value.
+        for i in 0..r.seed.len() {
+            r.seed[i] = ((r.seed[i].to_u32() + 1) & 255).to_u8()
+            if r.seed[i] > 0 { break }
+        }
+        r.pool = r.h.digest(r.seed)
+    }
+    r.pool.pop() ?? 0
+}
+
+/// A uniform number below `n` (1 to 256): values past the last whole multiple are drawn again.
+pub fn Random.below(mut r: Random, n: u64) -> u64 {
+    let top = 256 - 256 % n
+    while true {
+        let b = r.byte().to_u64()
+        if b < top { return b % n }
+    }
+    0
+}
