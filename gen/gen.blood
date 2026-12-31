@@ -80,8 +80,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     }
     let deps = ""
     for p in pkgs { deps.push("        Dep { name: \"$p\" },\n") }
-    // `wasm/shell.blood`, the dialog's entry point, is written by hand.
-    std.sys.write_text("wasm/package.blood", "$NOTE\nPackage {\n    name: \"wasm\"\n    src: \".\"\n    entry: \"wasm.shell.bw_call\"\n    caps: []\n    test_caps: []\n    ffi: Ffi { symbols: [\"bw_call\"] }\n    deps: [\n$deps        Dep { name: \"kit\" },\n        Dep { name: \"shell\" },\n        Dep { name: \"ui\" },\n${git_dep("web", "pkg/web")}${git_dep("web.slots", "pkg/web/slots")}    ]\n}\n")?
+    // `wasm/shell.blood` and `wasm/batch.blood`, the entry points of the dialog and the batch page, are written by hand.
+    std.sys.write_text("wasm/package.blood", "$NOTE\nPackage {\n    name: \"wasm\"\n    src: \".\"\n    entry: \"wasm.shell.bw_call\"\n    caps: []\n    test_caps: []\n    ffi: Ffi { symbols: [\"bw_call\"] }\n    deps: [\n$deps        Dep { name: \"batch\" },\n        Dep { name: \"kit\" },\n        Dep { name: \"shell\" },\n        Dep { name: \"ui\" },\n${git_dep("web", "pkg/web")}${git_dep("web.slots", "pkg/web/slots")}    ]\n}\n")?
     for r in rows {
         let name = std.text.replace(r.id, "-", "_")
         std.sys.write_text("wasm/$name.blood", "$NOTE\nnamespace wasm.$name\n\npriv fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> { try { ${r.pkg}.${r.ns}.run(i)? } }\n\npriv fn on_event(mut s: ui.State, move _m: ui.Msg, _ev: u8, payload: [u8], mut arena: web.slots.Arena<ui.Msg>) {\n    ui.on_submit(ui.Tool { spec: ${r.pkg}.${r.ns}.spec, run }, s, payload, mut arena)\n}\n\n@export(\"bw_call\")\npub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {\n    web.slots.dispatch<ui.State, ui.Msg>(ui.init, ui.mount, on_event, op, h, arg, input, mut out)\n}\n")?

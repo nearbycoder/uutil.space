@@ -57,12 +57,18 @@ priv fn rename(mut head: Vec<str>) {
 @inline(never)
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let s = csv.strip_bom(i.get("in"))
+    kit.text(convert(s, guess(s, csv.line_break(s))?)?)
+}
+
+/// `found` separates the cells; 0 means that no delimiter fits.
+@inline(never)
+pub fn convert(s: str, found: u8) -> str fails { kit.Fail } {
     let eol = csv.line_break(s)
-    let found = guess(s, eol)?
     let rows = csv.records(s, if found == 0 { ',' } else { found }, eol, std.u64.MAX, true)?
     if found == 0 { fail .Msg("Unable to auto-detect delimiting character; defaulted to ','") }
-    rename(mut rows[0])
+    if !rows.is_empty() { rename(mut rows[0]) }
     rows.retain { r => !csv.is_gap(r) }
+    if rows.is_empty() { return "[]" }
     let j = csv.js()
     j.open("[")
     let order = csv.js_order(rows[0])
@@ -79,5 +85,5 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         if j.out.len() > csv.HUGE { fail .Msg("The JSON would exceed 64 MB. Convert fewer rows or shorten the headings.") }
     }
     j.close("]")
-    kit.text(j.out.clone())
+    j.out.clone()
 }

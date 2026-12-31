@@ -134,10 +134,20 @@ priv fn tool_main(all: [Tool], at: u64, spec: kit.Spec, src: str) -> str {
     h
 }
 
+/// The batch page. It has no tool id, so nothing on it is saved as a preset or listed as recent.
+priv fn batch_main(src: str) -> str {
+    "<div class=\"band tool\"><div class=rail><h1>Batch files</h1><p>one conversion for up to ten text files. each file gets its own result, or its own error.</p><p><a class=stamp href=\"/\">all tools</a></p></div><div><div data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"\" data-live=1><i hidden> </i><div class=controls>${controls(batch.spec())}</div><div class=result aria-live=polite>${ui.empty_state()}</div></form></div></div></div>"
+}
+
+/// The picture a shared link shows (scripts/cards/cards.mjs draws them).
+priv fn card(route: str) -> str {
+    if route.starts_with("/tools/") { "/cards/${route[7..route.len()]}.png" } else if route == "/batch" { "/cards/batch.png" } else { "/card.png" }
+}
+
 priv fn page(base: str, route: str, title: str, about: str, class: str, hero: str, main: str, preload: str) -> str {
     fill(base, [
         ("title", e(title)), ("description", e(about)), ("route", route.clone()), ("class", class.clone()),
-        ("hero", hero.clone()), ("main", main.clone()), ("preload", preload.clone()),
+        ("hero", hero.clone()), ("main", main.clone()), ("preload", preload.clone()), ("card", card(route)),
     ])
 }
 
@@ -186,6 +196,11 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
         routes.push(route.clone())
         s.add_html(route, move html, opts)
     }
+    let src = s.add_asset("batch.wasm", "target/wasm/batch.wasm")?
+    let html = page(base, "/batch", "Batch files | uutil.space", "Convert up to ten text files at once: JSON, YAML, CSV, Base64 and URL encoding. Files never leave your browser.", "at-tool", "", batch_main(src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n")
+    state.push(html)
+    routes.push("/batch")
+    s.add_html("/batch", move html, opts)
     let rep = s.build()?
     for w in rep.warnings { std.sys.Stdio.eprintln(w) }
     // Offline mode needs every file the build wrote, the runtime included. Its version changes

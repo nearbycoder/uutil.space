@@ -9,6 +9,7 @@ Package {
         Dep { name: "ui" },
         Dep { name: "catalog" },
         Dep { name: "registry" },
+        Dep { name: "batch" },
         Dep { name: "web.build", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "6c5bf35a295272aa863b7b6f11ff21ebdbd56eaa", path: "pkg/web/build" }, caps: [.Fs, .Stdio] },
     ]
 }

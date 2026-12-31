@@ -1,0 +1,11 @@
+/// The batch page: one conversion applied to several files.
+Package {
+    name: "batch"
+    src: "."
+    caps: []
+    test_caps: [.Stdio]
+    deps: [
+        Dep { name: "kit" }, Dep { name: "json" }, Dep { name: "convert" }, Dep { name: "csv" },
+        Dep { name: "encode" }, Dep { name: "net" },
+    ]
+}

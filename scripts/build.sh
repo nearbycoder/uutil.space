@@ -5,6 +5,10 @@ set -eu
 cd "$(dirname "$0")/.."
 scripts/wasm.sh
 blood run site.main
+for f in dist/tools/*/; do
+	id=$(basename "$f")
+	[ -f "dist/cards/$id.png" ] || { echo "No social card for $id. Run: node scripts/cards/cards.mjs $id"; exit 1; }
+done
 find dist -type f -size +255c \( -name '*.html' -o -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.svg' -o -name '*.txt' -o -name '*.xml' -o -name '*.ico' \) -print0 |
 	xargs -0 -P "$(getconf _NPROCESSORS_ONLN)" -n 16 sh -c 'brotli -q 11 -k -f "$@"; gzip -9 -k -n -f "$@"' sh
 blood build server.main -o target/uutil-server --release --opt s

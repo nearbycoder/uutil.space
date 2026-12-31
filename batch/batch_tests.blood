@@ -1,0 +1,34 @@
+namespace batch
+
+priv const OPS: [str; 10] = [
+    "JSON format", "JSON minify", "JSON to YAML", "YAML to JSON", "JSON to CSV", "CSV to JSON",
+    "Base64 encode", "Base64 decode", "URL encode", "URL decode",
+]
+
+test "every conversion survives empty and broken files" {
+    for op in OPS {
+        for text in ["", ",", ",\n1,2", "\n\na,a\n1,2", " ", "\n", "\"", "{", "[", "[[]]", "[null]", "a,b\n1", "%", "=", "- a: [", "\u{0}", "\u{FEFF}", "💡"] {
+            let _ = convert(op, text) catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => "" }
+        }
+    }
+}
+
+test "one file fails without stopping the others" {
+    let files = "[{\"name\":\"a\",\"text\":\"[1]\"},{\"name\":\"b\",\"text\":\"{\"},{\"name\":\"<c>\",\"error\":\"no\"}]"
+    let out = run(kit.Input { id: "", values: [("op", "JSON minify"), ("files", files)] })?
+    let .Markup(h) = out.blocks[0] else { fail kit.Fail.Msg("no markup") }
+    assert h.contains("1 converted, 2 failed")
+    assert h.contains("data-file=\"a.result.txt\"")
+    assert h.contains("&lt;c&gt;") && !h.contains("<c>")
+}
+
+test "large results show a preview and keep the whole text" {
+    let text = "\"${std.text.repeat("x", 5000)}\""
+    let files = "[{\"name\":\"a\",\"text\":"
+    kit.push_json_str(mut files, text)
+    kit.put(mut files, "}]")
+    let out = run(kit.Input { id: "", values: [("op", "JSON minify"), ("files", files)] })?
+    let .Markup(h) = out.blocks[0] else { fail kit.Fail.Msg("no markup") }
+    assert h.contains(text[1..5001])
+    assert h.contains("preview only")
+}

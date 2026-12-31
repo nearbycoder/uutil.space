@@ -1,0 +1,120 @@
+/// Applies one conversion to up to ten files. Each file gets its own result or error, and the work is
+/// done by the same functions as in the single tools.
+namespace batch
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "op", label: "Batch operation", title: "Conversion", value: "JSON format", setting: true,
+                kind: kit.choices([
+                    "JSON format", "JSON minify", "JSON to YAML", "YAML to JSON", "JSON to CSV", "CSV to JSON",
+                    "Base64 encode", "Base64 decode", "URL encode", "URL decode",
+                ]),
+            },
+            kit.Field {
+                key: "files", label: "Files", optional: true,
+                kind: .File { accept: "text/*,.json,.jsonl,.yaml,.yml,.csv,.xml,.md,.env,.log", read: "texts" },
+            },
+        ],
+        live: true,
+        limit: 80_000_000,
+    }
+}
+
+/// Runs a tool on one text and takes its output.
+priv fn with(run: fn(kit.Input) -> Result<kit.Out, kit.Fail>, text: str, action: u64) -> str fails { kit.Fail } {
+    let res: Result<kit.Out, kit.Fail> = run(kit.Input { id: "", action, values: [("in", text.clone())] })
+    match move res {
+        .Err(e) => fail e,
+        .Ok(out) => match out.blocks[0] { .Text { text, .. } => text.clone(), _ => "" },
+    }
+}
+
+@inline(never)
+pub fn convert(op: str, text: str) -> str fails { kit.Fail } {
+    if kit.js_len(text) > 1_000_000 { fail .Msg("File exceeds the 1 MB limit.") }
+    match op {
+        "JSON format" => kit.print(kit.parse_json(text)?),
+        "JSON minify" => kit.json_text(kit.parse_json(text)?, ""),
+        "JSON to YAML" => convert.yaml.dump(kit.parse_json(text)?),
+        "YAML to JSON" => kit.print(convert.yaml.load(text)?),
+        "JSON to CSV" => {
+            if !(kit.parse_json(text)? is .Arr(_)) { fail .Msg("CSV needs a JSON array.") }
+            with({ i => try { csv.from_json.run(i)? } }, text, 0)?
+        },
+        "CSV to JSON" => csv.to_json.convert(csv.strip_bom(text), ',')?,
+        "Base64 encode" => encode.codec.pack(text, encode.codec.B64, 6, 4),
+        "Base64 decode" => {
+            let .Some(bytes) = encode.codec.atob(encode.codec.trim(text)) else { fail .Msg("This is not valid Base64.") }
+            let .Some(s) = encode.codec.strict_text(bytes, false) else { fail .Msg("The decoded data is not UTF-8 text.") }
+            s
+        },
+        _ => with({ i => try { net.url_codec.run(i)? } }, text, if op == "URL encode" { 0 } else { 1 })?,
+    }
+}
+
+priv fn head(mut h: str, file: str, title: str, info: str, buttons: str) {
+    kit.put(mut h, "<div class=block data-file=\"")
+    kit.esc(mut h, file)
+    kit.put(mut h, "\"><header><h3 class=name>")
+    kit.esc(mut h, title)
+    kit.put(mut h, "</h3><small>$info</small>$buttons</header>")
+}
+
+priv const SAVE: str = "<button type=button data-do=save>Download</button>"
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let files = i.get("files")
+    if files.is_empty() { return kit.blocks([.Note { text: "Choose or drop up to 10 text files, 1 MB each. They stay in your browser." }]) }
+    let .Arr(list) = kit.parse_json(files)? else { fail .Msg("These files could not be read.") }
+    let body = ""
+    // The first <pre> of a block is what its buttons use; the visible one is only a preview.
+    let all = "["
+    let bad: u64 = 0
+    for item in list {
+        let .Obj(o) = item else { continue }
+        let name = if o.get("name") is .Some(.Str(s)) { s.clone() } else { "file" }
+        let text = ""
+        let problem = if o.get("error") is .Some(.Str(s)) { s.clone() } else { "" }
+        if o.get("text") is .Some(.Str(s)) {
+            let raw = s.clone()
+            text = convert(i.get("op"), raw) catch {
+                kit.Fail.Msg(m) => { problem = move m; "" },
+                kit.Fail.Need(_) => { problem = "This file needs its own tool."; "" },
+            }
+        }
+        kit.put(mut all, if all.len() > 1 { ",\n  {\n    \"name\": " } else { "\n  {\n    \"name\": " })
+        kit.push_json_str(mut all, name)
+        kit.put(mut all, if problem.is_empty() { ",\n    \"text\": " } else { ",\n    \"error\": " })
+        kit.push_json_str(mut all, if problem.is_empty() { text } else { problem })
+        kit.put(mut all, "\n  }")
+        if !problem.is_empty() {
+            bad += 1
+            head(mut body, "", name, "", "")
+            kit.put(mut body, "<p class=note data-tone=bad role=alert>")
+            kit.esc(mut body, problem)
+            kit.put(mut body, "</p></div>")
+            continue
+        }
+        head(mut body, "$name.result.txt", name, kit.stats(text), "<button type=button data-do=copy>Copy</button>$SAVE<button type=button data-do=send>Send to…</button>")
+        let long = kit.js_len(text) > 1000
+        kit.put(mut body, if long { "<pre hidden>\n" } else { "<pre tabindex=0>\n" })
+        kit.esc_text(mut body, text)
+        if long {
+            kit.put(mut body, "</pre><pre tabindex=0>\n")
+            kit.esc_text(mut body, text[0..kit.js_offset(text, 1000)])
+            kit.put(mut body, "\n… preview only. Copy and download have everything.")
+        }
+        kit.put(mut body, "</pre></div>")
+    }
+    kit.put(mut all, "\n]")
+    let h = ""
+    let done = list.len() - bad
+    head(mut h, "uutil-batch-results.json", "Results", if bad == 0 { "$done converted" } else { "$done converted, $bad failed" }, "<button type=button data-do=save>Download all</button>")
+    kit.put(mut h, "<pre hidden>\n")
+    kit.esc(mut h, all)
+    kit.put(mut h, "</pre></div>")
+    kit.put(mut h, body)
+    kit.blocks([.Markup(move h)])
+}

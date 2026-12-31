@@ -48,16 +48,7 @@ pub fn draw(blocks: [kit.Block], filename: str) -> str {
                 bar(mut h, if label.is_empty() { "Output" } else { label }, kit.stats(text), TEXT_BUTTONS)
                 // The parser drops one newline right after <pre>, so always give it one to drop.
                 kit.put(mut h, "<pre tabindex=0>\n")
-                // The parser drops NUL characters; the page script turns each <wbr> back into one.
-                let from: u64 = 0
-                for n in 0..text.len() {
-                    if text.byte(n) == 0 {
-                        kit.esc(mut h, text[from..n])
-                        kit.put(mut h, "<wbr>")
-                        from = n + 1
-                    }
-                }
-                kit.esc(mut h, text[from..text.len()])
+                kit.esc_text(mut h, text)
                 kit.put(mut h, "</pre></div>")
             },
             .Preview { html, label } => {

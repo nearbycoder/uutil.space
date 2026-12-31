@@ -150,6 +150,20 @@ pub fn choices(xs: [str]) -> Kind {
     .Select(move out)
 }
 
+/// Escapes text for a <pre>. The HTML parser drops NUL characters, so each becomes a <wbr>, which the
+/// page script turns back.
+pub fn esc_text(mut out: str, s: str) {
+    let from: u64 = 0
+    for n in 0..s.len() {
+        if s.byte(n) == 0 {
+            esc(mut out, s[from..n])
+            put(mut out, "<wbr>")
+            from = n + 1
+        }
+    }
+    esc(mut out, s[from..s.len()])
+}
+
 /// Escapes text for HTML content and double-quoted attributes.
 pub fn esc(mut out: str, s: str) {
     let from: u64 = 0

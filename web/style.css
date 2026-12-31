@@ -132,6 +132,8 @@ select{appearance:none;padding-right:2.4em;background:var(--panel) url("data:ima
 .result[data-stale]>:not(.empty){opacity:.5}
 .block header{display:flex;flex-wrap:wrap;gap:0 1.6em;align-items:baseline;padding-bottom:.4em}
 .block h3{font-size:1.05em}
+.block .name{font-family:var(--mono);text-transform:none;letter-spacing:0;font-size:1em}
+pre[hidden]+pre{max-height:15em}
 .block small{color:var(--ink3);flex:1}
 .block button{color:var(--ink3)}
 .block button:hover{color:var(--redtext)}

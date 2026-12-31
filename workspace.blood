@@ -9,6 +9,7 @@ Workspace {
         "registry",
         "site",
         "shell",
+        "batch",
         "server",
         "tools/convert",
         "tools/csv",

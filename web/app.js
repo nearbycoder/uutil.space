@@ -485,7 +485,7 @@ function start() {
 		}
 		return recipe();
 	}
-	store({ ...s, recent: [toolId, ...list(s.recent).filter((x) => x !== toolId)].slice(0, 12) }, true);
+	if (toolId) store({ ...s, recent: [toolId, ...list(s.recent).filter((x) => x !== toolId)].slice(0, 12) }, true);
 	paintStar();
 	for (const f of fields()) count(f);
 

@@ -130,6 +130,10 @@ pub fn controls(spec: kit.Spec) -> str {
         kit.esc(mut h, a.label)
         h.push("</button>")
     }
-    h.push("<span></span><button type=button data-do=example>example</button><button type=button data-do=clear>clear</button></div>")
+    // The batch form only takes files: there is no example to restore and no text to clear.
+    let batch = false
+    for f in spec.fields { if f.kind is .File { read: "texts", .. } { batch = true } }
+    if !batch { h.push("<span></span><button type=button data-do=example>example</button><button type=button data-do=clear>clear</button>") }
+    h.push("</div>")
     h
 }
