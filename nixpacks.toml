@@ -1,8 +1,17 @@
+# Coolify builds the image from this file. The site is Blood only, so no language provider is detected.
+providers = []
+
 [phases.setup]
-nixPkgs = ["nodejs_22"]
+nixPkgs = []
+aptPkgs = ["clang", "lld", "brotli", "curl", "ca-certificates", "git", "libc6-dev", "libstdc++-13-dev"]
+
+[phases.install]
+dependsOn = ["setup"]
+cmds = ["scripts/install-blood.sh"]
 
 [phases.build]
-cmds = ["npm install", "npm run build"]
+dependsOn = ["install"]
+cmds = ["PATH=$HOME/.blood/bin:$PATH BLOOD_CPU=generic scripts/build.sh"]
 
 [start]
-cmd = "npm run start"
+cmd = "target/uutil-server"
