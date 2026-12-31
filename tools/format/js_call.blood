@@ -104,7 +104,7 @@ fn Js.arrow_doc(mut p: Js, n: u32, how: How) -> u32 {
     let body = if b.k == .Arrow && how != .Plain { p.show_as(c, how) } else { p.show(c) }
     tails.reverse()
     let after = p.d.cat(tails)
-    let apart = if b.k == .Elem { p.ignored(c) } else { p.lead_breaks(c, false) }
+    let apart = p.lead_breaks(c, false)
     let same = !apart && (b.k == .Seq || b.k == .Array || b.k == .Object || b.k == .Arrow || b.k == .Block || b.k == .Elem || p.hanging(c) || (!split && p.cond_body(c)))
     let callee = u.k == .Call && u.x == n
     let placed = how == .Value || how == .Tail
@@ -195,10 +195,10 @@ fn Js.call_doc(mut p: Js, n: u32) -> u32 {
         let out: Vec<u32> = []
         for i in e.from..e.to { out.push(p.show(p.items[i])) }
         let sep = p.d.text(", ")
-        return p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), ask, p.d.text("("), p.d.join(sep, out), p.d.text(")")])
+        return p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), format.doc.BOUNDARY, ask, p.d.text("("), p.d.join(sep, out), p.d.text(")")])
     }
     if e.k == .Call && p.n[e.x].k == .Member && !p.parens(e.x) { return p.chain_doc(n) }
-    let x = p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), ask, p.args_doc(n)])
+    let x = p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), if e.x != 0 { format.doc.BOUNDARY } else { format.doc.NIL }, ask, p.args_doc(n)])
     if e.k == .Import || p.n[e.x].k == .Call { p.d.group(x) } else { x }
 }
 
@@ -367,7 +367,7 @@ fn Js.lookup(mut p: Js, n: u32) -> u32 {
 
 fn Js.member_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
-    let x = p.show(e.x)
+    let x = p.cat([p.show(e.x), format.doc.BOUNDARY])
     let y = p.lookup(n)
     let linked = p.n[e.x].f & LINKED != 0
     if linked { p.n[n].f = p.n[n].f | LINKED }

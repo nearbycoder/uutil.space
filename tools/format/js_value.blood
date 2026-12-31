@@ -125,7 +125,7 @@ priv fn Js.operands(mut p: Js, n: u32, inside: bool) -> Vec<u32> {
         let e = p.n[a]
         let op = p.d.text(operator(e.op))
         let r = p.show(e.y)
-        let x = if p.inlined(e) { p.cat([op, if p.n[e.y].k != .Elem && p.lead_breaks(e.y, false) { p.next_line(format.doc.LINE, r) } else { p.cat([format.doc.SPACE, r]) }]) } else { p.cat([op, format.doc.LINE, r]) }
+        let x = if p.inlined(e) { p.cat([op, if p.lead_breaks(e.y, false) { p.next_line(format.doc.LINE, r) } else { p.cat([format.doc.SPACE, r]) }]) } else { p.cat([op, format.doc.LINE, r]) }
         let hard = p.noted(e.x, .Trail, true)
         if hard || (!(inside && e.k == .Logical) && p.up(a).k != e.k && p.n[e.x].k != e.k && p.n[e.y].k != e.k) { x = p.d.group_if(x, hard) }
         out.push(format.doc.SPACE)

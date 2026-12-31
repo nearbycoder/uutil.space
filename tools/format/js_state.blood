@@ -310,7 +310,11 @@ fn Js.exported(mut p: Js, w: u32, a: u32) -> u32 fails { kit.Fail } {
     p.step()?
     let from = p.cur.a
     if p.eat(STAR)? {
-        let y = if p.eat_word("as")? { p.module_name()? } else { 0 }
+        let y: u32 = 0
+        if p.eat_word("as")? {
+            let x = p.module_name()?
+            y = p.add(Node { k: .ExportSpec, a: from, x, f: LONE | GEN })
+        }
         p.need_word("from")?
         return p.source(Node { k: .ExportAll, a, y }, [])?
     }

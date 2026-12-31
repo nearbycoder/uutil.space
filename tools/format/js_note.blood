@@ -267,12 +267,12 @@ priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Pla
                 if c + 1 == p.notes.len().to_u32() { side = .Loose }
             }
         },
-        .ImportSpec | .ExportSpec => { if place != .Within { hit = enc } },
+        .ImportSpec | .ExportSpec => { if place != .Within && e.f & LONE == 0 { hit = enc } },
         .Default => { if place == .Own { hit = enc } },
         .Label => { if place != .Within { hit = enc } },
         _ => {},
     }
-    if hit == 0 && place != .Within && (pk == .ImportSpec || pk == .ExportSpec) && p.nl_after(x.b) {
+    if hit == 0 && place != .Within && (pk == .ImportSpec || pk == .ExportSpec) && p.n[prev].f & LONE == 0 && p.nl_after(x.b) {
         hit = prev
         side = .Trail
     }
@@ -304,9 +304,13 @@ priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Pla
                 side = .Trail
             }
         }
-        if e.k == .Arrow && next != 0 && prev != 0 && start >= 2 && p.op_at(start - 2, start) == ARROW {
-            p.hang_in(next, c)
-            return true
+        if e.k == .Arrow && next != 0 && prev != 0 {
+            let k = start
+            while k > 2 && (p.at(k - 1) == '(' || format.chars.blank(p.s, (k - 1).to_u64()) == 1) { k -= 1 }
+            if p.op_at(k - 2, k) == ARROW {
+                p.hang_in(next, c)
+                return true
+            }
         }
     }
     if hit == 0 && place == .Within {
@@ -404,11 +408,13 @@ fn Js.note_doc(mut p: Js, c: u32) -> u32 {
 }
 
 /// Whether a comment before `n` ends its line, or (with `deep`) spans several.
+/// Elements bring their own parentheses, so only `prettier-ignore` counts there.
 fn Js.lead_breaks(p: Js, n: u32, deep: bool) -> bool {
     let c = p.n[n].note
+    let ends = p.n[n].k != .Elem || p.ignored(n)
     while c != 0 {
         let x = p.notes[c]
-        if x.side == .Lead && (p.nl_after(x.b) || (deep && p.nl(x.a, x.b))) { return true }
+        if x.side == .Lead && ((ends && p.nl_after(x.b)) || (deep && p.nl(x.a, x.b))) { return true }
         c = x.next
     }
     false

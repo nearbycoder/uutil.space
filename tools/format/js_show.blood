@@ -160,7 +160,7 @@ fn Js.bare(mut p: Js, n: u32, how: How) -> u32 {
         },
         .Spread | .Rest => p.cat([p.d.text("..."), p.show(e.x)]),
         .Func | .FuncDecl => {
-            let expand = how == .Last && e.k == .Func && (p.up(n).to - p.up(n).from > 1 || p.names_only(e))
+            let expand = how == .Last && e.k == .Func && p.up(n).k == .Call && (p.up(n).to - p.up(n).from > 1 || p.names_only(e))
             let params = p.params_doc(n, expand)
             p.cat([
                 p.d.text(if e.f & ASYNC != 0 { "async function" } else { "function" }),
@@ -690,11 +690,8 @@ fn Js.module_doc(mut p: Js, n: u32) -> u32 {
         return p.d.cat(out)
     }
     if e.k == .ExportAll {
-        out.push(p.d.text(" *"))
-        if e.y != 0 {
-            out.push(p.d.text(" as "))
-            out.push(p.show(e.y))
-        }
+        out.push(p.d.text(if e.y == 0 { " *" } else { " " }))
+        out.push(p.show(e.y))
     } else if e.f & LONE == 0 { out.push(p.specs(e)) }
     if e.x != 0 {
         out.push(p.d.text(if e.f & LONE == 0 { " from " } else { " " }))

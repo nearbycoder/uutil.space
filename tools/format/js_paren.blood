@@ -59,11 +59,12 @@ fn Js.exports_value(mut p: Js, n: u32) -> bool {
 
 /// Whether a returned value starts with a comment that would end the statement.
 fn Js.lead_apart(p: Js, n: u32) -> bool {
-    if p.lead_breaks(n, p.n[n].k != .Elem) { return true }
+    if p.lead_breaks(n, true) { return true }
     let a = p.first(n)
     while a != 0 {
         if p.lead_breaks(a, false) { return true }
-        a = p.first(a)
+        let k = p.n[a].k
+        a = if k == .Unary || k == .Update || k == .Await || k == .Yield || k == .Paren || k == .New { p.n[a].x } else { p.first(a) }
     }
     false
 }

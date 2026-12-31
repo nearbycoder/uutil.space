@@ -91,6 +91,7 @@ fn Js.assign_deep(mut p: Js) -> u32 fails { kit.Fail } {
         if p.n[x].k == .Arrow && p.n[x].f & PAREN == 0 { return x }
         p.seed = x
     }
+    p.start = a
     let x = p.binary(1, a)?
     if p.is(ASK) {
         p.step()?
@@ -189,7 +190,7 @@ fn Js.unary(mut p: Js) -> u32 fails { kit.Fail } {
         p.deep -= 1
         return p.add(Node { k, a, x, op, f: PREFIX })
     }
-    let from = if p.seed != 0 { p.n[p.seed].a } else { a }
+    let from = if p.seed != 0 { p.start } else { a }
     let base = if p.seed != 0 { p.seed } else { p.primary()? }
     p.seed = 0
     let x = p.trail(base, from, true)?
