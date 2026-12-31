@@ -28,7 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: curl -fsSL https://github.com/railwayapp/nixpacks/releases/download/v1.41.0/nixpacks-v1.41.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C "$RUNNER_TEMP"
-      - run: $RUNNER_TEMP/nixpacks build . --name uutil
+      - run: |
+          # Coolify's own steps: it stops when no language is detected, then builds from the plan.
+          test -n "$($RUNNER_TEMP/nixpacks detect .)"
+          $RUNNER_TEMP/nixpacks plan . -f json > "$RUNNER_TEMP/plan.json"
+          $RUNNER_TEMP/nixpacks build . -c "$RUNNER_TEMP/plan.json" --no-error-without-start --name uutil
       - run: docker image ls uutil
       - run: docker run -d --name uutil -e PORT=3000 -p 3000:3000 uutil && sleep 2 && docker logs uutil
       - run: |
