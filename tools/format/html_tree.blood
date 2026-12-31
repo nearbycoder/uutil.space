@@ -236,6 +236,8 @@ fn parse(move s: str) -> Tree fails { kit.Fail } {
     let t = Tree { n: [Node { k: .Root, a: 0, b: s.len() }], d: format.doc.Docs.over(s.clone()), s: move s }
     let up: u32 = 0
     let text: u64 = 0
+    // No `?>` follows any more, so later searches for one are skipped.
+    let unclosed = false
     while t.i < t.s.len() {
         let c = t.s.byte(t.i)
         let n = format.chars.at(t.s, t.i + 1)
@@ -256,8 +258,13 @@ fn parse(move s: str) -> Tree fails { kit.Fail } {
             let comment = format.chars.starts(t.s, from, "<!--")
             let data = format.chars.starts(t.s, from, "<![CDATA[")
             let php = format.chars.starts_fold(t.s, from, "<?php") || format.chars.starts(t.s, from, "<?=")
-            let end = if comment { "-->" } else if data { "]]>" } else if php && format.chars.find(t.s, "?>", from) < t.s.len() { "?>" } else { ">" }
+            let end = if comment { "-->" } else if data { "]]>" } else if php && !unclosed { "?>" } else { ">" }
             let e = format.chars.find(t.s, end, if comment { from + 4 } else { from })
+            if e >= t.s.len() && end == "?>" {
+                unclosed = true
+                end = ">"
+                e = format.chars.find(t.s, end, from)
+            }
             if e >= t.s.len() { fail t.oops(from, if comment { "This comment is not closed" } else { "This tag has no >" }) }
             t.i = e + end.len()
             if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if format.chars.starts_fold(t.s, from, "<!doctype") && t.begins(up) { .Doctype } else { .Comment }, a: from, b: t.i, void: true }) }

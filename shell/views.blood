@@ -74,7 +74,7 @@ priv fn hit(mut h: str, t: Tool, stars: [str]) {
 priv fn favorites(mut h: str, all: [Tool], list: [str]) {
     if list.is_empty() { return }
     tag(mut h, "h3", "Favorites")
-    kit.put(mut h, "<div class=hits>")
+    kit.put(mut h, "<div class=hits data-stars>")
     for id in list { for t in all { if t.id == id { hit(mut h, t, list) } } }
     kit.put(mut h, "</div>")
 }

@@ -6,7 +6,8 @@ namespace json.schema
 pub struct Issue { path: str, property: kit.Json, message: str }
 
 pub struct Checker {
-    /// Steps left before the check gives up, about a second's worth.
+    /// Steps left before the check gives up, about a second's worth. One is a step of a pattern;
+    /// other work is charged by what it costs next to that.
     budget: u64 = 250_000_000
     /// Space left for the errors in `issues`.
     room: u64 = 30_000_000
@@ -19,6 +20,10 @@ pub struct Checker {
     programs: Vec<json.regex.Program> = []
     env: kit.Env
 }
+
+/// The cost of looking at one keyword, and of going one step down.
+priv const KEYWORD: u64 = 30
+priv const STEP: u64 = 60
 
 /// Nested checks allowed at once; each level takes stack space.
 priv const DEEPEST: u64 = 800
@@ -38,6 +43,7 @@ priv fn Checker.issue(mut c: Checker, message: str) -> Issue fails { kit.Fail } 
         json.push_segment(mut path, json.scalar(property))
     }
     let size = message.len() + path.len() + 50
+    c.spend(size)?
     if c.room <= size { fail json.too_slow() }
     c.room -= size
     Issue { path: move path, property: move property, message: message.clone() }
@@ -107,7 +113,7 @@ priv fn check(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view k
         if !ok && v.is_some() { c.report("is not of a type(s) ")? }
     } else if at is .Obj(o) {
         for i in 0..o.items.len() {
-            c.spend(1)?
+            c.spend(KEYWORD)?
             nested(ids, mut c, v, o, o.items[i].0, o.items[i].1, here)?
         }
     } else if !truthy(at) {
@@ -118,6 +124,7 @@ priv fn check(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view k
 
 /// Checks a value one step further down, which may sit under its own `$id`.
 priv fn child(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view kit.Json, base: str, move step: kit.Json) fails { kit.Fail } {
+    c.spend(STEP)?
     c.path.push(move step)
     if id_of(schema) is .Some(id) {
         check(ids, mut c, v, schema, resolve(base, id)?)?
@@ -205,7 +212,7 @@ priv fn properties(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Jso
 priv fn others(ids: Ids, mut c: Checker, x: view kit.Json, patterns: view kit.Json, o: view kit.JsonObj, base: str) fails { kit.Fail } {
     let .Obj(m) = x else { return }
     for i in 0..m.items.len() {
-        c.spend(1)?
+        c.spend(KEYWORD)?
         let name = m.items[i].0
         let hit = false
         if patterns is .Obj(p) {

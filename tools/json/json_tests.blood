@@ -175,6 +175,13 @@ test "validator gives up on endless work" {
     assert markup("[${repeated("1,", 9000)}1]", "{\"items\":{\"enum\":[\"${repeated("x", 9000)}\"]}}").contains("too many steps")
 }
 
+test "validator gives up on a schema that branches at every level" {
+    let kind = "{\"properties\":{\"type\":{\"const\":\"k0\"},\"children\":{\"items\":{\"$$ref\":\"#/definitions/node\"}}}}"
+    let schema = "{\"definitions\":{\"node\":{\"oneOf\":[${repeated("$kind,", 7)}$kind]}},\"$$ref\":\"#/definitions/node\"}"
+    let tree = "${repeated("{\"type\":\"k7\",\"children\":[", 10)}${repeated("]}", 10)}"
+    assert markup(tree, schema).contains("too many steps")
+}
+
 test "validator asks the page for Unicode properties" {
     assert markup("\"é\"", "{\"pattern\":\"^\\\\p{Lu}$$\"}") == "need prop:Lu"
 }

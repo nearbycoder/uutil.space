@@ -121,4 +121,30 @@ if (await p.locator("form[data-tool] button[name=_a]").count()) await p.locator(
 await p.waitForSelector("#main .result iframe");
 await p.waitForTimeout(500);
 ok("previews can bring their own font", (await p.frames().at(-1).evaluate(() => [...document.fonts].map((f) => f.status).join())) === "loaded");
+
+// Favorites are removed one after another from the top list, without losing the place.
+p = await fresh({ viewport: { width: 1280, height: 720 } });
+await p.addInitScript(() => { localStorage["uutil.workspace.v1"] ||= JSON.stringify({ favorites: ["xml-beautify-minify", "sql-formatter", "uuid-ulid"] }); });
+await p.goto(`${base}/`);
+await p.keyboard.press("/");
+await p.waitForSelector("#shell [data-stars] button");
+const listed = await p.locator("#shell [data-stars] button").count();
+for (let left = listed; left; left--) {
+	await p.locator("#shell [data-stars] button").first().click();
+	await p.waitForTimeout(100);
+	const now = await p.evaluate(() => [shell.scrollTop, document.querySelectorAll("#shell [data-stars] button").length, document.activeElement.name === "q" || !!document.activeElement.closest("[data-stars]")]);
+	ok(`favorite ${left} removed in place`, now[0] === 0 && now[1] === left - 1 && now[2], now.join());
+}
+await p.locator("#shell .hits > div > button").nth(50).focus();
+await p.keyboard.press("ArrowDown");
+ok("arrow keys go on from a star", (await at()) === 51, String(await at()));
+await p.click("#shell [data-view=paste]");
+await p.locator("#shell textarea[name=x]").fill('{"a":1}');
+await p.waitForTimeout(200);
+ok("pasted text announces its matches", /^\d+ matching tools$/.test(await said(p, "#shell")), await said(p, "#shell"));
+p = await fresh();
+await p.goto(`${base}/`);
+await p.context().setOffline(true);
+await p.keyboard.press("/");
+await p.waitForSelector("#shell .result [role=alert]", { timeout: 2000 }).then(() => ok("search without a connection fails fast", true), () => ok("search without a connection fails fast", false));
 await end();

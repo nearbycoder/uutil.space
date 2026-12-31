@@ -63,5 +63,6 @@
 {"action":1,"values":{"in":"<pre>a\n<pre>b</pre>\n c"},"out":["<pre>a\n<pre>b</pre>\n c"]},
 {"action":0,"values":{"in":"<div>word<!doctype html></div>"},"out":["<div>word<!doctype html></div>\n"]},
 {"action":0,"values":{"in":"<!foo><!doctype html>"},"out":["<!foo><!doctype html>\n"]},
-{"action":0,"values":{"in":"<pre><b>"},"out":["<pre><b></pre>\n"],"was":"<pre></pre>\n","why":"keeps the text of an unclosed pre"}
+{"action":0,"values":{"in":"<pre><b>"},"out":["<pre><b></pre>\n"],"was":"<pre></pre>\n","why":"keeps the text of an unclosed pre"},
+{"action":0,"values":{"in":"<p><?php a(); ?>x</p><?php b >y"},"out":["<p><?php a(); ?>x</p>\n<?php b >y\n"]}
 ]}

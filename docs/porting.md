@@ -35,9 +35,10 @@ See `tools/json/format.blood`. Each namespace has
 - Write to `kit.Out.set` only when the original changed an input field.
 - `i.env.ask("prop:<name>")` returns the code points, in decimal and separated by commas, where membership of
   the Unicode property `\p{<name>}` changes, or `""` when the browser does not know the property.
+  `seq:<name>\n<text>` lists the emoji sequences of a kind that occur in the text, one on each line.
 - Current time, zone, locale and randomness come from `i.env`. `i.env.zone(name, from, to)` gives zone offsets.
   `i.env.ask("date:<ms>:<Intl.DateTimeFormat options as JSON>")` returns that instant formatted in the visitor's
-  locale. Ask only when needed: each question costs a round trip.
+  locale, and `zonename:<ms>` the long name of the local time zone. Ask only when needed: each question costs a round trip.
 
 ## Rules
 

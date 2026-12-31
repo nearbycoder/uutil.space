@@ -12,6 +12,8 @@ const shell = $("#shell");
 const toolId = tool?.dataset.tool || "";
 const answers = new Map();
 let again = false;
+/** Which favorite in the top list a press removed, or -1. */
+let row = -1;
 
 /* ---------- Storage ---------- */
 
@@ -153,7 +155,7 @@ async function ready(form) {
 	if (!window.__bwBoot && shell.dataset.boot) {
 		// Pages without a tool start without the runtime. Fetch both files at once.
 		fetch(root.dataset.bwSrc).catch(() => {});
-		await import(shell.dataset.boot).catch(() => {});
+		try { await import(shell.dataset.boot); } catch { return false; }
 	}
 	for (let n = 0; !window.__bwBoot; n++) {
 		if (n > 1500) return false;
@@ -207,6 +209,7 @@ function before(e) {
 	hidden(form, "_tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 	hidden(form, "_loc", navigator.language || "en-US");
 	if (form !== tool) {
+		row = $$("[data-stars] button", form).indexOf(e.submitter);
 		hidden(form, "store", stored());
 		hidden(form, "tool", toolId);
 		hidden(form, "fields", JSON.stringify(snapshot()));
@@ -275,10 +278,13 @@ const effects = {
 	},
 	set: (form, _b, key, value) => write(form.elements[key], value),
 	shell(form, button) {
-		if (/^(find|send)$/.test(shell.dataset.view) && form.elements.q.value) say(`${$$(".hits a,.hits>button", form).length} matching tools`);
+		const asked = { find: "q", send: "q", paste: "x" }[shell.dataset.view];
+		if (asked && form.elements[asked].value) say(`${$$(".hits a,.hits>button", form).length} matching tools`);
 		for (const t of $$("time[data-ms]", shell)) t.textContent = new Date(+t.dataset.ms).toLocaleString();
 		// The panel was redrawn; keep the keyboard where it was.
-		if (button && !shell.contains(document.activeElement)) ($$("button[name=_a]", shell).findLast((b) => b.value.replace("unstar", "star") === button.value.replace("unstar", "star")) || $(".result :is(input:not([type=hidden]),button,a)", shell))?.focus();
+		const stars = $$("[data-stars] button", form);
+		if (row >= 0) (stars[row] || stars.at(-1) || form.elements.q).focus();
+		else if (button && !shell.contains(document.activeElement)) ($$("button[name=_a]", shell).findLast((b) => b.value.replace("unstar", "star") === button.value.replace("unstar", "star")) || $(".result :is(input:not([type=hidden]),button,a)", shell))?.focus();
 	},
 	store: (_f, _b, raw) => { if (store(raw)) paintStar(); },
 	toast: (_f, _b, text) => toast(text),
@@ -329,6 +335,7 @@ function open(view, extra = "") {
 	hidden(form, "view", view);
 	hidden(form, "extra", extra);
 	shell.dataset.view = view;
+	say("");
 	for (const b of $$(".tabs button", shell)) b.setAttribute("aria-current", b.dataset.view === view);
 	if (!shell.open) shell.showModal();
 	if (view === "find" || view === "send") {
@@ -462,7 +469,9 @@ addEventListener("keydown", (e) => {
 		open("find");
 	} else if (shell.open && /^(find|send)$/.test(shell.dataset.view)) {
 		const items = $$(".hits a,.hits>button", shell);
-		const at = items.indexOf(document.activeElement);
+		// From a star the keys go on from its row.
+		const on = document.activeElement;
+		const at = items.findIndex((x) => x === on || (on.matches(".hits>div>button") && x.parentNode === on.parentNode));
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
 			((e.key === "ArrowDown" ? items[at + 1] || items[0] : at ? items.at(Math.max(at, 0) - 1) : null) || $("form", shell).elements.q).focus();
