@@ -1,26 +1,26 @@
-# tool-id  namespace  bundle
-text-set-operations set_operations text
-text-reflow-wrap reflow text
-text-range-extractor ranges text
-text-line-affixes affixes text
-text-column-aligner columns text
-text-indentation indentation text
-text-line-numbering numbering text
-text-ngram-analyzer ngrams text
-text-literal-splitter literal text
-invisible-character-cleaner invisible text
-safe-template-renderer template text
-glob-pattern-tester glob text
-line-sort-dedupe line_sort text
-string-inspector inspector text
-string-case-converter cases text
-readability-analyzer readability text
-lorem-ipsum lorem text
-backslash-escape backslash text
-text-redactor redactor text
-unicode-inspector code_points text
-text-similarity similarity unicode
-text-truncate truncate unicode
-word-frequency-analyzer word_frequency unicode
-unicode-normalizer normalizer unicode
-slug-generator slug unicode
+# tool-id  namespace
+text-set-operations            set_operations
+text-reflow-wrap               reflow
+text-range-extractor           ranges
+text-line-affixes              affixes
+text-column-aligner            columns
+text-indentation               indentation
+text-line-numbering            numbering
+text-ngram-analyzer            ngrams
+text-literal-splitter          literal
+invisible-character-cleaner    invisible
+safe-template-renderer         template
+glob-pattern-tester            glob
+line-sort-dedupe               line_sort
+string-inspector               inspector
+string-case-converter          cases
+readability-analyzer           readability
+lorem-ipsum                    lorem
+backslash-escape               backslash
+text-redactor                  redactor
+unicode-inspector              code_points
+text-similarity                similarity
+text-truncate                  truncate
+word-frequency-analyzer        word_frequency
+unicode-normalizer             normalizer
+slug-generator                 slug

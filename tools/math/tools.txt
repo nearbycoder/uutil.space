@@ -1,27 +1,27 @@
-# tool-id  namespace  bundle
-number-statistics  statistics  math
-number-sequence-generator  sequence  math
-integer-bitwise-calculator  bitwise  math
-fraction-calculator  fraction  math
-percentage-calculator  percentage  math
-weighted-score-calculator  scorecard  math
-linear-regression  regression  math
-matrix-calculator  matrix  math
-moving-average  moving_average  math
-radix-arithmetic  radix  math
-unit-converter  units  math
-data-transfer-planner  transfer  math
-data-size-converter  data_size  math
-number-base  number_base  math
-retry-backoff-planner  backoff  math
-pagination-planner  pagination  math
-chmod-calculator  chmod  math
-aspect-ratio-resize  aspect_ratio  css
-css-spacing-scale  spacing  css
-css-fluid-type  fluid_type  css
-css-bezier-sampler  bezier  css
-css-grid-planner  grid  css
-css-shadow-builder  shadow  css
-css-gradient-builder  gradient  css
-color-converter  color_converter  css
-color-contrast-checker  contrast  css
+# tool-id  namespace
+number-statistics              statistics
+number-sequence-generator      sequence
+integer-bitwise-calculator     bitwise
+fraction-calculator            fraction
+percentage-calculator          percentage
+weighted-score-calculator      scorecard
+linear-regression              regression
+matrix-calculator              matrix
+moving-average                 moving_average
+radix-arithmetic               radix
+unit-converter                 units
+data-transfer-planner          transfer
+data-size-converter            data_size
+number-base                    number_base
+retry-backoff-planner          backoff
+pagination-planner             pagination
+chmod-calculator               chmod
+aspect-ratio-resize            aspect_ratio
+css-spacing-scale              spacing
+css-fluid-type                 fluid_type
+css-bezier-sampler             bezier
+css-grid-planner               grid
+css-shadow-builder             shadow
+css-gradient-builder           gradient
+color-converter                color_converter
+color-contrast-checker         contrast

@@ -6,8 +6,8 @@
 namespace ui
 
 @derive(Copy)
-pub struct Tools {
-    pub spec: fn(str) -> Option<kit.Spec>
+pub struct Tool {
+    pub spec: fn() -> kit.Spec
     pub run: fn(kit.Input) -> Result<kit.Out, kit.Fail>
 }
 
@@ -45,10 +45,10 @@ pub fn validate(spec: kit.Spec, input: kit.Input) fails { kit.Fail } {
 }
 
 /// Result markup and the page effects (a JSON array of string arrays) for one run.
-pub fn answer(tools: Tools, input: kit.Input) -> (str, str) {
-    let find = tools.spec
-    let .Some(spec) = find(input.id) else { return (error_state("This tool is not in this bundle."), "[]") }
-    let run = tools.run
+pub fn answer(tool: Tool, input: kit.Input) -> (str, str) {
+    let describe = tool.spec
+    let spec = describe()
+    let run = tool.run
     try { validate(spec, input)? } catch {
         kit.Fail.Msg(m) => return (error_state(m), "[[\"fail\"]]"),
         kit.Fail.Need(_) => return ("", "[]"),
@@ -77,8 +77,8 @@ pub fn answer(tools: Tools, input: kit.Input) -> (str, str) {
     }
 }
 
-pub fn on_submit(tools: Tools, s: State, payload: [u8], mut arena: web.slots.Arena<Msg>) {
-    let (html, fx) = answer(tools, to_input(parse_form(payload)))
+pub fn on_submit(tool: Tool, s: State, payload: [u8], mut arena: web.slots.Arena<Msg>) {
+    let (html, fx) = answer(tool, to_input(parse_form(payload)))
     patch(s, html, fx, mut arena)
 }
 

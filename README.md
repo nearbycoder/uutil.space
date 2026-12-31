@@ -113,7 +113,7 @@ Tool URLs also support query prefill with `input`, `input2` through `input6`, or
 The whole site is written in [Blood](https://github.com/anomalyco/blood) with [blood-web](https://github.com/anomalyco/blood-web). There is no JavaScript framework and nothing to install from npm.
 
 - Every page is plain HTML, prerendered at build time with its CSS inside.
-- Each tool is a pure function from its form fields to a result. It runs as WebAssembly in the browser, in small bundles shared by related tools.
+- Each tool is a pure function from its form fields to a result. It runs as WebAssembly in the browser. Each page downloads only its own tool, about 30 KB.
 - `web/app.js` is the only hand-written page script. It supplies what WebAssembly cannot know (the clock, time zones, randomness) and handles files, the clipboard and saved items.
 - A small Blood program serves the finished files from memory.
 
@@ -130,7 +130,7 @@ scripts/build.sh
 PORT=3000 target/uutil-server
 ```
 
-While you work on one tool, `scripts/wasm.sh json && blood run site.main` rebuilds just its bundle and the pages.
+While you work on one tool, `scripts/wasm.sh json-to-csv && blood run site.main` rebuilds just that tool and the pages.
 
 ### Checks
 

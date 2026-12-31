@@ -1,18 +1,18 @@
-# tool-id  namespace  bundle
-url-encode-decode  url_codec  lookup
-url-parser  url_parser  net
-url-canonicalizer  url_canonical  net
-url-list-inspector  url_list  netlist
-utm-link-builder  utm  net
-http-request-inspector  http_request  netlist
-http-basic-auth  basic_auth  auth
-cache-control-inspector  cache_control  http
-set-cookie-inspector  cookies  http
-http-status-lookup  http_status  lookup
-mime-type-lookup  mime  lookup
-security-headers-auditor  headers_audit  netcalc
-ipv4-cidr-calculator  cidr  netcalc
-mac-address-inspector  mac  lookup
-semver-compare  semver  netcalc
-curl-to-code  curl  curl
-html-entity  entity  entity
+# tool-id  namespace
+url-encode-decode              url_codec
+url-parser                     url_parser
+url-canonicalizer              url_canonical
+url-list-inspector             url_list
+utm-link-builder               utm
+http-request-inspector         http_request
+http-basic-auth                basic_auth
+cache-control-inspector        cache_control
+set-cookie-inspector           cookies
+http-status-lookup             http_status
+mime-type-lookup               mime
+security-headers-auditor       headers_audit
+ipv4-cidr-calculator           cidr
+mac-address-inspector          mac
+semver-compare                 semver
+curl-to-code                   curl
+html-entity                    entity

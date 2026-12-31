@@ -162,15 +162,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     let all = tools()
     let opts = web.build.PageOptions { runtime: .Some(.SlotsPure) }
 
-    let wasm: Vec<(str, str)> = []
-    for t in all {
-        let b = registry.bundle(t.id)
-        let seen = b.is_empty()
-        for w in wasm { if w.0 == b { seen = true } }
-        if seen { continue }
-        let url = s.add_asset("$b.wasm", "target/wasm/$b.wasm")?
-        wasm.push((move b, move url))
-    }
+    let wasm: Vec<str> = []
 
     let base = fill(template, [
         ("css", move css), ("font-text", text.clone()), ("font-head", head.clone()), ("font-stamp", stamp.clone()),
@@ -186,9 +178,8 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     for n in 0..all.len() {
         let t = all[n]
         let .Some(spec) = registry.spec(t.id) else { missing += 1; continue }
-        let b = registry.bundle(t.id)
-        let src = ""
-        for w in wasm { if w.0 == b { src = w.1.clone() } }
+        let src = s.add_asset("${t.id}.wasm", "target/wasm/${std.text.replace(t.id, "-", "_")}.wasm")?
+        wasm.push(src.clone())
         let route = "/tools/${t.id}"
         let html = page(base, route, "${t.name} | uutil.space", t.summary, "at-tool", "", tool_main(all, n, spec, src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n")
         state.push(html)
@@ -197,7 +188,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     }
     // The service worker's version changes whenever any page or file changes.
     let sheets: Vec<str> = [text, head, stamp, app, offline, extra, shell]
-    for w in wasm { sheets.push(w.1.clone()) }
+    for w in wasm { sheets.push(w.clone()) }
     for name in ["/icon.svg", "/manifest.json", "/app-icon-192.png"] { sheets.push(name.clone()) }
     let sw = fill(std.sys.Fs.read_text("web/sw.js")?, [
         ("hash", std.text.to_hex(tag_of(state))[0..12].clone()), ("files", quoted(sheets)), ("routes", quoted(routes)),

@@ -6,12 +6,12 @@ tests, natively while pages are prerendered, and as WebAssembly in the browser.
 ## Files
 
     kit/                  tool model (model.blood), JSON, numbers, UTF-16 text, dates and zones
-    tools/<package>/      one namespace per tool, `tools.txt` (tool-id, namespace, bundle)
+    tools/<package>/      one namespace per tool, `tools.txt` (tool-id, namespace)
     tests/golden/<package>/<tool-id>.json   recorded results of the original TypeScript tools
     golden/               replays those files (format in golden.blood)
-    gen/                  `blood run gen.main` writes dispatch.blood, golden_tests.blood and wasm/<bundle>/
+    gen/                  `blood run gen.main` writes dispatch.blood, golden_tests.blood, registry/ and wasm/
     ui/                   decodes the submitted form, runs the tool, draws its blocks
-    scripts/wasm.sh       builds bundles and prints their size; scripts/wasm-size.py lists big functions
+    scripts/wasm.sh       builds one bundle per tool and prints its size; scripts/wasm-size.py lists big functions
 
 ## A tool
 
