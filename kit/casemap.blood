@@ -75,3 +75,16 @@ pub fn lower_key(s: str) -> str {
     }
     out
 }
+
+/// Every pair of a character and its folded form, except the ASCII capitals.
+pub fn folds() -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let r = Runs {}
+    while r.next() {
+        for n in 0..r.count {
+            let c = r.start + n * r.step
+            out.push((c, (c.to_i64() + r.delta).to_u32()))
+        }
+    }
+    out
+}

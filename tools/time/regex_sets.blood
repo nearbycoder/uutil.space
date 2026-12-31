@@ -1,0 +1,84 @@
+/// Sets of characters for the regular expression engine.
+///
+/// A set is the ascending list of characters at which membership changes, starting outside. That
+/// makes union, intersection, difference and complement one merge, and a page can answer
+/// `\p{…}` in the same form.
+namespace time.regex
+
+/// Whether `c` is in the set.
+@inline(never)
+priv fn has(set: [u32], c: u32) -> bool {
+    let lo: u64 = 0
+    let hi = set.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if set[mid] <= c { lo = mid + 1 } else { hi = mid }
+    }
+    lo % 2 == 1
+}
+
+priv const UNION: u32 = 14
+priv const BOTH: u32 = 8
+priv const LESS: u32 = 2
+
+/// Combines two sets. Bit `a + 2b` of `rule` says whether a character that is in `a` and in `b` stays.
+@inline(never)
+priv fn combine(a: [u32], b: [u32], rule: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < a.len() || k < b.len() {
+        let x = if i < a.len() { a[i] } else { 0xFFFF_FFFF }
+        let y = if k < b.len() { b[k] } else { 0xFFFF_FFFF }
+        let at = std.num.min(x, y)
+        if x == at { i += 1 }
+        if y == at { k += 1 }
+        let on = (rule >> ((i % 2).to_u32() + (k % 2).to_u32() * 2)) & 1 == 1
+        if on != (out.len() % 2 == 1) { out.push(at) }
+    }
+    out
+}
+
+/// Everything that is not in the set.
+priv fn others(set: [u32]) -> Vec<u32> { combine(set, [0u32, 0x110000], 2 + 4) }
+
+priv fn range(lo: u32, hi: u32) -> Vec<u32> { [lo, hi + 1] }
+
+/// The set behind `\d`, `\s` and `\w`; `None` for other letters.
+priv fn shorthand(letter: u32) -> Option<Vec<u32>> {
+    match letter {
+        'd' => .Some([48u32, 58]),
+        's' => .Some([9u32, 14, 32, 33, 160, 161, 0x1680, 0x1681, 0x2000, 0x200B, 0x2028, 0x202A, 0x202F, 0x2030, 0x205F, 0x2060, 0x3000, 0x3001, 0xFEFF, 0xFF00]),
+        'w' => .Some([48u32, 58, 65, 91, 95, 96, 97, 123]),
+        _ => .None,
+    }
+}
+
+/// Whether a character without the `u` flag only equals itself although Unicode folds it.
+priv fn alone(c: u32) -> bool {
+    match c {
+        0xDF | 0x17F | 0x390 | 0x3B0 | 0x3F4 | 0x1E9E | 0x1FB3 | 0x1FBC | 0x1FC3 | 0x1FCC | 0x1FD3 | 0x1FE3 | 0x1FF3 | 0x1FFC | 0x2126 | 0x212A | 0x212B | 0xFB05 | 0xFB06 => true,
+        _ => c >= 0x1F80 && c <= 0x1FAF,
+    }
+}
+
+/// The set together with every character that equals one of its members when case is ignored.
+@inline(never)
+priv fn ignoring_case(set: [u32], pairs: [(u32, u32)], uni: bool) -> Vec<u32> {
+    let out = combine(set, [], UNION)
+    // First the folded forms, then everything that folds to them.
+    for pass in 0..2 {
+        for p in pairs {
+            let (c, f) = p
+            if !uni && (alone(c) || alone(f) || c > 0xFFFF) { continue }
+            let (from, to) = if pass == 0 { (c, f) } else { (f, c) }
+            if has(out, from) && !has(out, to) { out = combine(out, range(to, to), UNION) }
+        }
+    }
+    out
+}
+
+/// Whether two characters are equal when case is ignored.
+priv fn same(a: u32, b: u32, uni: bool) -> bool {
+    a == b || (kit.fold_cp(a) == kit.fold_cp(b) && (uni || !(alone(a) || alone(b) || a > 0xFFFF)))
+}

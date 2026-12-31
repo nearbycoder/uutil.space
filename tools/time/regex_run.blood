@@ -1,0 +1,277 @@
+/// The matcher: a backtracking machine over UTF-16 units with an explicit stack, an undo list for
+/// captures and counters, and a budget of steps, so that no pattern can hang the page.
+namespace time.regex
+
+// Instructions, each followed by its arguments. Jumps are relative to the instruction.
+priv const MATCH: i32 = 0
+// One character: these are also what `REPEAT` repeats.
+priv const CHAR: i32 = 1
+priv const EITHER: i32 = 2
+priv const LINE: i32 = 3
+priv const ANY: i32 = 4
+priv const SET: i32 = 5
+// `SAVE register`
+priv const SAVE: i32 = 6
+// `JUMP offset`
+priv const JUMP: i32 = 7
+// `SPLIT offset`: goes on, and later tries the offset.
+priv const SPLIT: i32 = 8
+// `BOUND kind`: ^ $ in lines, ^ $, \b \B, \b \B with the letters that fold to s and k
+priv const BOUND: i32 = 9
+// `BACK group ignore_case`
+priv const BACK: i32 = 10
+// `LOOK negative length`
+priv const LOOK: i32 = 11
+// `REPEAT min max lazy` and one character instruction
+priv const REPEAT: i32 = 12
+// `ENTER register`, then `LOOP register min max lazy first_group end_group exit`, the body and
+// `AGAIN register min offset`
+priv const ENTER: i32 = 13
+priv const LOOP: i32 = 14
+priv const AGAIN: i32 = 15
+/// Added to instructions that move backwards (inside lookbehind).
+priv const LEFT: i32 = 32
+
+/// A point to go back to. `more` counts the characters a `REPEAT` can still give up (`way` 1) or
+/// take (`way` 2); `way` 3 enters a lazy loop.
+@derive(Copy)
+pub struct Choice { pc: u64, pos: u64, undo: u64, way: u8 = 0, more: i64 = 0 }
+
+pub struct Machine {
+    code: Vec<i32>
+    sets: Vec<Vec<u32>>
+    text: Vec<u16>
+    uni: bool
+    groups: i64
+    regs: Vec<i64>
+    undo: Vec<(u64, i64)> = []
+    choices: Vec<Choice> = []
+    steps: i64 = 0
+}
+
+/// About a second of work.
+priv const BUDGET: i64 = 60_000_000
+
+/// Marks "no match" and "nowhere".
+priv const NO: u64 = 0xFFFF_FFFF_FFFF
+
+/// The character that starts (or, going left, ends) at `pos`, and the position after it.
+pub fn Machine.char(m: Machine, pos: u64, left: bool) -> (u32, u64) {
+    if left {
+        if pos == 0 { return (0, NO) }
+        let c: u32 = m.text[pos - 1].to_u32()
+        if m.uni && c & 0xFC00 == 0xDC00 && pos > 1 && m.text[pos - 2] & 0xFC00 == 0xD800 {
+            return (0x10000 + ((m.text[pos - 2].to_u32() & 0x3FF) << 10) + (c & 0x3FF), pos - 2)
+        }
+        return (c, pos - 1)
+    }
+    if pos >= m.text.len() { return (0, NO) }
+    let c: u32 = m.text[pos].to_u32()
+    if m.uni && c & 0xFC00 == 0xD800 && pos + 1 < m.text.len() && m.text[pos + 1] & 0xFC00 == 0xDC00 {
+        return (0x10000 + ((c & 0x3FF) << 10) + (m.text[pos + 1].to_u32() & 0x3FF), pos + 2)
+    }
+    (c, pos + 1)
+}
+
+priv fn newline(c: u32) -> bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 }
+
+/// Matches the one-character instruction at `pc`; answers the next position or `NO`.
+@inline(never)
+pub fn Machine.one(m: Machine, pc: u64, pos: u64) -> u64 {
+    let op = m.code[pc]
+    let (c, next) = m.char(pos, op >= LEFT)
+    if next == NO { return NO }
+    let ok = match op & 31 {
+        1 => c == m.code[pc + 1].to_u32(),
+        2 => c == m.code[pc + 1].to_u32() || c == m.code[pc + 2].to_u32(),
+        3 => !newline(c),
+        5 => has(m.sets[m.code[pc + 1].to_u64()], c),
+        _ => true,
+    }
+    if ok { next } else { NO }
+}
+
+/// Words an instruction for one character takes, or 0 for other instructions.
+priv fn width(op: i32) -> u64 {
+    match op & 31 { 1 | 5 => 2, 2 => 3, 3 | 4 => 1, _ => 0 }
+}
+
+@inline(never)
+pub fn Machine.set(mut m: Machine, reg: u64, value: i64) {
+    m.undo.push((reg, m.regs[reg]))
+    m.regs[reg] = value
+}
+
+@inline(never)
+pub fn Machine.rewind(mut m: Machine, to: u64) {
+    while m.undo.len() > to {
+        let (reg, old) = m.undo[m.undo.len() - 1]
+        m.regs[reg] = old
+        m.undo.truncate(m.undo.len() - 1)
+    }
+}
+
+priv fn Machine.word(m: Machine, pos: u64, left: bool, wide: bool) -> bool {
+    let (c, next) = m.char(pos, left)
+    next != NO && (plain_word(c) || (wide && (c == 0x17F || c == 0x212A)))
+}
+
+pub fn Machine.bound(m: Machine, pos: u64, kind: i32) -> bool {
+    if kind < 4 {
+        let (c, next) = m.char(pos, kind % 2 == 0)
+        return next == NO || (kind < 2 && newline(c))
+    }
+    let edge = m.word(pos, true, kind > 5) != m.word(pos, false, kind > 5)
+    edge == (kind % 2 == 0)
+}
+
+/// Matches what group `g` captured; an unset group matches nothing and succeeds.
+priv fn Machine.back(mut m: Machine, g: u64, fold: bool, left: bool, start: u64) -> u64 {
+    let pos = start
+    if m.regs[g * 2] < 0 || m.regs[g * 2 + 1] < 0 { return pos }
+    let (from, to) = (m.regs[g * 2].to_u64(), m.regs[g * 2 + 1].to_u64())
+    let at = if left { to } else { from }
+    while if left { at > from } else { at < to } {
+        let (a, x) = m.char(at, left)
+        let (b, y) = m.char(pos, left)
+        m.steps += if fold && a > 127 { 100 } else { 1 }
+        if y == NO || x == NO || !(a == b || (fold && same(a, b, m.uni))) { return NO }
+        at = x
+        pos = y
+    }
+    pos
+}
+
+/// Runs from `pc` until `MATCH` and answers the end position, or `NO`. Captures stay when it matched.
+pub fn Machine.run(mut m: Machine, start: u64, from: u64) -> u64 {
+    let pc = start
+    let pos = from
+    let base = m.choices.len()
+    let mark = m.undo.len()
+    let ok = true
+    // Set when a lazy loop has to take one more turn.
+    let enter = false
+    loop {
+        m.steps += 1
+        if m.steps > BUDGET || m.choices.len() > 2_000_000 || m.undo.len() > 6_000_000 {
+            m.steps = BUDGET + 1
+            ok = false
+            m.choices.truncate(base)
+        }
+        if !ok {
+            if m.choices.len() == base {
+                m.rewind(mark)
+                return NO
+            }
+            let last = m.choices.len() - 1
+            let c = m.choices[last]
+            m.rewind(c.undo)
+            pc = c.pc
+            pos = c.pos
+            ok = true
+            enter = c.way == 3
+            if c.way == 0 || enter { m.choices.truncate(last) } else if c.way == 1 {
+                // Give up one character.
+                pos = m.char(pos, m.code[pc + 4] < LEFT).1
+                if c.more > 1 && pos != NO { m.choices[last].pos = pos; m.choices[last].more = c.more - 1 } else { m.choices.truncate(last) }
+                pc += 4 + width(m.code[pc + 4])
+            } else {
+                // Take one character more.
+                pos = m.one(pc + 4, pos)
+                if c.more > 1 && pos != NO { m.choices[last].pos = pos; m.choices[last].more = c.more - 1 } else { m.choices.truncate(last) }
+                pc += 4 + width(m.code[pc + 4])
+            }
+            if pos == NO { ok = false; continue }
+        }
+        let op = m.code[pc]
+        let left = op >= LEFT
+        match op & 31 {
+            0 => {
+                m.choices.truncate(base)
+                return pos
+            },
+            6 => {
+                m.set(m.code[pc + 1].to_u64(), pos.to_i64())
+                pc += 2
+            },
+            7 => { pc += m.code[pc + 1].to_u64() },
+            8 => {
+                m.choices.push(Choice { pc: pc + m.code[pc + 1].to_u64(), pos, undo: m.undo.len() })
+                pc += 2
+            },
+            9 => {
+                ok = m.bound(pos, m.code[pc + 1])
+                pc += 2
+            },
+            10 => {
+                pos = m.back(m.code[pc + 1].to_u64(), m.code[pc + 2] == 1, left, pos)
+                ok = pos != NO
+                pc += 3
+            },
+            11 => {
+                let before = m.undo.len()
+                let found = m.run(pc + 3, pos) != NO
+                let negative = m.code[pc + 1] == 1
+                if found && negative { m.rewind(before) }
+                ok = found != negative
+                pc += m.code[pc + 2].to_u64()
+            },
+            12 => {
+                let (min, max, lazy) = (m.code[pc + 1].to_i64(), m.code[pc + 2].to_i64(), m.code[pc + 3] == 1)
+                let n: i64 = 0
+                let want = if lazy { min } else { max }
+                while n < want {
+                    let next = m.one(pc + 4, pos)
+                    if next == NO { break }
+                    pos = next
+                    n += 1
+                }
+                m.steps += n / 2
+                ok = n >= min
+                let more = if lazy { max - n } else { n - min }
+                if ok && more > 0 { m.choices.push(Choice { pc, pos, undo: m.undo.len(), way: if lazy { 2 } else { 1 }, more }) }
+                pc += 4 + width(m.code[pc + 4])
+            },
+            13 => {
+                m.set(m.code[pc + 1].to_u64(), 0)
+                pc += 2
+            },
+            14 => {
+                let reg = m.code[pc + 1].to_u64()
+                let n = m.regs[reg]
+                let exit = pc + m.code[pc + 7].to_u64()
+                if n >= m.code[pc + 3].to_i64() { pc = exit; continue }
+                if n >= m.code[pc + 2].to_i64() && !enter {
+                    let lazy = m.code[pc + 4] == 1
+                    m.choices.push(Choice { pc: if lazy { pc } else { exit }, pos, undo: m.undo.len(), way: if lazy { 3 } else { 0 } })
+                    if lazy { pc = exit; continue }
+                }
+                enter = false
+                m.set(reg, n + 1)
+                m.set(reg + 1, pos.to_i64())
+                m.steps += (m.code[pc + 6] - m.code[pc + 5]).to_i64()
+                for g in m.code[pc + 5]..m.code[pc + 6] {
+                    let r = g.to_u64() * 2
+                    if m.regs[r] >= 0 { m.set(r, -1) }
+                    if m.regs[r + 1] >= 0 { m.set(r + 1, -1) }
+                }
+                pc += 8
+            },
+            15 => {
+                let reg = m.code[pc + 1].to_u64()
+                if m.regs[reg + 1] == pos.to_i64() {
+                    // An empty turn: it is only allowed while turns are still required.
+                    let min = m.code[pc + 2].to_i64()
+                    ok = m.regs[reg] <= min
+                    if ok { m.set(reg, min) }
+                }
+                pc -= m.code[pc + 3].to_u64()
+            },
+            _ => {
+                pos = m.one(pc, pos)
+                ok = pos != NO
+                pc += width(op)
+            },
+        }
+    }
+}

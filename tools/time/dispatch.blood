@@ -11,11 +11,11 @@ pub fn spec(id: str) -> Option<kit.Spec> {
         "date-difference" => .Some(time.difference.spec()),
         "cron-job-parser" => .Some(time.cron_parser.spec()),
         "cron-builder" => .Some(time.cron_builder.spec()),
+        "regexp-tester" => .Some(time.regex.spec()),
         _ => .None,
     }
 }
 
-@inline(never)
 pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
     match i.id {
         "unix-time-converter" => try { time.unix.run(i)? },
@@ -26,6 +26,7 @@ pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
         "date-difference" => try { time.difference.run(i)? },
         "cron-job-parser" => try { time.cron_parser.run(i)? },
         "cron-builder" => try { time.cron_builder.run(i)? },
+        "regexp-tester" => try { time.regex.run(i)? },
         _ => .Err(.Msg("Unknown tool.")),
     }
 }

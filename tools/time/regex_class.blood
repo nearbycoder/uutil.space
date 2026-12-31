@@ -1,0 +1,190 @@
+/// Character classes: `[…]` with its two grammars.
+namespace time.regex
+
+/// What a class of the `v` grammar matches: single characters, and texts of other lengths. `long`
+/// says that the notation could name such a text, even if an operator removed it.
+pub struct Content { set: Vec<u32> = [], texts: Vec<Vec<u32>> = [], long: bool = false }
+
+/// A class after its `[`.
+pub fn Compiler.class(mut p: Compiler, place: Place) -> Vec<i32> fails { kit.Fail } {
+    if !p.v {
+        let negative = p.eat('^')
+        let set = p.items(place.flags)?
+        let all = p.closed(move set, place.flags)?
+        return p.member(if negative { others(all) } else { move all }, place)
+    }
+    let c = p.content(place.flags)?
+    let set = c.set.clone()
+    if c.texts.is_empty() { return p.member(move set, place) }
+    // Longer texts first, then the single characters, then the empty text.
+    let ways: Vec<Vec<i32>> = []
+    let longest: u64 = 0
+    for t in c.texts { longest = std.num.max(longest, t.len()) }
+    for back in 0..longest + 1 {
+        let len = longest - back
+        if len == 1 && !set.is_empty() { ways.push(p.member(set.clone(), place)) }
+        for t in c.texts {
+            if t.len() != len { continue }
+            let way: Vec<i32> = []
+            for n in 0..len { for w in p.literal(t[if place.left { len - 1 - n } else { n }], place)? { way.push(w) } }
+            p.pay(way.len())?
+            ways.push(move way)
+        }
+    }
+    // Each earlier way is `SPLIT way JUMP`.
+    let out: Vec<i32> = []
+    let k = ways.len()
+    while k > 0 {
+        k -= 1
+        let next: Vec<i32> = []
+        if k + 1 < ways.len() {
+            next.push(SPLIT)
+            next.push(ways[k].len().to_i32() + 4)
+        }
+        for w in ways[k] { next.push(w) }
+        if k + 1 < ways.len() {
+            next.push(JUMP)
+            next.push(out.len().to_i32() + 2)
+        }
+        for w in out { next.push(w) }
+        p.pay(next.len())?
+        out = move next
+    }
+    out
+}
+
+/// The members of a class of the older grammar, up to and including `]`.
+pub fn Compiler.items(mut p: Compiler, flags: u32) -> Vec<u32> fails { kit.Fail } {
+    let out: Vec<u32> = []
+    loop {
+        if p.at >= p.src.len() { fail time.stop("Unterminated character class") }
+        if p.eat(']') { return out }
+        let (lo, set) = p.item(flags)?
+        let first = move set
+        if first is .None && p.look(0) == '-' && p.look(1) != ']' && p.look(1) < 0x110000 {
+            p.at += 1
+            let (hi, second) = p.item(flags)?
+            if second is .Some(s) {
+                if p.uni { fail time.stop("Invalid character class") }
+                out = combine(combine(out, s, UNION), range('-', '-'), UNION)
+                hi = lo
+            }
+            if hi < lo { fail time.stop("Range out of order in character class") }
+            first = .Some(range(lo, hi))
+        } else if first is .Some(_) && p.look(0) == '-' && p.look(1) != ']' && p.look(1) < 0x110000 {
+            // `\w-x`: three members, or an error in strict mode.
+            if p.uni { fail time.stop("Invalid character class") }
+            p.at += 1
+            out = combine(out, range('-', '-'), UNION)
+            let (c, second) = p.item(flags)?
+            out = combine(out, second ?? range(c, c), UNION)
+        }
+        out = combine(out, first ?? range(lo, lo), UNION)
+        p.pay(out.len() + 1)?
+    }
+    out
+}
+
+/// One member: a character, or the set of an escape.
+pub fn Compiler.item(mut p: Compiler, flags: u32) -> (u32, Option<Vec<u32>>) fails { kit.Fail } {
+    if !p.eat('\\') { return (p.take(), .None) }
+    if p.set_escape(flags, true)? is .Some(set) { return (0, .Some(set.clone())) }
+    if p.look(0) == 'k' && !p.names.is_empty() { fail time.stop("Invalid escape") }
+    (p.char_escape(true)?, .None)
+}
+
+/// A class of the `v` grammar after its `[`, up to and including `]`.
+pub fn Compiler.content(mut p: Compiler, flags: u32) -> Content fails { kit.Fail } {
+    p.depth += 1
+    if p.depth > 100 { fail time.stop("Regular expression too large") }
+    let negative = p.eat('^')
+    let out = Content {}
+    // 0 before the first member, 1 after it, then the operator that joins all members.
+    let mode: u32 = 0
+    while !p.eat(']') {
+        if p.at >= p.src.len() { fail time.stop("Unterminated character class") }
+        let op: u32 = '+'
+        if mode != 0 && p.look(0) == p.look(1) && (p.look(0) == '&' || p.look(0) == '-') {
+            op = p.look(0)
+            p.at += 2
+        }
+        if (mode > 1 && mode != op) || (mode == 1 && op != '+' && p.ranged) { fail time.stop("Invalid set operation in character class") }
+        p.ranged = false
+        let next = p.operand(flags, op == '+')?
+        mode = if mode == 0 { 1 } else { op }
+        if op == '+' { p.join(mut out, next)?; continue }
+        out.long = out.long && (op == '-' || next.long)
+        out.set = combine(out.set, next.set, if op == '&' { BOTH } else { LESS })
+        let kept: Vec<Vec<u32>> = []
+        for t in out.texts { if next.texts.contains(t) == (op == '&') { kept.push(t.clone()) } }
+        out.texts = move kept
+    }
+    p.depth -= 1
+    if !negative { return out }
+    if out.long { fail time.stop("Negated character class may contain strings") }
+    Content { set: others(out.set) }
+}
+
+pub fn Compiler.join(mut p: Compiler, mut out: Content, more: Content) fails { kit.Fail } {
+    out.long = out.long || more.long
+    out.set = combine(out.set, more.set, UNION)
+    p.pay(out.set.len() + out.texts.len() + 1)?
+    for t in more.texts { if !out.texts.contains(t) { out.texts.push(t.clone()) } }
+}
+
+/// A nested class, `\q{…}`, an escape, a character or a range.
+pub fn Compiler.operand(mut p: Compiler, flags: u32, ranges: bool) -> Content fails { kit.Fail } {
+    if p.eat('[') {
+        let inner = p.content(flags)?
+        p.ranged = false
+        return inner
+    }
+    if p.look(0) == '\\' && p.look(1) == 'q' {
+        p.at += 2
+        if !p.eat('{') { fail time.stop("Invalid escape") }
+        let out = Content {}
+        let text: Vec<u32> = []
+        loop {
+            if p.at >= p.src.len() { fail time.stop("Invalid character class") }
+            let end = p.eat('}')
+            if !end && !p.eat('|') {
+                text.push(if p.eat('\\') { p.char_escape(true)? } else { p.take() })
+                continue
+            }
+            let one = Content {}
+            if text.len() == 1 { one.set = p.closed(range(text[0], text[0]), flags)? } else {
+                if flags & FOLD != 0 { for n in 0..text.len() { text[n] = kit.fold_cp(text[n]) } }
+                one.texts.push(move text)
+                one.long = true
+            }
+            p.join(mut out, one)?
+            if end { return out }
+            text = []
+        }
+    }
+    let lo: u32 = 0
+    if p.eat('\\') {
+        if p.set_escape(flags, true)? is .Some(set) { return Content { set: p.closed(set.clone(), flags)? } }
+        lo = p.char_escape(true)?
+    } else { lo = p.plain()? }
+    let hi = lo
+    if ranges && p.look(0) == '-' && p.look(1) != '-' {
+        p.at += 1
+        p.ranged = true
+        hi = if p.eat('\\') { p.char_escape(true)? } else { p.plain()? }
+        if hi < lo { fail time.stop("Range out of order in character class") }
+    }
+    Content { set: p.closed(range(lo, hi), flags)? }
+}
+
+/// A character that needs no escape in the `v` grammar.
+pub fn Compiler.plain(mut p: Compiler) -> u32 fails { kit.Fail } {
+    let c = p.take()
+    if c < 128 {
+        let twice = false
+        if c == p.look(0) { for s in "&!#$%*+,.:;<=>?@^`~".chars() { let u: u32 = s; if u == c { twice = true } } }
+        if twice { fail time.stop("Invalid set operation in character class") }
+        for s in "()[]{}/-|".chars() { let u: u32 = s; if u == c { fail time.stop("Invalid character in character class") } }
+    }
+    c
+}

@@ -36,6 +36,7 @@ priv fn hostile() -> Vec<str> {
 /// A page that answers every question, with a zone that has a gap, a repeat and a strange offset.
 priv fn page(need: str) -> str {
     if need.starts_with("date:") { return "12/31/2026, é" }
+    if need.starts_with("prop:") { return if need.ends_with("L") { "65 91 97 123 1040 1104 119808 120832" } else { "!" } }
     if need.contains("Nowhere") || need.contains("é") { return "!" }
     "-62135596800000 -20876 LMT;1773558000000 -18000 CDT;1793516400000 -21600 CST;1804399200000 53100 X"
 }
@@ -69,4 +70,57 @@ test "hostile input never traps" {
         }
     }
     assert ran > 2000
+}
+
+/// Runs one pattern; a failure gives its message.
+priv fn matched(pattern: str, flags: str, given: str) -> str {
+    let i = kit.Input { id: "regexp-tester" }
+    i.values.push(("pattern", pattern.clone()))
+    i.values.push(("flags", flags.clone()))
+    i.values.push(("text", given.clone()))
+    i.values.push(("replacement", "$<n>$1$&$`$'"))
+    for _n in 0..8 {
+        match run(i) {
+            .Ok(out) => return match out.blocks[0] { .Text { text } => text.clone(), _ => "" },
+            .Err(.Need(what)) => { i.env.have.push((what.clone(), page(what))) },
+            .Err(.Msg(m)) => return m.clone(),
+        }
+    }
+    "asked too often"
+}
+
+test "patterns that never finish in a browser are stopped" {
+    let text = "a".repeat(40)
+    text.push("!")
+    for pattern in ["(a+)+$", "(a|a)*$", "(a|aa)+$", "(?<=^(a+)+)b", "(?=(a+)+$)b|(a*)*c", "(.*)*x\\1"] {
+        let said = matched(pattern, "g", text)
+        assert said.contains("takes too long") || said == "[]"
+    }
+    assert matched("(a+)+$", "", text).contains("takes too long")
+}
+
+test "strange patterns never trap" {
+    let patterns: Vec<str> = [
+        "(?:){1000000000}", "(){1000000000}", "a{99999999999999999999}", "a{0,99999999999999999999}?", "(?:a{1000}){1000}", "((((a{99}){99}){99}){99}){99}",
+        "(?:a|){0,2147483648}", "(?<n>", "(?<", "(?", "(?<n", "\\", "[\\", "[a-", "[^", "[]", "[^]", "[z-a]", "\\u", "\\u{", "\\u{110000}", "\\x", "\\c", "\\k<", "\\k<n", "\\p{",
+        "\\p{L}+", "[^\\p{L}\\P{L}]", "\\p{é}", "[\\p{L}--[a-z]]", "[[[[", "[a&&&b]", "[\\q{a|b|}]", "[\\q{", "(?i-i:a)", "(?ims-:a)", "(?-:a)", "(?i", "(?<=a*)*", "(?=)*",
+        "(?<n>a)|(?<n>b)", "\\9999999999999999999999", "(a)\\1{999}", "^*", "$^", "\\b\\B", "a**", "a{2}{3}", "{", "}", "]", "a{,5}", "x*?y??z+?", ".", "\\0", "\\00",
+        "\u{0}", "😀*", "[😀-😂]", "é\u{301}", "\r\n",
+    ]
+    for one in ["(", "[", "(?:", "(?=", "(?<=", "(?<!", "(?i:", "[^", "a|", "a?", "(a", "\\1", "[a", "a{2}", "()"] { patterns.push(one.repeat(5000)) }
+    for pair in [("(", ")"), ("[", "]"), ("(?:", ")*"), ("(?=", ")"), ("(?<=", ")")] {
+        for deep in [100u64, 240, 5000] { patterns.push("$(pair.0.repeat(deep))a$(pair.1.repeat(deep))") }
+    }
+    let texts = ["", "a", "aaaaaaaaab", "é😀\u{301}\r\n\0", "a".repeat(20_000), "😀".repeat(5000)]
+    let answers: u64 = 0
+    for pattern in patterns {
+        for flags in ["", "g", "gimsuy", "gv", "dgimsy", "uv", "gg", "é"] {
+            // Long texts may use up the whole budget of steps, so one run each.
+            for text in texts {
+                if text.len() > 100 && flags != "g" { continue }
+                if !matched(pattern, flags, text).is_empty() { answers += 1 }
+            }
+        }
+    }
+    assert answers == patterns.len() * (8 * 4 + 2)
 }

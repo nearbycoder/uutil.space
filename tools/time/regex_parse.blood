@@ -1,0 +1,544 @@
+/// The compiler: reads a JavaScript pattern (with its web-compatible oddities when neither `u` nor
+/// `v` is given) and writes instructions for the matcher.
+namespace time.regex
+
+priv const FOLD: u32 = 1
+priv const LINES: u32 = 2
+priv const DOT_ALL: u32 = 4
+
+/// A named group and the alternatives it sits in, as pairs of group and alternative number.
+pub struct Name { text: str, group: i64, path: Vec<(u64, u64)> = [] }
+
+pub struct Compiler {
+    src: Vec<u16>
+    at: u64 = 0
+    /// `u` or `v`: whole characters and strict syntax.
+    uni: bool
+    /// `v`: set notation in classes.
+    v: bool
+    env: kit.Env
+    names: Vec<Name> = []
+    total: i64 = 0
+    group: i64 = 0
+    regs: i64 = 0
+    depth: u64 = 0
+    path: Vec<(u64, u64)> = []
+    sets: Vec<Vec<u32>> = []
+    pairs: Vec<(u32, u32)> = []
+    /// The last class member was a range.
+    ranged: bool = false
+    /// A problem that is only reported when the rest of the pattern is fine.
+    late: str = ""
+    cost: u64 = 0
+}
+
+/// Where the current part of the pattern sits: `flags`, and whether it is matched right to left.
+@derive(Copy)
+pub struct Place { flags: u32, left: bool }
+
+priv const BIG: i64 = 2_147_483_647
+
+/// The unit at an offset from the cursor, or a value no unit has.
+@inline(never)
+pub fn Compiler.look(p: Compiler, ahead: u64) -> u32 {
+    if p.at + ahead < p.src.len() { p.src[p.at + ahead].to_u32() } else { 0x110000 }
+}
+
+@inline(never)
+pub fn Compiler.eat(mut p: Compiler, b: u32) -> bool {
+    let hit = p.look(0) == b
+    if hit { p.at += 1 }
+    hit
+}
+
+/// Takes one character: a whole one in strict mode, otherwise one unit.
+@inline(never)
+pub fn Compiler.take(mut p: Compiler) -> u32 {
+    let c = p.look(0)
+    p.at += 1
+    if p.uni && c & 0xFC00 == 0xD800 && p.look(0) & 0xFC00 == 0xDC00 {
+        c = 0x10000 + ((c & 0x3FF) << 10) + (p.look(0) & 0x3FF)
+        p.at += 1
+    }
+    c
+}
+
+/// ASCII letters, digits and `_`.
+priv fn plain_word(c: u32) -> bool { digit(c) || (c | 32 >= 'a' && c | 32 <= 'z') || c == '_' }
+
+priv fn digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+/// Counts the groups and collects their names before the real reading starts.
+pub fn Compiler.scan(mut p: Compiler) fails { kit.Fail } {
+    let inside: u64 = 0
+    while p.at < p.src.len() {
+        let c = p.look(0)
+        p.at += 1
+        if c == '\\' { p.at += 1 }
+        else if c == '[' && (inside == 0 || p.v) { inside += 1 }
+        else if c == ']' && inside > 0 { inside -= 1 }
+        else if c == '(' && inside == 0 {
+            let named = p.look(0) == '?' && p.look(1) == '<' && p.look(2) != '=' && p.look(2) != '!'
+            if p.look(0) == '?' && !named { continue }
+            p.total += 1
+            if named {
+                p.at += 2
+                let text = p.name()?
+                p.names.push(Name { text: move text, group: p.total })
+            }
+        }
+    }
+    p.at = 0
+}
+
+/// A group name up to `>`.
+pub fn Compiler.name(mut p: Compiler) -> str fails { kit.Fail } {
+    let out = ""
+    let from = p.at
+    while p.at < p.src.len() && !p.eat('>') {
+        let strict = p.uni
+        p.uni = true
+        let c = p.take()
+        if c == '\\' && p.eat('u') { c = p.unicode() ?? 0 }
+        p.uni = strict
+        let ok = c == '$' || (plain_word(c) && (!digit(c) || !out.is_empty())) || (c > 0xA0 && (c < 0xD800 || c > 0xDFFF) && c != 0x3000)
+        if !ok { fail time.stop("Invalid capture group name") }
+        std.text.push_scalar(mut out, c)
+    }
+    if out.is_empty() || p.src[p.at - 1] != '>' || p.at == from { fail time.stop("Invalid capture group name") }
+    out
+}
+
+/// `alternative|alternative…` up to `)` or the end.
+pub fn Compiler.any(mut p: Compiler, place: Place) -> Vec<i32> fails { kit.Fail } {
+    p.depth += 1
+    if p.depth > 250 { fail time.stop("Regular expression too large") }
+    let id = p.at
+    let turn: u64 = 0
+    let parts: Vec<Vec<i32>> = []
+    let size: u64 = 0
+    loop {
+        p.path.push((id, turn))
+        let one = p.sequence(place)?
+        p.path.truncate(p.path.len() - 1)
+        size += one.len() + 4
+        parts.push(move one)
+        turn += 1
+        if !p.eat('|') { break }
+    }
+    p.depth -= 1
+    let out: Vec<i32> = []
+    for n in 0..parts.len() {
+        let last = n + 1 == parts.len()
+        size -= parts[n].len() + 4
+        if !last {
+            out.push(SPLIT)
+            out.push(parts[n].len().to_i32() + 4)
+        }
+        for w in parts[n] { out.push(w) }
+        if !last {
+            // To the end; the last part has no `SPLIT` and no `JUMP`.
+            out.push(JUMP)
+            out.push(size.to_i32() - 2)
+        }
+    }
+    p.pay(out.len())?
+    out
+}
+
+/// Bounds the work of compiling.
+@inline(never)
+pub fn Compiler.pay(mut p: Compiler, n: u64) fails { kit.Fail } {
+    p.cost += n
+    if p.cost > 40_000_000 { fail time.stop("Regular expression too large") }
+}
+
+/// Terms one after the other; matched right to left they come in reverse.
+pub fn Compiler.sequence(mut p: Compiler, place: Place) -> Vec<i32> fails { kit.Fail } {
+    let parts: Vec<Vec<i32>> = []
+    while p.at < p.src.len() && p.look(0) != '|' && p.look(0) != ')' {
+        let first = p.group
+        let (code, kind) = p.term(place)?
+        parts.push(if kind == POINT { move code } else { p.repeated(code, first, kind)? })
+    }
+    let out: Vec<i32> = []
+    for n in 0..parts.len() { for w in parts[if place.left { parts.len() - 1 - n } else { n }] { out.push(w) } }
+    out
+}
+
+/// Reads digits at the cursor; none answers -1.
+@inline(never)
+pub fn Compiler.number(mut p: Compiler) -> i64 {
+    let n: i64 = -1
+    while digit(p.look(0)) {
+        n = std.num.min(std.num.max(n, 0) * 10 + (p.look(0) - '0').to_i64(), BIG)
+        p.at += 1
+    }
+    n
+}
+
+/// Reads `{min,max}`; the cursor stays when the braces mean something else.
+pub fn Compiler.braces(mut p: Compiler) -> Option<(i64, i64)> {
+    let from = p.at
+    p.at += 1
+    let min = p.number()
+    let max = min
+    if p.eat(',') {
+        max = p.number()
+        if max < 0 { max = BIG }
+    }
+    if min >= 0 && p.eat('}') { return .Some((min, max)) }
+    p.at = from
+    .None
+}
+
+/// Applies the quantifier that follows a term, if any.
+pub fn Compiler.repeated(mut p: Compiler, code: Vec<i32>, first: i64, kind: u8) -> Vec<i32> fails { kit.Fail } {
+    let c = p.look(0)
+    let (min, max): (i64, i64) = (1, 1)
+    if c == '*' || c == '+' || c == '?' {
+        p.at += 1
+        min = if c == '+' { 1 } else { 0 }
+        max = if c == '?' { 1 } else { BIG }
+    } else if c == '{' {
+        match p.braces() {
+            .Some(b) => { let (x, y) = b; min = x; max = y },
+            .None => {
+                if p.uni { fail time.stop("Incomplete quantifier") }
+                return code.clone()
+            },
+        }
+    } else { return code.clone() }
+    if max < min { fail time.stop("numbers out of order in {} quantifier") }
+    if kind == ONCE { fail time.stop("Invalid quantifier") }
+    let lazy = p.eat('?')
+    if max == 0 { return [] }
+    if min == 1 && max == 1 { return code.clone() }
+    let reg: i32 = 0
+    let simple = !code.is_empty() && width(code[0]) == code.len()
+    let out: Vec<i32> = []
+    if simple { for w in [REPEAT, min.to_i32(), max.to_i32(), if lazy { 1 } else { 0 }] { out.push(w) } }
+    else {
+        // Counters live after the captures.
+        reg = (p.total * 2 + 2 + p.regs).to_i32()
+        p.regs += 2
+        for w in [ENTER, reg, LOOP, reg, min.to_i32(), max.to_i32(), if lazy { 1 } else { 0 }, first.to_i32() + 1, p.group.to_i32() + 1, code.len().to_i32() + 12] { out.push(w) }
+    }
+    for w in code { out.push(w) }
+    if !simple { for w in [AGAIN, reg, min.to_i32(), code.len().to_i32() + 8] { out.push(w) } }
+    p.pay(out.len())?
+    out
+}
+
+/// One instruction for a set of characters.
+pub fn Compiler.member(mut p: Compiler, move set: Vec<u32>, place: Place) -> Vec<i32> {
+    let left = if place.left { LEFT } else { 0 }
+    let n: u64 = 0
+    while n < p.sets.len() && p.sets.len() < 100 {
+        if p.sets[n] == set { return [SET + left, n.to_i32()] }
+        n += 1
+    }
+    p.sets.push(move set)
+    [SET + left, p.sets.len().to_i32() - 1]
+}
+
+/// The set and its case variants when `i` applies.
+pub fn Compiler.closed(mut p: Compiler, move set: Vec<u32>, flags: u32) -> Vec<u32> fails { kit.Fail } {
+    if flags & FOLD == 0 { return set }
+    if p.pairs.is_empty() {
+        p.pairs = kit.folds()
+        for c in 65u32..91 { p.pairs.push((c, c + 32)) }
+    }
+    p.pay(p.pairs.len())?
+    ignoring_case(set, p.pairs, p.uni)
+}
+
+/// One literal character.
+pub fn Compiler.literal(mut p: Compiler, c: u32, place: Place) -> Vec<i32> fails { kit.Fail } {
+    let left = if place.left { LEFT } else { 0 }
+    let letter = c | 32
+    let ascii = letter >= 'a' && letter <= 'z'
+    if place.flags & FOLD != 0 && (ascii || c > 127) {
+        if ascii && !(p.uni && (letter == 'k' || letter == 's')) { return [EITHER + left, letter.to_i32(), letter.to_i32() - 32] }
+        let set = p.closed(range(c, c), place.flags)?
+        if set.len() > 2 || set[0] < c || set[1] > c + 1 { return p.member(move set, place) }
+    }
+    [CHAR + left, c.to_i32()]
+}
+
+/// What a quantifier after a term means: it repeats an atom, starts a new (wrong) term after `^` or
+/// `\b`, and is an error of its own after a lookaround.
+priv const ATOM: u8 = 0
+priv const POINT: u8 = 1
+priv const ONCE: u8 = 2
+
+/// One term and its kind.
+pub fn Compiler.term(mut p: Compiler, place: Place) -> (Vec<i32>, u8) fails { kit.Fail } {
+    let c = p.take()
+    let left = if place.left { LEFT } else { 0 }
+    match c {
+        '^' => return ([BOUND, if place.flags & LINES != 0 { 0 } else { 2 }], POINT),
+        '$' => return ([BOUND, if place.flags & LINES != 0 { 1 } else { 3 }], POINT),
+        '.' => return ([(if place.flags & DOT_ALL != 0 { ANY } else { LINE }) + left], ATOM),
+        '(' => return p.parens(place)?,
+        '[' => return (p.class(place)?, ATOM),
+        '\\' => return p.escape(place)?,
+        '*' | '+' | '?' => fail time.stop("Nothing to repeat"),
+        '{' => {
+            p.at -= 1
+            if p.braces().is_some() { fail time.stop("Nothing to repeat") }
+            p.at += 1
+            if p.uni { fail time.stop("Lone quantifier brackets") }
+        },
+        '}' | ']' => if p.uni { fail time.stop("Lone quantifier brackets") },
+        _ => {},
+    }
+    (p.literal(c, place)?, ATOM)
+}
+
+/// Everything that starts with `(`.
+pub fn Compiler.parens(mut p: Compiler, place: Place) -> (Vec<i32>, u8) fails { kit.Fail } {
+    let inner = place
+    let out: Vec<i32> = []
+    let kind: u32 = 0
+    let twin = false
+    let after = ATOM
+    if p.eat('?') {
+        kind = p.look(0)
+        p.at += 1
+        if kind == '<' && (p.look(0) == '=' || p.look(0) == '!') {
+            kind = p.look(0)
+            p.at += 1
+            inner.left = true
+            after = ONCE
+        } else if kind == '=' || kind == '!' {
+            inner.left = false
+            if p.uni { after = ONCE }
+        } else if kind == '<' {
+            twin = p.named()?
+            kind = 0
+        } else if kind != ':' {
+            p.at -= 1
+            inner.flags = p.modifiers(place.flags)?
+        }
+    }
+    let g = p.group.to_i32() + 1
+    if kind == 0 {
+        p.group += 1
+        out.push(SAVE)
+        out.push(g * 2 + (if place.left { 1 } else { 0 }))
+    }
+    let body = p.any(inner)?
+    if !p.eat(')') { fail time.stop("Unterminated group") }
+    if twin { fail time.stop("Duplicate capture group name") }
+    let look = kind == '=' || kind == '!'
+    if look { for w in [LOOK, if kind == '!' { 1 } else { 0 }, body.len().to_i32() + 4] { out.push(w) } }
+    for w in body { out.push(w) }
+    if look { out.push(MATCH) }
+    if kind == 0 {
+        out.push(SAVE)
+        out.push(g * 2 + (if place.left { 0 } else { 1 }))
+    }
+    (out, after)
+}
+
+/// Records the alternatives around a named group; true when an equal name could match together with it.
+pub fn Compiler.named(mut p: Compiler) -> bool fails { kit.Fail } {
+    p.name()?
+    let me: u64 = 0
+    while me < p.names.len() && p.names[me].group != p.group + 1 { me += 1 }
+    if me == p.names.len() { fail time.stop("Invalid group") }
+    p.names[me].path = p.path.clone()
+    let twin = false
+    for n in 0..me {
+        if p.names[n].text != p.names[me].text { continue }
+        let k: u64 = 0
+        while k < p.names[n].path.len() && k < p.path.len() && p.names[n].path[k] == p.path[k] { k += 1 }
+        let apart = k < p.names[n].path.len() && k < p.path.len() && p.names[n].path[k].0 == p.path[k].0
+        if !apart { twin = true }
+    }
+    twin
+}
+
+/// `ims-ims:` after `(?`.
+pub fn Compiler.modifiers(mut p: Compiler, old: u32) -> u32 fails { kit.Fail } {
+    let flags = old
+    let seen: u32 = 0
+    let off = false
+    loop {
+        let c = p.take()
+        if c == ':' { break }
+        if c == '-' {
+            if off { fail time.stop("Multiple dashes in flag group") }
+            off = true
+            continue
+        }
+        let bit = if c == 'i' { FOLD } else if c == 'm' { LINES } else if c == 's' { DOT_ALL } else { 0 }
+        if bit == 0 { fail time.stop(if seen == 0 && !off { "Invalid group" } else { "Invalid flag group" }) }
+        if seen & bit != 0 { fail time.stop("Repeated flag in flag group") }
+        seen = seen | bit
+        flags = if off { flags & (7 - bit) } else { flags | bit }
+    }
+    if seen == 0 { fail time.stop("Invalid flag group") }
+    flags
+}
+
+/// Exactly `n` hexadecimal digits; the cursor stays when there are fewer.
+@inline(never)
+pub fn Compiler.hex(mut p: Compiler, n: u64) -> Option<u32> {
+    let v: u32 = 0
+    for i in 0..n {
+        let c = p.look(i)
+        let d = if digit(c) { c - '0' } else if c | 32 >= 'a' && c | 32 <= 'f' { (c | 32) - 'a' + 10 } else { return .None }
+        v = v * 16 + d
+    }
+    p.at += n
+    .Some(v)
+}
+
+/// The rest of `\u`.
+pub fn Compiler.unicode(mut p: Compiler) -> Option<u32> {
+    if p.uni && p.look(0) == '{' {
+        let from = p.at
+        let v: u32 = 0
+        p.at += 1
+        while p.at < p.src.len() && !p.eat('}') {
+            let .Some(d) = p.hex(1) else { p.at = from; return .None }
+            v = v * 16 + d
+            if v > 0x10FFFF { p.at = from; return .None }
+        }
+        if p.at == from + 2 || p.src[p.at - 1] != '}' { p.at = from; return .None }
+        return .Some(v)
+    }
+    let .Some(v) = p.hex(4) else { return .None }
+    if p.uni && v & 0xFC00 == 0xD800 && p.look(0) == '\\' && p.look(1) == 'u' {
+        let from = p.at
+        p.at += 2
+        if p.hex(4) is .Some(low) && low & 0xFC00 == 0xDC00 { return .Some(0x10000 + ((v & 0x3FF) << 10) + (low & 0x3FF)) }
+        p.at = from
+    }
+    .Some(v)
+}
+
+/// The set of `\d`, `\W`, `\p{…}` and their like; the letter is taken only when it names a set.
+pub fn Compiler.set_escape(mut p: Compiler, flags: u32, inside: bool) -> Option<Vec<u32>> fails { kit.Fail } {
+    let c = p.look(0)
+    let negative = c < 'a'
+    let set: Vec<u32> = []
+    if c | 32 == 'p' && p.uni {
+        p.at += 1
+        let wrong = if inside { "Invalid property name in character class" } else { "Invalid property name" }
+        if !p.eat('{') { fail time.stop(wrong) }
+        let need = "prop:"
+        while p.look(0) < 128 && p.look(0) != '}' { std.text.push_scalar(mut need, p.take()) }
+        if !p.eat('}') { fail time.stop(wrong) }
+        let answer = p.env.ask(need)?
+        if answer.starts_with("!") { fail time.stop(wrong) }
+        let at: u64 = 0
+        while at < answer.len() {
+            let end = kit.until(answer, at, ' ')
+            set.push(time.whole(answer, at, time.digits(answer, at)).to_u32())
+            at = end + 1
+        }
+        p.pay(set.len())?
+    } else {
+        match shorthand(c | 32) { .Some(s) => { set = move s }, .None => return .None }
+        p.at += 1
+        // Strict matching without case also counts the letters that fold to `s` and `k`.
+        if c | 32 == 'w' && p.uni { set = p.closed(move set, flags)? }
+    }
+    if p.v { set = p.closed(move set, flags)? }
+    .Some(if negative { others(set) } else { move set })
+}
+
+/// Escapes that stand for one character. `inside` a class a few more are allowed.
+pub fn Compiler.char_escape(mut p: Compiler, inside: bool) -> u32 fails { kit.Fail } {
+    if p.at >= p.src.len() { fail time.stop("\\ at end of pattern") }
+    let c = p.take()
+    match c {
+        't' => return 9,
+        'n' => return 10,
+        'v' => return 11,
+        'f' => return 12,
+        'r' => return 13,
+        'b' => if inside { return 8 },
+        '-' => if inside && p.uni { return c },
+        'c' => {
+            let x = p.look(0)
+            let letter = x | 32 >= 'a' && x | 32 <= 'z'
+            if letter || (inside && !p.uni && (digit(x) || x == '_')) {
+                p.at += 1
+                return x % 32
+            }
+            if p.uni { fail time.stop("Invalid Unicode escape") }
+            // Without a letter the backslash stands for itself.
+            p.at -= 1
+            return '\\'
+        },
+        'x' => match p.hex(2) { .Some(v) => return v, .None => if p.uni { fail time.stop("Invalid escape") } },
+        'u' => match p.unicode() { .Some(v) => return v, .None => if p.uni { fail time.stop("Invalid Unicode escape") } },
+        _ => {},
+    }
+    if digit(c) {
+        if p.uni {
+            if c == '0' && !digit(p.look(0)) { return 0 }
+            fail time.stop(if inside && c > '7' { "Invalid escape" } else { "Invalid decimal escape" })
+        }
+        // Octal, up to 377.
+        if c < '8' {
+            let v = c - '0'
+            for _i in 0..2 {
+                let d = p.look(0)
+                if d < '0' || d > '7' || v * 8 + d - '0' > 255 { break }
+                v = v * 8 + d - '0'
+                p.at += 1
+            }
+            return v
+        }
+        return c
+    }
+    if p.uni {
+        let ok = false
+        for s in "^$\\.*+?()[]{}|/".chars() { let u: u32 = s; if u == c { ok = true } }
+        if inside && p.v { for s in "&-!#%,:;<=>@`~".chars() { let u: u32 = s; if u == c { ok = true } } }
+        if !ok { fail time.stop("Invalid escape") }
+    }
+    c
+}
+
+/// An escape outside a class.
+pub fn Compiler.escape(mut p: Compiler, place: Place) -> (Vec<i32>, u8) fails { kit.Fail } {
+    let c = p.look(0)
+    let left = if place.left { LEFT } else { 0 }
+    let fold: i32 = if place.flags & FOLD != 0 { 1 } else { 0 }
+    if c == 'b' || c == 'B' {
+        p.at += 1
+        return ([BOUND, (if p.uni && fold == 1 { 6 } else { 4 }) + (if c == 'B' { 1 } else { 0 })], POINT)
+    }
+    if c >= '1' && c <= '9' {
+        let from = p.at
+        let n = p.number()
+        if n <= p.total { return ([BACK + left, n.to_i32(), fold], ATOM) }
+        if p.uni { fail time.stop("Invalid escape") }
+        p.at = from
+    }
+    if c == 'k' && (p.uni || !p.names.is_empty()) {
+        p.at += 1
+        if !p.eat('<') { fail time.stop("Invalid named reference") }
+        let text = p.name() catch { _ => fail time.stop("Invalid named reference") }
+        let out: Vec<i32> = []
+        // Of several groups with one name at most one is set, and an unset one matches nothing.
+        for n in p.names {
+            if n.text == text { for w in [BACK + left, n.group.to_i32(), fold] { out.push(w) } }
+        }
+        // Reported after everything else.
+        if out.is_empty() { p.late = "Invalid named capture referenced" }
+        return (out, ATOM)
+    }
+    if p.set_escape(place.flags, false)? is .Some(set) {
+        let all = p.closed(set.clone(), place.flags)?
+        return (p.member(move all, place), ATOM)
+    }
+    let v = p.char_escape(false)?
+    (p.literal(v, place)?, ATOM)
+}

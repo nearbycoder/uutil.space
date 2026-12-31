@@ -66,6 +66,11 @@ pub fn Json.done(j: Json) -> kit.Out fails { kit.Fail } {
     kit.text(j.out.clone())
 }
 
+pub fn Json.len(j: Json) -> u64 { j.out.len() }
+
+/// The text so far.
+pub fn Json.take(j: Json) -> str { j.out.clone() }
+
 /// A form with one button.
 pub fn form(fields: str, button: str, filename: str) -> kit.Spec {
     kit.Spec {

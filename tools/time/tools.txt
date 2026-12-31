@@ -7,3 +7,4 @@ business-day-calculator  business  time
 date-difference  difference  time
 cron-job-parser  cron_parser  time
 cron-builder  cron_builder  time
+regexp-tester  regex  regex

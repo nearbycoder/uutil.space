@@ -1,0 +1,225 @@
+/// Lists every match of a JavaScript regular expression and previews a replacement. The language is
+/// the browser's own; the engine is in `regex_parse.blood` and `regex_run.blood`.
+namespace time.regex
+
+pub fn spec() -> kit.Spec {
+    time.form("l~pattern~Regular expression pattern~\\b[a-zA-Z]{4}\\b~~Pattern^l~flags~Regular expression flags~g~~Flags^a~text~Text to test against~This sample has many four word items.~~Test text^l~replacement~Replacement string~[$&]", "Run Regex", "matches.json")
+}
+
+priv fn units(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for ch in s.chars() {
+        let c: u32 = ch
+        if c < 0x10000 { out.push(c.to_u16()) } else {
+            out.push((0xD7C0 + (c >> 10)).to_u16())
+            out.push((0xDC00 + (c & 0x3FF)).to_u16())
+        }
+    }
+    out
+}
+
+/// Units as text. Half characters, which a pattern without `u` can cut out, become U+FFFD, or
+/// `\ud83d` in JSON.
+@inline(never)
+priv fn shown(text: [u16], json: bool) -> str {
+    let out = ""
+    let part = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let c: u32 = text[i].to_u32()
+        i += 1
+        if c & 0xF800 == 0xD800 {
+            if c < 0xDC00 && i < text.len() && text[i] & 0xFC00 == 0xDC00 {
+                c = 0x10000 + ((c & 0x3FF) << 10) + (text[i].to_u32() & 0x3FF)
+                i += 1
+            } else if json {
+                quote(mut out, part)
+                part = ""
+                kit.put(mut out, "\\u")
+                for n in 0..4 {
+                    let d = (c >> (12 - n * 4).to_u32()) & 15
+                    std.text.push_scalar(mut out, d + (if d < 10 { 48 } else { 87 }))
+                }
+                continue
+            } else { c = 0xFFFD }
+        }
+        std.text.push_scalar(mut part, c)
+    }
+    if !json { return part }
+    quote(mut out, part)
+    kit.put(mut out, "\"")
+    let all = "\""
+    kit.put(mut all, out)
+    all
+}
+
+/// The inside of a JSON string.
+priv fn quote(mut out: str, part: str) {
+    let q = ""
+    kit.push_json_str(mut q, part)
+    kit.put(mut out, q[1..q.len() - 1])
+}
+
+/// Reads flags and pattern; a problem is reported in the words of the browser.
+priv fn compile(pattern: str, flags: str, env: kit.Env) -> (Machine, Vec<Name>) fails { kit.Fail } {
+    let seen: u32 = 0
+    for ch in flags.chars() {
+        let c: u32 = ch
+        let k: u64 = kit.until("dgimsuyv", 0, if c < 128 { c.to_u8() } else { 0 })
+        let bit: u32 = 1 << k.to_u32()
+        if k > 7 || seen & bit != 0 || (seen | bit) & 0xA0 == 0xA0 {
+            let msg = "Invalid flags supplied to RegExp constructor '"
+            kit.put(mut msg, flags)
+            kit.put(mut msg, "'")
+            fail .Msg(move msg)
+        }
+        seen = seen | bit
+    }
+    let p = Compiler { src: units(pattern), uni: seen & 0xA0 != 0, v: seen & 0x80 != 0, env: env.clone() }
+    let place = Place { flags: (if seen & 4 != 0 { FOLD } else { 0 }) + (if seen & 8 != 0 { LINES } else { 0 }) + (if seen & 16 != 0 { DOT_ALL } else { 0 }), left: false }
+    try {
+        p.scan()?
+        let code = p.any(place)?
+        if p.at < p.src.len() { fail time.stop("Unmatched ')'") }
+        if !p.late.is_empty() { fail .Msg(p.late.clone()) }
+        code.push(MATCH)
+        let regs: Vec<i64> = Vec.filled((p.total * 2 + 2 + p.regs).to_u64(), -1)
+        (Machine { code: move code, sets: move p.sets, text: [], uni: p.uni, groups: p.total, regs: move regs }, move p.names)
+    } catch {
+        kit.Fail.Need(what) => fail .Need(what.clone()),
+        kit.Fail.Msg(why) => {
+            let msg = "Invalid regular expression: /"
+            kit.put(mut msg, pattern)
+            kit.put(mut msg, "/")
+            kit.put(mut msg, flags)
+            kit.put(mut msg, ": ")
+            kit.put(mut msg, why)
+            fail .Msg(move msg)
+        },
+    }
+}
+
+/// The next match at or after `at`, which becomes its start; answers its end.
+pub fn Machine.search(mut m: Machine, mut at: u64, sticky: bool) -> Option<u64> fails { kit.Fail } {
+    m.rewind(0)
+    let first = if m.code[0] == CHAR && m.code[1] < 0xD800 { m.code[1] } else { -1 }
+    while at <= m.text.len() {
+        if first >= 0 && !sticky {
+            // Skip to the literal character the pattern starts with.
+            while at < m.text.len() && m.text[at].to_i32() != first { at += 1 }
+        }
+        let end = m.run(0, at)
+        if end != NO { return .Some(end) }
+        if m.steps > BUDGET { fail time.stop("This pattern takes too long on this text. Avoid nested repeats such as (a+)+, or use less text.") }
+        if sticky { break }
+        at = m.after(at)
+    }
+    .None
+}
+
+/// The position after the character at `at`, also past the end.
+pub fn Machine.after(m: Machine, at: u64) -> u64 {
+    let next = m.char(at, false).1
+    if next == NO { at + 1 } else { next }
+}
+
+/// The start and end of a set group.
+pub fn Machine.span(m: Machine, group: i64) -> Option<(u64, u64)> {
+    let g = group.to_u64() * 2
+    if group < 1 || g + 1 >= m.regs.len() || m.regs[g] < 0 || m.regs[g + 1] < 0 { return .None }
+    .Some((m.regs[g].to_u64(), m.regs[g + 1].to_u64()))
+}
+
+/// What a name captured: of several groups with that name at most one is set.
+pub fn Machine.named(m: Machine, names: [Name], text: str) -> Option<(u64, u64)> {
+    for n in names { if n.text == text && m.span(n.group) is .Some(s) { return .Some(s) } }
+    .None
+}
+
+priv fn copy(mut out: Vec<u16>, from: [u16]) { for u in from { out.push(u) } }
+
+/// Writes the replacement for the match `from..to`.
+pub fn Machine.fill(m: Machine, mut out: Vec<u16>, names: [Name], rule: [u16], from: u64, to: u64) {
+    let i: u64 = 0
+    while i < rule.len() {
+        let c = rule[i]
+        let d: u32 = if c == '$' && i + 1 < rule.len() { rule[i + 1].to_u32() } else { 0 }
+        i += 2
+        if d == '$' { out.push('$') }
+        else if d == '&' { copy(mut out, m.text[from..to]) }
+        else if d == '`' { copy(mut out, m.text[0..from]) }
+        else if d == '\'' { copy(mut out, m.text[to..m.text.len()]) }
+        else if digit(d) {
+            // Two digits when there is such a group, otherwise one.
+            let n = (d - '0').to_i64()
+            if i < rule.len() && digit(rule[i].to_u32()) {
+                let two = n * 10 + rule[i].to_i64() - '0'
+                if two > 0 && two <= m.groups { n = two; i += 1 }
+            }
+            if n == 0 || n > m.groups {
+                out.push('$')
+                i -= 1
+            } else if m.span(n) is .Some(s) { copy(mut out, m.text[s.0..s.1]) }
+        } else {
+            let end = i
+            if d == '<' && !names.is_empty() { while end < rule.len() && rule[end] != '>' { end += 1 } } else { end = rule.len() }
+            if end == rule.len() {
+                out.push(c)
+                i -= 1
+                continue
+            }
+            if m.named(names, shown(rule[i..end], false)) is .Some(s) { copy(mut out, m.text[s.0..s.1]) }
+            i = end + 1
+        }
+    }
+}
+
+priv const MOST: i64 = 100_000
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let flags = i.get("flags")
+    let (m, names) = compile(i.get("pattern"), flags, i.env)?
+    let text = units(i.get("text"))
+    m.text = text.clone()
+    let rule = units(i.get("replacement"))
+    let every = kit.until(flags, 0, 'g') < flags.len()
+    let sticky = kit.until(flags, 0, 'y') < flags.len()
+    let j = time.json()
+    let out: Vec<u16> = []
+    let count: i64 = 0
+    let done: u64 = 0
+    let at: u64 = 0
+    j.open("", "[")
+    while m.search(mut at, sticky)? is .Some(to) {
+        if count == MOST { fail time.stop("More than 100,000 matches. Use a narrower pattern or less text.") }
+        j.open("", "{")
+        j.int("index", count)
+        j.raw("match", shown(text[at..to], true))
+        j.int("position", at.to_i64())
+        if names.is_empty() { j.raw("groups", "null") } else {
+            j.open("groups", "{")
+            for n in 0..names.len() {
+                let k: u64 = 0
+                while names[k].text != names[n].text { k += 1 }
+                if k == n && m.named(names, names[n].text) is .Some(s) { j.raw(names[n].text, shown(text[s.0..s.1], true)) }
+            }
+            j.close("}")
+        }
+        j.close("}")
+        if every || count == 0 {
+            copy(mut out, text[done..at])
+            m.fill(mut out, names, rule, at, to)
+            done = to
+        }
+        if out.len() + j.len() > 50_000_000 { fail time.stop("The result is too long. Use a narrower pattern or less text.") }
+        count += 1
+        at = if to > at { to } else { m.after(to) }
+    }
+    j.close("]")
+    copy(mut out, text[done..text.len()])
+    kit.blocks([
+        .Text { text: j.take(), label: "Matches" },
+        .Text { text: shown(out, false), label: "Replace Preview", filename: "replaced.txt" },
+    ])
+}
