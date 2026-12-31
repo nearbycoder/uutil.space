@@ -79,4 +79,20 @@ await p.goto(`${base}/tools/qr-reader-generator`);
 ok("a file field fits 320 px", (await wide()) <= 0, `${await wide()} px over`);
 await p.goto(`${base}/tools/not-here`);
 for (const path of ["/apple-touch-icon.png", "/favicon-32x32.png", "/site.webmanifest", "/favicon.ico", "/THIRD-PARTY-NOTICES.txt"]) ok(path, (await p.request.get(base + path)).ok());
+
+// Text from an input method (Japanese, Chinese and others) counts once it is chosen.
+p = await fresh();
+const ime = await p.context().newCDPSession(p);
+await p.goto(`${base}/tools/string-inspector`);
+await p.locator("form[data-tool] textarea").first().fill("");
+await ime.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
+await ime.send("Input.insertText", { text: "日本語" });
+await p.waitForTimeout(300);
+ok("composed text is inspected", /\b9\b/.test(await p.locator("#main .result").innerText()), (await p.locator("#main .result").innerText()).slice(0, 200));
+await p.keyboard.press("Control+k");
+await p.waitForSelector("#shell .hits a");
+await ime.send("Input.imeSetComposition", { text: "jw", selectionStart: 2, selectionEnd: 2 });
+await ime.send("Input.insertText", { text: "jwt" });
+await p.waitForTimeout(300);
+ok("composed text is searched", (await p.locator("#shell .hits a").count()) < 10, String(await p.locator("#shell .hits a").count()));
 await end();

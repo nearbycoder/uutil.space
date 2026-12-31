@@ -412,7 +412,7 @@ addEventListener("click", (e) => {
 	else if (e.target === shell) shell.close();
 });
 let typing;
-addEventListener("input", (e) => {
+function typed(e) {
 	const f = e.target;
 	if (f.dataset.label) count(f);
 	if (f.dataset.mirror) write(f.form.elements[f.dataset.mirror], f.value);
@@ -422,7 +422,10 @@ addEventListener("input", (e) => {
 	clearTimeout(typing);
 	if ((f.value?.length || 0) < 2e4) run(form);
 	else typing = setTimeout(() => run(form), 200);
-});
+}
+addEventListener("input", typed);
+// Chrome sends its last `input` before an input method has finished.
+addEventListener("compositionend", typed);
 addEventListener("change", (e) => {
 	const f = e.target;
 	if (f.type === "file") {
