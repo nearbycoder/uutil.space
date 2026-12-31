@@ -1,0 +1,96 @@
+namespace json.sql_in
+
+priv const FIELDS: [[str; 5]; 8] = [
+    ["area", "input", "Values", "[\"Alex\",\"O'Reilly\",\"Sam\",null]", ""],
+    ["choice", "format", "Input format", "JSON array", "JSON array|Lines"],
+    ["choice", "lineType", "Line value type", "String", "String|Number"],
+    ["line", "column", "Column (optionally table.column)", "name", ""],
+    ["choice", "clause", "Predicate", "IN", "IN|NOT IN"],
+    ["choice", "dialect", "SQL dialect", "PostgreSQL", "PostgreSQL|SQLite|MySQL"],
+    ["choice", "output", "Value representation", "Parameters", "Parameters|Literals"],
+    ["choice", "nulls", "NULL values", "Match explicitly", "Match explicitly|Ignore"],
+]
+
+pub fn spec() -> kit.Spec { json.form("in-clause.json", FIELDS) }
+
+/// One value per line; blank lines are skipped and other spaces kept.
+priv fn from_lines(text: str, numbers: bool) -> Vec<kit.Json> fails { kit.Fail } {
+    let out: Vec<kit.Json> = []
+    for x in json.lines(text) {
+        let t = json.trim(x)
+        if t.is_empty() { continue }
+        if !numbers { out.push(.Str(x.clone())); continue }
+        let n = kit.to_num(t) ?? kit.MAX_SAFE + 1.0
+        if n.abs() > 1.7976931348623157e308 || (kit.is_whole(n) && n.abs() > kit.MAX_SAFE) {
+            fail kit.bad("Number lines require safe finite decimals.")
+        }
+        out.push(.Num(n))
+    }
+    out
+}
+
+priv fn read(i: kit.Input) -> Vec<kit.Json> fails { kit.Fail } {
+    let src = i.get("input")
+    let out: Vec<kit.Json> = []
+    let ok = true
+    if i.get("format") == "Lines" {
+        out = from_lines(src, i.get("lineType") == "Number")?
+    } else {
+        match move kit.strict_json(src)? { .Arr(xs) => out = move xs, _ => ok = false }
+    }
+    for x in out { if x is .Arr(_) | .Obj(_) { ok = false } }
+    if !ok || out.len() > 500 { fail kit.bad("Provide at most 500 scalar values.") }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let values = read(i)?
+    let dialect = i.get("dialect")
+    let postgres = dialect == "PostgreSQL"
+    let column = ""
+    let parts = i.get("column").split(".")
+    for n in 0..parts.len() {
+        let .Some(q) = json.sql_name(parts[n], dialect, true) else { column = ""; break }
+        if n > 0 { kit.put(mut column, ".") }
+        kit.put(mut column, q)
+    }
+    if parts.len() > 2 || column.is_empty() {
+        fail kit.bad("Use column or table.column, with printable identifiers of at most 63 UTF-8 bytes.")
+    }
+    if i.get("format") != "Lines" { json.refuse_lone_surrogates(i.get("input"))? }
+    let literals = i.get("output") == "Literals"
+    let seen: Map<str, u64> = Map.new()
+    let has_null = false
+    let params: Vec<kit.Json> = []
+    let list = ""
+    for v in values {
+        let key = kit.json_text(v, "")
+        if seen.contains(key) { continue }
+        seen.insert(move key, 0)
+        if v is .Null { has_null = true; continue }
+        if !list.is_empty() { kit.put(mut list, ", ") }
+        let text = ""
+        if v is .Str(s) { json.sql_string(mut text, s, dialect)? }
+        if literals {
+            kit.put(mut list, text)
+            if v is .Bool(b) { kit.put(mut list, json.sql_bool(b, dialect)) }
+            if v is .Num(x) { kit.push_num(mut list, x) }
+            continue
+        }
+        params.push((if v is .Bool(b) && !postgres { json.count(if b { 1 } else { 0 }) } else { v.clone() }))
+        kit.put(mut list, if postgres { "$$${params.len()}" } else { "?" })
+    }
+    let is_in = i.get("clause") == "IN"
+    let sql = if !list.is_empty() { "$column ${i.get("clause")} ( $list )" } else if is_in { "1 = 0" } else { "1 = 1" }
+    if has_null && i.get("nulls") == "Match explicitly" {
+        let test_null = "$column ${if is_in { "IS NULL" } else { "IS NOT NULL" }}"
+        sql = if list.is_empty() { test_null } else { "( $sql ${if is_in { "OR" } else { "AND" }} $test_null )" }
+    }
+    json.printed(json.record([
+        ("sql", .Str(move sql)),
+        ("parameters", .Arr(move params)),
+        ("inputCount", json.count(values.len())),
+        ("distinctCount", json.count(seen.len())),
+        ("nullPolicy", .Str(i.get("nulls"))),
+    ]))?
+}

@@ -1,0 +1,72 @@
+namespace json.indexer
+
+priv const FIELDS: [[str; 5]; 5] = [
+    ["area", "input", "JSON records", "[{\"id\":\"a\",\"name\":\"Alex\"},{\"id\":\"b\",\"name\":\"Sam\"},{\"id\":\"a\",\"name\":\"Riley\"}]", ""],
+    ["line", "key", "Literal key field", "id", "A top-level property name, not a dotted path."],
+    ["choice", "duplicates", "Repeated keys", "Group", "Group|First wins|Last wins|Error"],
+    ["choice", "missing", "Missing or null keys", "Error", "Error|Skip"],
+    ["choice", "encoding", "Index key format", "Typed", "Typed|Plain strings"],
+]
+
+pub fn spec() -> kit.Spec {
+    let s = json.form("record-index.json", FIELDS)
+    s.fields[4].help = "Typed distinguishes string, number and boolean keys. Plain strings requires string values."
+    s
+}
+
+/// The index key of one record, or `.None` when it has none.
+priv fn key_of(o: kit.JsonObj, field: str, typed: bool) -> Option<str> fails { kit.Fail } {
+    let .Some(v) = o.get(field) else { return .None }
+    if v is .Null { return .None }
+    if v is .Arr(_) | .Obj(_) { fail kit.bad("Index keys must be strings, numbers or booleans.") }
+    if typed { return .Some("${json.type_name(v)}:${json.scalar(v)}") }
+    if v is .Str(s) { return .Some(s.clone()) }
+    fail kit.bad("Plain string keys require string values.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.strict_json(i.get("input"))?
+    let field = i.get("key")
+    let repeats = i.get("duplicates")
+    let typed = i.get("encoding") != "Plain strings"
+    let rows: Vec<kit.Json> = []
+    let ok = false
+    if move doc is .Arr(xs) {
+        ok = xs.len() <= 5000
+        rows = move xs
+    }
+    for x in rows { if !(x is .Obj(_)) { ok = false } }
+    if !ok { fail kit.bad("Provide an array of at most 5,000 objects.") }
+    let total = rows.len()
+    let skipped: u64 = 0
+    let at: Map<str, u64> = Map.new()
+    let found: Vec<(str, Vec<kit.Json>)> = []
+    for row in move rows {
+        let .Obj(o) = row else { continue }
+        let .Some(key) = key_of(o, field, typed)? else {
+            if i.get("missing") != "Skip" { fail kit.bad("A record has a missing or null key.") }
+            skipped += 1
+            continue
+        }
+        if at.lookup(key) is .Some(n) {
+            if repeats == "Error" { fail kit.bad("Duplicate index key: $key") }
+            if repeats == "Last wins" { found[n].1[0] = move row }
+            else if repeats != "First wins" { found[n].1.push(move row) }
+        } else {
+            at.insert(key.clone(), found.len())
+            found.push((move key, [move row]))
+        }
+    }
+    let one = repeats.ends_with("wins") || repeats == "Error"
+    let items: Vec<(str, kit.Json)> = []
+    for pair in move found {
+        let (key, all) = move pair
+        items.push((move key, (if one { all.pop() ?? .Null } else { .Arr(move all) })))
+    }
+    json.printed(json.record([
+        ("inputCount", json.count(total)),
+        ("skippedCount", json.count(skipped)),
+        ("keyCount", json.count(items.len())),
+        ("index", .Obj(kit.JsonObj.from_items(move items))),
+    ]))?
+}

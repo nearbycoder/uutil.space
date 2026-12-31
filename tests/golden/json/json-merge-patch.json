@@ -1,0 +1,20 @@
+{"id":"json-merge-patch","cases":[
+{"action":0,"values":{},"out":["{\n  \"title\": \"Published\",\n  \"author\": {\n    \"name\": \"Alex\"\n  },\n  \"tags\": [\n    \"new\"\n  ]\n}"]},
+{"action":0,"values":{"target":"[1,2]","patch":"[3]"},"out":["[\n  3\n]"]},
+{"action":0,"values":{"target":"{\"a\":1}","patch":"null"},"out":["null"]},
+{"action":0,"values":{"target":"1","patch":"{\"a\":2}"},"out":["{\n  \"a\": 2\n}"]},
+{"action":0,"values":{"target":"{\"a\":1}","patch":"{\"b\":null}"},"out":["{\n  \"a\": 1\n}"]},
+{"action":0,"values":{"target":"{}","patch":"{"},"error":true},
+{"action":0,"values":{"target":"{}","patch":"{\"__proto__\":{\"polluted\":true}}"},"out":["{\n  \"__proto__\": {\n    \"polluted\": true\n  }\n}"]},
+{"action":0,"values":{"target":"{\"a\":\"b\"}","patch":"{\"a\":\"c\"}"},"out":["{\n  \"a\": \"c\"\n}"]},
+{"action":0,"values":{"target":"{\"a\":[{\"b\":\"c\"}]}","patch":"{\"a\":[1]}"},"out":["{\n  \"a\": [\n    1\n  ]\n}"]},
+{"action":0,"values":{"target":"{\"e\":null}","patch":"{\"a\":1}"},"out":["{\n  \"e\": null,\n  \"a\": 1\n}"]},
+{"action":0,"values":{"target":"{}","patch":"{\"a\":{\"bb\":{\"ccc\":null}}}"},"out":["{\n  \"a\": {\n    \"bb\": {}\n  }\n}"]},
+{"action":0,"values":{"target":"{\"a\":{\"b\":\"c\"}}","patch":"{\"a\":{\"b\":\"d\",\"c\":null}}"},"out":["{\n  \"a\": {\n    \"b\": \"d\"\n  }\n}"]},
+{"action":0,"values":{"target":"[\"a\",\"b\"]","patch":"{\"a\":{\"x\":1,\"y\":null}}"},"out":["{\n  \"a\": {\n    \"x\": 1\n  }\n}"]},
+{"action":0,"values":{"target":"{\"b\":1,\"a\":2}","patch":"{\"2\":0,\"b\":null,\"c\":3,\"1\":0}"},"out":["{\n  \"1\": 0,\n  \"2\": 0,\n  \"a\": 2,\n  \"c\": 3\n}"]},
+{"action":0,"values":{"target":"{\"é\":\"x\"}","patch":"{\"é\":\"👍\",\"日\":[null]}"},"out":["{\n  \"é\": \"👍\",\n  \"日\": [\n    null\n  ]\n}"]},
+{"action":0,"values":{"target":"{\"a\":{\"b\":1}}","patch":"{\"a\":\"s\"}"},"out":["{\n  \"a\": \"s\"\n}"]},
+{"action":0,"values":{"target":"{\"a\":1}","patch":"{\"a\":{\"b\":2}}"},"out":["{\n  \"a\": {\n    \"b\": 2\n  }\n}"]},
+{"action":0,"values":{"target":"{}","patch":"12345678901234567890"},"error":"Use strings for integers outside JavaScript's safe range."}
+]}

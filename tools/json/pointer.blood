@@ -1,0 +1,62 @@
+namespace json.pointer
+
+priv const FIELDS: [[str; 5]; 4] = [
+    ["area", "document", "JSON document", "{\"users\":[{\"name\":\"Alex\"}],\"a/b\":true}", ""],
+    ["line?", "pointer", "JSON Pointer", "/users/0/name", ""],
+    ["choice", "operation", "Operation", "Set", "Read|Set|Remove"],
+    ["area?", "value", "Replacement JSON value", "\"Sam\"", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("pointer-result.json", FIELDS) }
+
+/// Rebuilds `node` with the part at `parts[at..]` read, set or removed.
+priv fn edit(move node: kit.Json, parts: [str], at: u64, op: str, move value: kit.Json) -> kit.Json fails { kit.Fail } {
+    let key: view str = parts[at]
+    let last = at + 1 == parts.len()
+    match move node {
+        .Arr(xs) => {
+            if last && key == "-" && op == "Set" {
+                xs.push(move value)
+                return .Arr(move xs)
+            }
+            let i = json.index_of(key) ?? xs.len()
+            if i >= xs.len() { fail kit.bad("Array index does not exist. Use - to append.") }
+            let old = std.mem.replace(mut xs[i], .Null)
+            if op == "Read" { return if last { old } else { edit(move old, parts, at + 1, op, .Null)? } }
+            if last && op == "Remove" {
+                let _ = xs.try_remove(i)
+            } else {
+                xs[i] = if last { value } else { edit(move old, parts, at + 1, op, move value)? }
+            }
+            .Arr(move xs)
+        },
+        .Obj(o) => {
+            let .Some(i) = o.find(key) else {
+                if !last || op != "Set" { fail kit.bad("Pointer property does not exist: $key") }
+                o.set(key.to_owned(), move value)
+                return .Obj(move o)
+            }
+            if last && op == "Remove" {
+                let _ = o.remove(key)
+                return .Obj(move o)
+            }
+            let old = std.mem.replace(mut o.items[i].1, .Null)
+            if op == "Read" { return if last { old } else { edit(move old, parts, at + 1, op, .Null)? } }
+            o.items[i].1 = if last { value } else { edit(move old, parts, at + 1, op, move value)? }
+            .Obj(move o)
+        },
+        _ => fail kit.bad("Pointer traverses a scalar value."),
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.strict_json(i.get("document"))?
+    let op = i.get("operation")
+    let value: kit.Json = if op == "Set" { kit.strict_json(i.get("value"))? } else { .Null }
+    let .Some(parts) = json.segments(i.get("pointer")) else {
+        fail kit.bad("Use a JSON Pointer starting with /; escape ~ as ~0 and / as ~1.")
+    }
+    if !parts.is_empty() { return json.printed(edit(move doc, parts, 0, op, move value)?)? }
+    if op == "Remove" { fail kit.bad("Cannot remove the document root. Replace it with null instead.") }
+    json.printed(if op == "Read" { doc } else { value })?
+}

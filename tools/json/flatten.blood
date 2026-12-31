@@ -1,0 +1,112 @@
+namespace json.flatten
+
+priv const FIELDS: [[str; 5]; 2] = [
+    ["area", "input", "JSON document or typed pointer rows", "{\"user\":{\"name\":\"Alex\"},\"tags\":[\"local\"],\"empty\":{}}", ""],
+    ["choice", "mode", "Operation", "Flatten", "Flatten|Unflatten"],
+]
+
+pub fn spec() -> kit.Spec { json.form("json-pointer-rows.json", FIELDS) }
+
+priv fn visit(mut rows: Vec<kit.Json>, v: kit.Json, path: str) fails { kit.Fail } {
+    if rows.len() >= 10000 { fail kit.bad("Use at most 10,000 JSON nodes.") }
+    let row: Vec<(str, kit.Json)> = [("pointer", .Str(path.clone())), ("type", .Str(json.type_name(v)))]
+    if !(v is .Arr(_) | .Obj(_)) { row.push(("value", v.clone())) }
+    rows.push(json.record(move row))
+    if v is .Arr(xs) { for n in 0..xs.len() { visit(mut rows, xs[n], "$path/$n")? } }
+    if v is .Obj(o) {
+        for p in o.items {
+            let child = path.clone()
+            json.push_segment(mut child, p.0)
+            visit(mut rows, p.1, child)?
+        }
+    }
+}
+
+/// One typed row. Containers collect the rows below them.
+priv struct Node {
+    pointer: str
+    key: str
+    value: kit.Json
+    children: Vec<u64> = []
+}
+
+priv fn text_of(o: kit.JsonObj, key: str) -> str fails { kit.Fail } {
+    if o.get(key) is .Some(v) && v is .Str(s) { return s.clone() }
+    fail kit.bad("Each row needs pointer and type fields.")
+}
+
+priv fn read_node(row: kit.Json) -> Node fails { kit.Fail } {
+    let .Obj(o) = row else { fail kit.bad("Each row needs pointer and type fields.") }
+    let pointer = text_of(o, "pointer")?
+    let kind = text_of(o, "type")?
+    let .Some(parts) = json.segments(pointer) else { fail kit.bad("Invalid JSON Pointer.") }
+    if parts.len() > 80 { fail kit.bad("Use at most 80 nesting levels.") }
+    let value: kit.Json = .Null
+    if kind == "object" { value = .Obj(kit.JsonObj.new()) }
+    else if kind == "array" { value = .Arr([]) }
+    else if o.get("value") is .Some(v) && json.type_name(v) == kind { value = v.to_owned() }
+    else { fail kit.bad("Invalid type/value at $pointer.") }
+    Node { pointer: move pointer, key: parts.pop() ?? "", value: move value }
+}
+
+/// Assembles node `n` from its children. Depth is at most 80: pointers have at most 80 parts.
+priv fn build(nodes: [Node], n: u64) -> kit.Json {
+    if nodes[n].value is .Arr(_) {
+        let xs: Vec<kit.Json> = []
+        for _c in nodes[n].children { xs.push(.Null) }
+        for c in nodes[n].children { xs[json.index_of(nodes[c].key) ?? 0] = build(nodes, c) }
+        return .Arr(move xs)
+    }
+    if nodes[n].value is .Obj(_) {
+        let items: Vec<(str, kit.Json)> = []
+        for c in nodes[n].children { items.push((nodes[c].key.clone(), build(nodes, c))) }
+        return .Obj(kit.JsonObj.from_items(move items))
+    }
+    nodes[n].value.clone()
+}
+
+priv fn unflatten(doc: kit.Json) -> kit.Json fails { kit.Fail } {
+    let nodes: Vec<Node> = []
+    let at: Map<str, u64> = Map.new()
+    let .Arr(rows) = doc else { fail kit.bad("Provide 1–10,000 typed pointer rows.") }
+    if rows.is_empty() || rows.len() > 10000 { fail kit.bad("Provide 1–10,000 typed pointer rows.") }
+    for row in rows {
+        // A repeated pointer is reported before anything else about its row.
+        if row is .Obj(o) && o.get("type") is .Some(t) && t is .Str(_) && o.get("pointer") is .Some(p) && p is .Str(s) && at.contains(s) {
+            fail kit.bad("Duplicate pointer: $s")
+        }
+        let node = read_node(row)?
+        at.insert(node.pointer.clone(), nodes.len())
+        nodes.push(move node)
+    }
+    let .Some(root) = at.lookup("") else { fail kit.bad("Include the root row with an empty pointer.") }
+    for n in 0..nodes.len() {
+        if n == root { continue }
+        let pointer = nodes[n].pointer.clone()
+        let parent = at.lookup(pointer[0..pointer.rfind("/") ?? 0]) ?? n
+        if parent == n || !(nodes[parent].value is .Arr(_) | .Obj(_)) { fail kit.bad("Missing container parent for $pointer.") }
+        if nodes[parent].value is .Arr(_) && (json.index_of(nodes[n].key) ?? 10000) >= 10000 {
+            fail kit.bad("Array indexes must be canonical integers below 10,000.")
+        }
+        nodes[parent].children.push(n)
+    }
+    for node in nodes {
+        if node.value is .Arr(_) {
+            // Indexes differ, so they are contiguous exactly when all are below the count.
+            for c in node.children {
+                if (json.index_of(nodes[c].key) ?? 0) >= node.children.len() {
+                    fail kit.bad("Array rows must have contiguous indexes starting at zero.")
+                }
+            }
+        }
+    }
+    build(nodes, root)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.strict_json(i.get("input"))?
+    if i.get("mode") == "Unflatten" { return json.printed(unflatten(doc)?)? }
+    let rows: Vec<kit.Json> = []
+    visit(mut rows, doc, "")?
+    json.printed(.Arr(move rows))?
+}

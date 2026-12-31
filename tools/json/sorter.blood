@@ -1,0 +1,15 @@
+namespace json.sorter
+
+priv const FIELDS: [[str; 5]; 3] = [
+    ["area", "input", "JSON to sort", "{\"z\":1,\"a\":{\"beta\":2,\"alpha\":1},\"items\":[{\"z\":0,\"a\":1}]}", ""],
+    ["choice", "order", "Key order", "Ascending", "Ascending|Descending"],
+    ["choice", "indent", "Indentation", "2", "2|4|Compact"],
+]
+
+pub fn spec() -> kit.Spec { json.form("sorted.json", FIELDS) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let v = json.sorted(kit.strict_json(i.get("input"))?, i.get("order") == "Descending")
+    let indent = i.get("indent")
+    json.finish(kit.json_text(v, if indent == "4" { "    " } else if indent == "2" { "  " } else { "" }))?
+}

@@ -1,0 +1,65 @@
+namespace json.diff
+
+priv const FIELDS: [[str; 5]; 2] = [
+    ["area", "before", "Original JSON", "{\"user\":{\"name\":\"Alex\",\"role\":\"viewer\"},\"active\":true}", ""],
+    ["area", "after", "Updated JSON", "{\"user\":{\"name\":\"Alex\",\"role\":\"editor\"},\"tags\":[\"team\"]}", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("json-diff.json", FIELDS) }
+
+priv fn note(mut out: Vec<kit.Json>, kind: str, path: str, before: Option<view kit.Json>, after: Option<view kit.Json>) {
+    let items: Vec<(str, kit.Json)> = [("kind", .Str(kind.clone())), ("path", .Str(path.clone()))]
+    if before is .Some(v) { items.push(("before", v.to_owned())) }
+    if after is .Some(v) { items.push(("after", v.to_owned())) }
+    out.push(json.record(move items))
+}
+
+/// `Object.is` for scalars, so 0 and -0 differ.
+priv fn same(a: kit.Json, b: kit.Json) -> bool {
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Num(x) => if b is .Num(y) { x.to_bits() == y.to_bits() } else { false },
+        .Str(x) => if b is .Str(y) { x == y } else { false },
+        _ => false,
+    }
+}
+
+priv fn visit(mut out: Vec<kit.Json>, before: kit.Json, after: kit.Json, path: str) {
+    if before is .Obj(a) && after is .Obj(b) {
+        for p in a.items {
+            let child = path.clone()
+            json.push_segment(mut child, p.0)
+            match b.get(p.0) {
+                .Some(v) => visit(mut out, p.1, v, child),
+                .None => note(mut out, "removed", child, .Some(p.1), .None),
+            }
+        }
+        for p in b.items {
+            if a.has(p.0) { continue }
+            let child = path.clone()
+            json.push_segment(mut child, p.0)
+            note(mut out, "added", child, .None, .Some(p.1))
+        }
+        return
+    }
+    if before is .Arr(a) && after is .Arr(b) {
+        let n = if a.len() > b.len() { a.len() } else { b.len() }
+        for i in 0..n {
+            let child = "$path/$i"
+            if i >= a.len() { note(mut out, "added", child, .None, .Some(b[i])) }
+            else if i >= b.len() { note(mut out, "removed", child, .Some(a[i]), .None) }
+            else { visit(mut out, a[i], b[i], child) }
+        }
+        return
+    }
+    if !same(before, after) { note(mut out, "changed", path, .Some(before), .Some(after)) }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let before = kit.strict_json(i.get("before"))?
+    let after = kit.strict_json(i.get("after"))?
+    let out: Vec<kit.Json> = []
+    visit(mut out, before, after, "")
+    json.printed(json.record([("equal", .Bool(out.is_empty())), ("count", json.count(out.len())), ("changes", .Arr(move out))]))?
+}

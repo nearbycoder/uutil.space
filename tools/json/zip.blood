@@ -1,0 +1,33 @@
+namespace json.zip
+
+priv const FIELDS: [[str; 5]; 6] = [
+    ["area", "input", "Left JSON array", "[\"Alex\", \"Sam\", \"Riley\"]", ""],
+    ["area", "right", "Right JSON array", "[92, 88, 95]", ""],
+    ["choice", "length", "Unequal lengths", "Require equal", "Require equal|Shortest|Pad with null"],
+    ["choice", "shape", "Output shape", "Records", "Records|Pairs"],
+    ["line", "leftKey", "Left record key", "name", ""],
+    ["line", "rightKey", "Right record key", "score", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("zipped-array.json", FIELDS) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let left = i.get("leftKey")
+    let right = i.get("rightKey")
+    if kit.js_len(left) > 200 || kit.js_len(right) > 200 { fail kit.bad("Keep record keys at most 200 characters long.") }
+    let a = json.array(i.get("input"))?
+    let b = json.array(i.get("right"))?
+    let how = i.get("length")
+    let pairs = i.get("shape") == "Pairs"
+    if how == "Require equal" && a.len() != b.len() { fail kit.bad("Array lengths must match.") }
+    if !pairs && left == right { fail kit.bad("Record keys must differ.") }
+    let n = if (a.len() < b.len()) == (how == "Shortest") { a.len() } else { b.len() }
+    let out: Vec<kit.Json> = []
+    for k in 0..n {
+        let x = a.get_cloned(k) ?? .Null
+        let y = b.get_cloned(k) ?? .Null
+        if pairs { out.push(.Arr([move x, move y])) }
+        else { out.push(.Obj(kit.JsonObj.from_items([(left.clone(), move x), (right.clone(), move y)]))) }
+    }
+    json.printed(.Arr(move out))?
+}

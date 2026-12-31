@@ -1,0 +1,650 @@
+/// JavaScript regular expressions for `pattern`, `patternProperties` and `format`: a small compiler
+/// to bytecode and a backtracking matcher that works over code points and stops after a step budget.
+///
+/// Known differences from the browser: no `(?i:…)` groups, no `v` flag, and repeated captures are not
+/// cleared between rounds.
+namespace json.regex
+
+/// One instruction. Jumps are relative, so a run of code can be copied or moved.
+@derive(Copy)
+priv struct Inst { op: u8, back: bool = false, a: i64 = 0, b: i64 = 0 }
+
+priv const MATCH: u8 = 0
+/// Code point `a`.
+priv const CHAR: u8 = 1
+/// Set number `a`.
+priv const SET: u8 = 2
+/// Tries `a` first, then `b`.
+priv const SPLIT: u8 = 3
+priv const JUMP: u8 = 4
+/// Stores the position in register `a`.
+priv const SAVE: u8 = 5
+/// Fails when the position is still the one in register `a`.
+priv const MOVED: u8 = 6
+priv const START: u8 = 7
+priv const END: u8 = 8
+/// A word boundary, or its absence when `a` is 1.
+priv const WORD: u8 = 9
+/// The text of the group whose registers start at `a`.
+priv const SAME: u8 = 10
+/// Runs the code that follows on its own, then continues at `a`. Must fail when `b` is 1.
+priv const LOOK: u8 = 11
+
+priv struct Set { negated: bool = false, ranges: Vec<(u32, u32)> = [] }
+
+pub struct Program {
+    priv code: Vec<Inst> = []
+    priv sets: Vec<Set> = []
+    priv registers: u64 = 0
+}
+
+priv const LARGEST: u64 = 60_000
+priv const NONE: u64 = 0xFFFF_FFFF_FFFF
+
+priv struct Parser {
+    src: Vec<u32>
+    at: u64 = 0
+    /// The `u` flag: unknown escapes and stray brackets are errors.
+    strict: bool
+    /// Only checks the syntax: repeats are not written out.
+    dry: bool
+    back: bool = false
+    names: Vec<str> = []
+    groups: u64 = 0
+    seen: u64 = 0
+    depth: u64 = 0
+    out: Program = Program {}
+}
+
+/// Compiles as the `u` flag asks, or without it when that fails, like the original validator.
+pub fn compile(pattern: str, env: kit.Env) -> Program fails { kit.Fail } {
+    compile_with(pattern, env, true, false) catch {
+        kit.Fail.Msg(_) => compile_with(pattern, env, false, false)?,
+        e => fail e,
+    }
+}
+
+/// Whether `new RegExp(pattern)` would accept it.
+pub fn is_valid(pattern: str) -> bool { (try { compile_with(pattern, kit.Env {}, false, true)? }).is_ok() }
+
+priv fn invalid() -> kit.Fail { kit.bad("A pattern in the schema is not a valid regular expression.") }
+
+priv fn compile_with(pattern: str, env: kit.Env, strict: bool, dry: bool) -> Program fails { kit.Fail } {
+    let p = Parser { src: [], strict: strict, dry: dry }
+    let i: u64 = 0
+    while i < pattern.len() {
+        p.src.push(std.text.scalar_at(pattern, i))
+        i += std.text.scalar_len(pattern.byte(i))
+    }
+    count_groups(mut p)?
+    p.out.registers = p.groups * 2
+    alternatives(mut p, env)?
+    if p.at < p.src.len() { fail invalid() }
+    p.out.code.push(Inst { op: MATCH })
+    move p.out
+}
+
+/// Numbers groups up front, because `\2` and `\k<name>` may point forward.
+priv fn count_groups(mut p: Parser) fails { kit.Fail } {
+    let in_class = false
+    let i: u64 = 0
+    while i < p.src.len() {
+        let c = p.src[i]
+        if c == '\\' { i += 2; continue }
+        if c == '[' { in_class = true }
+        if c == ']' { in_class = false }
+        i += 1
+        if c != '(' || in_class { continue }
+        if peek(p, i) != '?' {
+            p.groups += 1
+            p.names.push("")
+        } else if peek(p, i + 1) == '<' && peek(p, i + 2) != '=' && peek(p, i + 2) != '!' {
+            p.at = i + 2
+            let name = group_name(mut p)?
+            if p.names.contains(name) { fail invalid() }
+            p.groups += 1
+            p.names.push(move name)
+        }
+    }
+    p.at = 0
+}
+
+/// Reads `name>`.
+priv fn group_name(mut p: Parser) -> str fails { kit.Fail } {
+    let name = ""
+    while next(p) != '>' {
+        let c = next(p)
+        let word = is_word(c) || c == '$' || c > 127
+        if !word || (name.is_empty() && c >= '0' && c <= '9') { fail invalid() }
+        std.text.push_scalar(mut name, c)
+        p.at += 1
+    }
+    p.at += 1
+    if name.is_empty() { fail invalid() }
+    name
+}
+
+/// The code point at `i`, or 0 past the end.
+priv fn peek(p: Parser, i: u64) -> u32 { if i < p.src.len() { p.src[i] } else { 0 } }
+
+priv fn next(p: Parser) -> u32 { peek(p, p.at) }
+
+/// Steps over `c` when it comes next.
+priv fn eat(mut p: Parser, c: u32) -> bool {
+    if p.at < p.src.len() && p.src[p.at] == c { p.at += 1; true } else { false }
+}
+
+@inline(never)
+priv fn emit(mut p: Parser, op: u8, a: i64, b: i64) { p.out.code.push(Inst { op: op, back: p.back, a: a, b: b }) }
+
+/// Takes the code from `from` on out of the program.
+@inline(never)
+priv fn cut(mut p: Parser, from: u64) -> Vec<Inst> {
+    let out: Vec<Inst> = []
+    for i in from..p.out.code.len() { out.push(p.out.code[i]) }
+    p.out.code.truncate(from)
+    out
+}
+
+priv fn gap(from: u64, to: u64) -> i64 { to.to_i64() - from.to_i64() }
+
+priv fn alternatives(mut p: Parser, env: kit.Env) fails { kit.Fail } {
+    p.depth += 1
+    if p.depth > 200 { fail invalid() }
+    let exits: Vec<u64> = []
+    while true {
+        let from = p.out.code.len()
+        sequence(mut p, env)?
+        if !eat(mut p, '|') { break }
+        let body = cut(mut p, from)
+        emit(mut p, SPLIT, 1, gap(0, body.len()) + 2)
+        p.out.code.append_copy(body)
+        exits.push(p.out.code.len())
+        emit(mut p, JUMP, 0, 0)
+    }
+    let end = p.out.code.len()
+    for x in exits { p.out.code[x].a = gap(x, end) }
+    p.depth -= 1
+}
+
+priv fn sequence(mut p: Parser, env: kit.Env) fails { kit.Fail } {
+    let from = p.out.code.len()
+    let starts: Vec<u64> = []
+    while p.at < p.src.len() && next(p) != ')' && next(p) != '|' {
+        starts.push(p.out.code.len())
+        term(mut p, env)?
+        if p.out.code.len() > LARGEST { fail kit.bad("A pattern in the schema is too large.") }
+    }
+    if !p.back || starts.len() < 2 { return }
+    // Lookbehind reads right to left, so its terms run in reverse.
+    let forward = cut(mut p, from)
+    let end = forward.len()
+    while (try starts.pop()).ok() is .Some(s) {
+        for k in s - from..end { p.out.code.push(forward[k]) }
+        end = s - from
+    }
+}
+
+priv fn term(mut p: Parser, env: kit.Env) fails { kit.Fail } {
+    let from = p.out.code.len()
+    let repeatable = atom(mut p, env)?
+    let saved = p.at
+    let min: u64 = 0
+    let max: u64 = NONE
+    if eat(mut p, '+') { min = 1 }
+    else if eat(mut p, '?') { max = 1 }
+    else if !eat(mut p, '*') {
+        if !braces(mut p, mut min, mut max) { p.at = saved; return }
+        if min > max { fail invalid() }
+    }
+    if !repeatable { fail invalid() }
+    let lazy = eat(mut p, '?')
+    if p.dry { return }
+    repeat(mut p, from, min, max, lazy)?
+}
+
+/// Reads `{2}`, `{2,}` or `{2,5}`; anything else is plain text.
+priv fn braces(mut p: Parser, mut min: u64, mut max: u64) -> bool {
+    if !eat(mut p, '{') { return false }
+    let first = number(mut p)
+    if first is .Some(n) { min = n; max = n } else { return false }
+    if eat(mut p, ',') { max = number(mut p) ?? NONE }
+    eat(mut p, '}')
+}
+
+priv fn number(mut p: Parser) -> Option<u64> {
+    let n: u64 = 0
+    let from = p.at
+    while next(p) >= '0' && next(p) <= '9' {
+        if n < LARGEST * 2 { n = n * 10 + (next(p) - '0').to_u64() }
+        p.at += 1
+    }
+    if p.at == from { .None } else { .Some(n) }
+}
+
+/// Rewrites the code from `from` on so that it runs `min` to `max` times.
+priv fn repeat(mut p: Parser, from: u64, min: u64, max: u64, lazy: bool) fails { kit.Fail } {
+    let body = cut(mut p, from)
+    let n = gap(0, body.len())
+    // Something that always reads a character cannot loop in place.
+    let steady = body.len() == 1 && (body[0].op == CHAR || body[0].op == SET)
+    let copies = if max == NONE { min + 1 } else { max }
+    if copies * (body.len() + 3) > LARGEST { fail kit.bad("A pattern in the schema is too large.") }
+    for _i in 0..min { p.out.code.append_copy(body) }
+    let register = p.out.registers.to_i64()
+    if !steady { p.out.registers += 1 }
+    let round = if steady { n } else { n + 2 }
+    let rounds = if max == NONE { 1 } else { max - min }
+    let exits = p.out.code.len() + rounds * (round.to_u64() + 1)
+    for _i in 0..rounds {
+        let past = if max == NONE { round + 2 } else { gap(p.out.code.len(), exits) }
+        emit(mut p, SPLIT, if lazy { past } else { 1 }, if lazy { 1 } else { past })
+        if !steady { emit(mut p, SAVE, register, 0) }
+        p.out.code.append_copy(body)
+        if !steady { emit(mut p, MOVED, register, 0) }
+    }
+    if max == NONE { emit(mut p, JUMP, -(round + 1), 0) }
+}
+
+/// Reads one atom and answers whether a quantifier may follow.
+priv fn atom(mut p: Parser, env: kit.Env) -> bool fails { kit.Fail } {
+    let c = next(p)
+    p.at += 1
+    if c == '^' { emit(mut p, START, 0, 0); return false }
+    if c == '$' { emit(mut p, END, 0, 0); return false }
+    if c == '(' { return group(mut p, env)? }
+    if c == '.' { add_set(mut p, Set { negated: true, ranges: [(10, 10), (13, 13), (0x2028, 0x2029)] }); return true }
+    if c == '[' {
+        let set = class(mut p, env)?
+        add_set(mut p, move set)
+        return true
+    }
+    if c == '\\' { return escape(mut p, env)? }
+    if c == '*' || c == '+' || c == '?' { fail invalid() }
+    if c == '{' || c == '}' || c == ']' {
+        if p.strict { fail invalid() }
+        // `{2}` with nothing before it is an error; other braces are plain text.
+        let saved = p.at
+        let min: u64 = 0
+        let max: u64 = 0
+        p.at -= 1
+        if braces(mut p, mut min, mut max) { fail invalid() }
+        p.at = saved
+    }
+    emit(mut p, CHAR, c.to_i64(), 0)
+    true
+}
+
+priv fn add_set(mut p: Parser, move set: Set) {
+    emit(mut p, SET, gap(0, p.out.sets.len()), 0)
+    p.out.sets.push(move set)
+}
+
+priv fn group(mut p: Parser, env: kit.Env) -> bool fails { kit.Fail } {
+    let look = false
+    let behind = false
+    let negative: i64 = 0
+    let captures = false
+    if !eat(mut p, '?') {
+        captures = true
+    } else if !eat(mut p, ':') {
+        behind = eat(mut p, '<')
+        look = next(p) == '=' || next(p) == '!'
+        if next(p) == '!' { negative = 1 }
+        if look {
+            p.at += 1
+        } else if behind {
+            let _ = group_name(mut p)?
+            captures = true
+        } else {
+            fail invalid()
+        }
+    }
+    let outer = p.back
+    let from = p.out.code.len()
+    if look {
+        p.back = behind
+        emit(mut p, LOOK, 0, negative)
+    }
+    let slot = p.seen.to_i64() * 2
+    if captures {
+        p.seen += 1
+        emit(mut p, SAVE, if p.back { slot + 1 } else { slot }, 0)
+    }
+    alternatives(mut p, env)?
+    if !eat(mut p, ')') { fail invalid() }
+    if captures { emit(mut p, SAVE, if p.back { slot } else { slot + 1 }, 0) }
+    if look {
+        emit(mut p, MATCH, 0, 0)
+        p.out.code[from].a = gap(from, p.out.code.len())
+    }
+    p.back = outer
+    // Only a lookahead may be repeated, and only without the `u` flag.
+    !look || !(behind || p.strict)
+}
+
+/// `\d`, `\w`, `\s`, their opposites and `\p{…}`. Steps over the letter when it is one of them.
+priv fn shorthand(mut p: Parser, env: kit.Env) -> Option<Vec<(u32, u32)>> fails { kit.Fail } {
+    let c = next(p)
+    let lower = c | 32
+    let ranges: Vec<(u32, u32)> = []
+    if lower == 'd' { ranges = [('0', '9')] }
+    else if lower == 'w' { ranges = [('0', '9'), ('A', 'Z'), ('_', '_'), ('a', 'z')] }
+    else if lower == 's' {
+        ranges = [(9, 13), (32, 32), (160, 160), (0x1680, 0x1680), (0x2000, 0x200A), (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000), (0xFEFF, 0xFEFF)]
+    } else if lower == 'p' && p.strict {
+        p.at += 1
+        if next(p) != '{' { fail invalid() }
+        let name = ""
+        while true {
+            p.at += 1
+            if next(p) == '}' { break }
+            if !is_word(next(p)) && next(p) != '=' { fail invalid() }
+            std.text.push_scalar(mut name, next(p))
+        }
+        ranges = property(name, env)?
+    } else {
+        return .None
+    }
+    p.at += 1
+    .Some(if c == lower { ranges } else { invert(ranges) })
+}
+
+/// Unicode tables would outweigh the rest of this tool, so the page works out the ranges:
+/// the answer lists every code point where membership of `\p{name}` changes, separated by commas.
+priv fn property(name: str, env: kit.Env) -> Vec<(u32, u32)> fails { kit.Fail } {
+    let out: Vec<(u32, u32)> = []
+    let from: u32 = 0
+    let n: u32 = 0
+    let inside = false
+    let text = env.ask("prop:$name")?
+    if text.is_empty() { fail invalid() }
+    for i in 0..=text.len() {
+        let c: u8 = if i < text.len() { text.byte(i) } else { ',' }
+        if c >= '0' && c <= '9' && n < 0x110000 { n = n * 10 + (c - '0').to_u32(); continue }
+        if inside && n > from { out.push((from, n - 1)) }
+        inside = !inside
+        from = n
+        n = 0
+    }
+    out
+}
+
+/// The complement of ascending ranges.
+priv fn invert(ranges: [(u32, u32)]) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let from: u32 = 0
+    for r in ranges {
+        if r.0 > from { out.push((from, r.0 - 1)) }
+        from = r.1 + 1
+    }
+    if from <= 0x10FFFF { out.push((from, 0x10FFFF)) }
+    out
+}
+
+priv fn escape(mut p: Parser, env: kit.Env) -> bool fails { kit.Fail } {
+    if p.at >= p.src.len() { fail invalid() }
+    if shorthand(mut p, env)? is .Some(ranges) {
+        add_set(mut p, Set { ranges: move ranges })
+        return true
+    }
+    let c = next(p)
+    if c == 'b' || c == 'B' {
+        p.at += 1
+        emit(mut p, WORD, if c == 'b' { 0 } else { 1 }, 0)
+        return false
+    }
+    let named = false
+    for n in p.names { if !n.is_empty() { named = true } }
+    if c == 'k' && (p.strict || named) {
+        p.at += 1
+        if !eat(mut p, '<') { fail invalid() }
+        let name = group_name(mut p)?
+        for i in 0..p.names.len() {
+            if p.names[i] == name { emit(mut p, SAME, gap(0, i) * 2, 0); return true }
+        }
+        fail invalid()
+    }
+    if c >= '1' && c <= '9' {
+        let saved = p.at
+        let n = number(mut p) ?? 0
+        if n <= p.groups { emit(mut p, SAME, gap(0, n - 1) * 2, 0); return true }
+        if p.strict { fail invalid() }
+        p.at = saved
+    }
+    emit(mut p, CHAR, character(mut p, false)?.to_i64(), 0)
+    true
+}
+
+priv fn digit(c: u32) -> u32 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let low = c | 32
+    if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { 99 }
+}
+
+/// Exactly `count` hexadecimal digits at `at`.
+priv fn hex(p: Parser, at: u64, count: u64) -> Option<u32> {
+    let n: u32 = 0
+    for i in 0..count {
+        let d = digit(peek(p, at + i))
+        if d > 15 { return .None }
+        n = n * 16 + d
+    }
+    .Some(n)
+}
+
+/// The character an escape stands for; the backslash is already read.
+priv fn character(mut p: Parser, in_class: bool) -> u32 fails { kit.Fail } {
+    let c = next(p)
+    p.at += 1
+    if c == 'n' { return 10 }
+    if c == 'r' { return 13 }
+    if c == 't' { return 9 }
+    if c == 'v' { return 11 }
+    if c == 'f' { return 12 }
+    if c == 'c' {
+        let l = next(p) | 32
+        if l >= 'a' && l <= 'z' { p.at += 1; return l - 96 }
+        if p.strict { fail invalid() }
+        p.at -= 1
+        return '\\'
+    }
+    if c == 'x' {
+        if hex(p, p.at, 2) is .Some(n) { p.at += 2; return n }
+    }
+    if c == 'u' {
+        if hex(p, p.at, 4) is .Some(n) {
+            p.at += 4
+            if n >= 0xD800 && n < 0xDC00 && next(p) == '\\' && peek(p, p.at + 1) == 'u' {
+                if hex(p, p.at + 2, 4) is .Some(low) && low >= 0xDC00 && low < 0xE000 {
+                    p.at += 6
+                    return 0x10000 + (n - 0xD800) * 1024 + (low - 0xDC00)
+                }
+            }
+            return n
+        }
+        if p.strict && eat(mut p, '{') {
+            let n: u32 = 0
+            let from = p.at
+            while digit(next(p)) < 16 && n < 0x110000 {
+                n = n * 16 + digit(next(p))
+                p.at += 1
+            }
+            if p.at == from || n > 0x10FFFF || !eat(mut p, '}') { fail invalid() }
+            return n
+        }
+    }
+    if c >= '0' && c <= '7' && !(p.strict && c > '0') {
+        // Without the `u` flag up to three octal digits; with it only `\0`.
+        let n = c - '0'
+        while next(p) >= '0' && next(p) <= '7' && n < 32 {
+            if p.strict { fail invalid() }
+            n = n * 8 + (next(p) - '0')
+            p.at += 1
+        }
+        return n
+    }
+    if p.strict {
+        let ok = c == '-' && in_class
+        let syntax = r"^$\.*+?()[]{}|/"
+        for i in 0..syntax.len() { if c == syntax.byte(i) { ok = true } }
+        if !ok { fail invalid() }
+    }
+    c
+}
+
+/// One member of a class: a character, or the ranges of a shorthand.
+priv fn member(mut p: Parser, mut set: Set, env: kit.Env) -> Option<u32> fails { kit.Fail } {
+    if p.at >= p.src.len() { fail invalid() }
+    if !eat(mut p, '\\') {
+        p.at += 1
+        return .Some(p.src[p.at - 1])
+    }
+    if p.at >= p.src.len() { fail invalid() }
+    if shorthand(mut p, env)? is .Some(ranges) {
+        set.ranges.append_copy(ranges)
+        return .None
+    }
+    if eat(mut p, 'b') { return .Some(8) }
+    .Some(character(mut p, true)?)
+}
+
+priv fn class(mut p: Parser, env: kit.Env) -> Set fails { kit.Fail } {
+    let set = Set { negated: eat(mut p, '^') }
+    while !eat(mut p, ']') {
+        let low = member(mut p, mut set, env)?
+        if next(p) == '-' && peek(p, p.at + 1) != ']' && p.at + 1 < p.src.len() {
+            p.at += 1
+            let high = member(mut p, mut set, env)?
+            if low is .Some(a) && high is .Some(b) {
+                if a > b { fail invalid() }
+                set.ranges.push((a, b))
+                continue
+            }
+            // `\d-x` is three members without the `u` flag.
+            if p.strict { fail invalid() }
+            set.ranges.push(('-', '-'))
+            if high is .Some(b) { set.ranges.push((b, b)) }
+        }
+        if low is .Some(a) { set.ranges.push((a, a)) }
+    }
+    set
+}
+
+// ── Matching ───────────────────────────────────────────────────────────────
+
+/// A choice to return to, or with `undo` a register to restore: `pc` names it, `at` is its old value.
+@derive(Copy)
+priv struct Frame { pc: u64, at: u64, undo: bool = false }
+
+priv struct Machine {
+    registers: Vec<u64>
+    stack: Vec<Frame> = []
+}
+
+priv fn is_word(c: u32) -> bool { c == '_' || (c >= '0' && c <= '9') || (c | 32 >= 'a' && c | 32 <= 'z' && c < 128) }
+
+priv fn word_at(s: str, at: u64) -> bool { at < s.len() && is_word(s.byte(at).to_u32()) }
+
+priv fn has(set: Set, c: u32) -> bool {
+    for r in set.ranges { if c >= r.0 && c <= r.1 { return !set.negated } }
+    set.negated
+}
+
+/// Whether the pattern is found anywhere in `s`. Takes its steps from `budget`.
+pub fn is_match(p: Program, s: str, mut budget: u64) -> bool fails { kit.Fail } {
+    let m = Machine { registers: Vec.filled(p.registers, NONE) }
+    for at in 0..=s.len() {
+        if at < s.len() && !s.is_char_boundary(at) { continue }
+        if exec(p, s, mut m, 0, at, mut budget)? { return true }
+        if p.code[0].op == START { return false }
+    }
+    false
+}
+
+/// Goes back to the last choice above `base`, restoring registers on the way.
+priv fn retry(mut m: Machine, base: u64) -> Option<Frame> {
+    while m.stack.len() > base {
+        let f = m.stack[m.stack.len() - 1]
+        m.stack.truncate(m.stack.len() - 1)
+        if !f.undo { return .Some(f) }
+        m.registers[f.pc] = f.at
+    }
+    .None
+}
+
+priv fn exec(p: Program, s: str, mut m: Machine, start: u64, from: u64, mut budget: u64) -> bool fails { kit.Fail } {
+    let base = m.stack.len()
+    let pc = start
+    let at = from
+    while true {
+        if budget == 0 || m.stack.len() > 2_000_000 { fail json.too_slow() }
+        budget -= 1
+        let i = p.code[pc]
+        let ok = true
+        if i.op == MATCH {
+            // Forget the choices but keep what an outer failure must restore.
+            let kept = base
+            for n in base..m.stack.len() {
+                if m.stack[n].undo { m.stack[kept] = m.stack[n]; kept += 1 }
+            }
+            m.stack.truncate(kept)
+            return true
+        }
+        if i.op == CHAR || i.op == SET {
+            ok = if i.back { at > 0 } else { at < s.len() }
+            if ok {
+                let to = if i.back { s.floor_char_boundary(at - 1) } else { at }
+                let c = std.text.scalar_at(s, to)
+                ok = if i.op == CHAR { c.to_i64() == i.a } else { has(p.sets[i.a.to_u64()], c) }
+                at = if i.back { to } else { at + std.text.scalar_len(s.byte(at)) }
+            }
+        } else if i.op == SPLIT {
+            m.stack.push(Frame { pc: jump(pc, i.b), at: at })
+            pc = jump(pc, i.a)
+            continue
+        } else if i.op == JUMP {
+            pc = jump(pc, i.a)
+            continue
+        } else if i.op == SAVE {
+            let r = i.a.to_u64()
+            m.stack.push(Frame { pc: r, at: m.registers[r], undo: true })
+            m.registers[r] = at
+        } else if i.op == MOVED {
+            ok = m.registers[i.a.to_u64()] != at
+        } else if i.op == START {
+            ok = at == 0
+        } else if i.op == END {
+            ok = at == s.len()
+        } else if i.op == WORD {
+            let edge = word_at(s, at) != (at > 0 && word_at(s, at - 1))
+            ok = edge == (i.a == 0)
+        } else if i.op == SAME {
+            let a = m.registers[i.a.to_u64()]
+            let b = m.registers[i.a.to_u64() + 1]
+            if a != NONE && b != NONE && a < b {
+                let n = b - a
+                ok = if i.back { at >= n } else { s.len() - at >= n }
+                if ok {
+                    let to = if i.back { at - n } else { at }
+                    budget -= if budget < n { budget } else { n }
+                    ok = std.text.matches_at(s, to, s[a..b])
+                    at = if i.back { to } else { at + n }
+                }
+            }
+        } else {
+            let top = m.stack.len()
+            let found = exec(p, s, mut m, pc + 1, at, mut budget)?
+            if found && i.b == 1 { let _ = retry(mut m, top) }
+            ok = found == (i.b == 0)
+            if ok { pc = jump(pc, i.a); continue }
+        }
+        if ok { pc += 1; continue }
+        let .Some(f) = retry(mut m, base) else { return false }
+        pc = f.pc
+        at = f.at
+    }
+    false
+}
+
+priv fn jump(pc: u64, by: i64) -> u64 { (pc.to_i64() + by).to_u64() }

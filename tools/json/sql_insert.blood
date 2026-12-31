@@ -1,0 +1,89 @@
+namespace json.sql_insert
+
+priv const FIELDS: [[str; 5]; 5] = [
+    ["area", "input", "JSON records", "[{\"id\":1,\"name\":\"Alex\",\"active\":true},{\"id\":2,\"name\":\"Sam\",\"active\":false}]", ""],
+    ["line", "table", "Table name (optionally schema.table)", "users", ""],
+    ["choice", "dialect", "SQL dialect", "PostgreSQL", "PostgreSQL|SQLite|MySQL"],
+    ["line", "batch", "Rows per INSERT", "100", ""],
+    ["choice", "nested", "Nested objects and arrays", "Reject", "Reject|JSON strings"],
+]
+
+pub fn spec() -> kit.Spec { json.form("insert-records.sql", FIELDS) }
+
+priv fn name(s: str, dialect: str) -> str fails { kit.Fail } {
+    let .Some(q) = json.sql_name(s, dialect, false) else {
+        fail kit.bad("Identifiers must be non-empty, printable and at most 63 UTF-8 bytes.")
+    }
+    q
+}
+
+priv fn literal(mut out: str, v: kit.Json, dialect: str, nested: bool) fails { kit.Fail } {
+    match v {
+        .Null => kit.put(mut out, "NULL"),
+        .Num(x) => kit.push_num(mut out, x),
+        .Bool(b) => kit.put(mut out, json.sql_bool(b, dialect)),
+        .Str(s) => json.sql_string(mut out, s, dialect)?,
+        _ => {
+            if !nested { fail kit.bad("Nested data requires JSON strings mode.") }
+            json.sql_string(mut out, kit.json_text(v, ""), dialect)?
+        },
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let src = i.get("input")
+    let dialect = i.get("dialect")
+    let doc = kit.strict_json(src)?
+    let rows: Vec<view kit.JsonObj> = []
+    let columns: Vec<str> = []
+    let seen: Map<str, u64> = Map.new()
+    let ok = false
+    if doc is .Arr(xs) {
+        ok = !xs.is_empty() && xs.len() <= 500
+        for x in xs {
+            let .Obj(o) = x else { ok = false; break }
+            let row: view kit.JsonObj = o
+            rows.push(row)
+            for p in o.items {
+                if seen.contains(p.0) { continue }
+                seen.insert(p.0.clone(), 0)
+                columns.push(p.0.clone())
+            }
+        }
+    }
+    if !ok { fail kit.bad("Provide 1–500 JSON objects in an array.") }
+    if columns.is_empty() || columns.len() > 100 { fail kit.bad("Use 1–100 columns.") }
+    let parts = i.get("table").split(".")
+    if parts.len() > 2 { fail kit.bad("Use table or schema.table.") }
+    let head = "INSERT INTO "
+    for n in 0..parts.len() {
+        if n > 0 { kit.put(mut head, ".") }
+        kit.put(mut head, name(parts[n], dialect)?)
+    }
+    kit.put(mut head, " (")
+    for n in 0..columns.len() {
+        if n > 0 { kit.put(mut head, ", ") }
+        kit.put(mut head, name(columns[n], dialect)?)
+    }
+    kit.put(mut head, ") VALUES")
+    let batch = kit.integer(i.get("batch"), 1, 500)?.to_u64()
+    json.refuse_lone_surrogates(src)?
+    let nested = i.get("nested") == "JSON strings"
+    let out = ""
+    for n in 0..rows.len() {
+        if n % batch == 0 {
+            if n > 0 { kit.put(mut out, ";\n\n") }
+            kit.put(mut out, head)
+        } else {
+            kit.put(mut out, ",")
+        }
+        kit.put(mut out, "\n  (")
+        for c in 0..columns.len() {
+            if c > 0 { kit.put(mut out, ", ") }
+            if rows[n].get(columns[c]) is .Some(v) { literal(mut out, v, dialect, nested)? } else { kit.put(mut out, "NULL") }
+        }
+        kit.put(mut out, ")")
+    }
+    kit.put(mut out, ";")
+    json.finish(move out)?
+}

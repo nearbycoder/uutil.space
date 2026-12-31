@@ -1,0 +1,41 @@
+namespace json.merge_patch
+
+priv const FIELDS: [[str; 5]; 2] = [
+    ["area", "target", "Target JSON", "{\"title\":\"Draft\",\"author\":{\"name\":\"Alex\",\"email\":\"alex@example.com\"},\"tags\":[\"old\"]}", ""],
+    ["area", "patch", "Merge patch", "{\"title\":\"Published\",\"author\":{\"email\":null},\"tags\":[\"new\"]}", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("merged.json", FIELDS) }
+
+/// RFC 7396. Removals are collected and applied once, so long patches stay linear.
+priv fn merge(move target: kit.Json, patch: kit.Json) -> kit.Json {
+    let .Obj(p) = patch else { return patch.clone() }
+    let out = kit.JsonObj.new()
+    if move target is .Obj(o) { out = move o }
+    let gone: Vec<bool> = Vec.filled(out.len(), false)
+    let fresh: Vec<(str, kit.Json)> = []
+    for change in p.items {
+        let at = out.find(change.0)
+        if change.1 is .Null {
+            if at is .Some(i) { gone[i] = true }
+        } else if at is .Some(i) {
+            let old = std.mem.replace(mut out.items[i].1, .Null)
+            out.items[i].1 = merge(move old, change.1)
+        } else {
+            fresh.push((change.0.clone(), merge(.Null, change.1)))
+        }
+    }
+    let kept: Vec<(str, kit.Json)> = []
+    let n: u64 = 0
+    for pair in move out.items {
+        if !gone[n] { kept.push(move pair) }
+        n += 1
+    }
+    kept.append_move(move fresh)
+    .Obj(kit.JsonObj.from_items(move kept))
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let target = kit.strict_json(i.get("target"))?
+    json.printed(merge(move target, kit.strict_json(i.get("patch"))?))?
+}

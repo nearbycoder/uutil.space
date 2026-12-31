@@ -1,0 +1,272 @@
+/// Helpers shared by the JSON tools.
+namespace json
+
+/// The form of a tool with one `Run tool` button. Each row is a kind, key, label, value and note.
+/// Kinds are `area`, `line` and `choice`, with `?` when the field may be blank; the note is a hint,
+/// or the options of a `choice` separated by `|`.
+@inline(never)
+pub fn form(filename: str, rows: [[str; 5]]) -> kit.Spec {
+    let fields: Vec<kit.Field> = []
+    for r in rows {
+        let f = kit.Field { key: r[1].clone(), label: r[2].clone(), value: r[3].clone(), kind: .Area { rows: 7 }, optional: r[0].ends_with("?"), setting: true }
+        if r[0].starts_with("choice") {
+            let options: Vec<(str, str)> = []
+            for o in r[4].split("|") { options.push((o.clone(), o.clone())) }
+            f.kind = .Select(move options)
+        } else {
+            f.help = r[4].clone()
+            if r[0].starts_with("line") { f.kind = .Line } else { f.setting = false }
+        }
+        fields.push(move f)
+    }
+    kit.Spec { fields: move fields, actions: [kit.Action { label: "Run tool" }], filename: filename.clone(), limit: 200_000 }
+}
+
+/// The form of a converter with one input and two directions.
+@inline(never)
+pub fn converter(filename: str, field: (str, str), directions: (str, str)) -> kit.Spec {
+    kit.Spec {
+        fields: [kit.Field { key: "in", label: field.0.clone(), placeholder: field.0.clone(), value: field.1.clone(), title: "Input" }],
+        actions: [kit.Action { label: directions.0.clone() }, kit.Action { label: directions.1.clone(), ghost: true }],
+        filename: filename.clone(),
+    }
+}
+
+/// One text block, refused above the generated tools' output limit.
+@inline(never)
+pub fn finish(move out: str) -> kit.Out fails { kit.Fail } {
+    if out.len() > 2_000_000 && kit.js_len(out) > 2_000_000 {
+        fail kit.bad("Result exceeds 2 MB. Reduce the input or output size.")
+    }
+    kit.text(move out)
+}
+
+pub fn printed(v: kit.Json) -> kit.Out fails { kit.Fail } { finish(kit.print(v))? }
+
+/// `{key: value, ...}` written in the order given. Keys must differ.
+@inline(never)
+pub fn record(move items: Vec<(str, kit.Json)>) -> kit.Json { .Obj(kit.JsonObj.ordered(move items)) }
+
+@inline(never)
+pub fn count(n: u64) -> kit.Json { .Num(n.to_f64()) }
+
+/// Reads a document and requires an array of at most 5,000 items.
+@inline(never)
+pub fn array(text: str) -> Vec<kit.Json> fails { kit.Fail } {
+    match move kit.strict_json(text)? {
+        .Arr(xs) => if xs.len() <= 5000 { return xs },
+        _ => {},
+    }
+    fail kit.bad("Enter a JSON array with at most 5000 items.")
+}
+
+/// `typeof`, with arrays and null told apart.
+@inline(never)
+pub fn type_name(v: kit.Json) -> str {
+    match v {
+        .Null => "null",
+        .Bool(_) => "boolean",
+        .Num(_) => "number",
+        .Str(_) => "string",
+        .Arr(_) => "array",
+        .Obj(_) => "object",
+    }
+}
+
+/// `String(v)` for a scalar.
+@inline(never)
+pub fn scalar(v: kit.Json) -> str { if v is .Str(s) { s.clone() } else { kit.json_text(v, "") } }
+
+/// Width of the JavaScript whitespace character at `i`, or 0.
+pub fn space_at(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c == 0xC2 { return if s.byte(i + 1) == 0xA0 { 2 } else { 0 } }
+    if c < 0xE1 || c > 0xEF { return 0 }
+    let d = s.byte(i + 1)
+    let e = s.byte(i + 2)
+    let hit = if c == 0xE2 {
+        (d == 0x80 && (e <= 0x8A || e == 0xA8 || e == 0xA9 || e == 0xAF)) || (d == 0x81 && e == 0x9F)
+    } else {
+        (c == 0xE3 && d == 0x80 && e == 0x80) || (c == 0xEF && d == 0xBB && e == 0xBF) || (c == 0xE1 && d == 0x9A && e == 0x80)
+    }
+    if hit { 3 } else { 0 }
+}
+
+/// Width of the whitespace character that ends at `to`, or 0. `to` must be a character boundary above 0.
+pub fn space_before(s: str, to: u64) -> u64 {
+    let at = to - 1
+    while at > 0 && !s.is_char_boundary(at) { at -= 1 }
+    space_at(s, at)
+}
+
+/// `text.trim()` with JavaScript's idea of whitespace.
+@inline(never)
+pub fn trim(s: str) -> view str {
+    let from: u64 = 0
+    while from < s.len() {
+        let w = space_at(s, from)
+        if w == 0 { break }
+        from += w
+    }
+    let to = s.len()
+    while to > from {
+        let w = space_before(s, to)
+        if w == 0 { break }
+        to -= w
+    }
+    s[from..to]
+}
+
+/// `text.split(/\r?\n/)`.
+@inline(never)
+pub fn lines(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != '\n' { continue }
+        let to = if i > from && s.byte(i - 1) == '\r' { i - 1 } else { i }
+        out.push(s[from..to].clone())
+        from = i + 1
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// JavaScript's `<` on strings, which compares UTF-16 units: U+E000 to U+FFFF sort after emoji.
+pub fn order(a: str, b: str) -> Ordering {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x == y { continue }
+        let less = if (x >= 0xF0 && y >= 0xEE) || (y >= 0xF0 && x >= 0xEE) { x >= 0xF0 && (y < 0xF0 || x < y) } else { x < y }
+        return if less { .Less } else { .Greater }
+    }
+    a.len().cmp(b.len())
+}
+
+/// Object keys sorted at every level.
+pub fn sorted(v: kit.Json, descending: bool) -> kit.Json {
+    match v {
+        .Arr(xs) => {
+            let out: Vec<kit.Json> = []
+            for x in xs { out.push(sorted(x, descending)) }
+            .Arr(move out)
+        },
+        .Obj(o) => {
+            let rank: Vec<u64> = []
+            for i in 0..o.len() { rank.push(i) }
+            rank.sort_by { a, b => if descending { order(o.items[b].0, o.items[a].0) } else { order(o.items[a].0, o.items[b].0) } }
+            let items: Vec<(str, kit.Json)> = []
+            for i in rank { items.push((o.items[i].0.clone(), sorted(o.items[i].1, descending))) }
+            record(move items)
+        },
+        _ => v.clone(),
+    }
+}
+
+/// Text that is equal for structurally equal values.
+@inline(never)
+pub fn canonical(v: kit.Json) -> str { kit.json_text(sorted(v, false), "") }
+
+/// Appends `/key` with JSON Pointer escaping.
+@inline(never)
+pub fn push_segment(mut path: str, key: str) {
+    kit.put(mut path, "/")
+    let from: u64 = 0
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c != '~' && c != '/' { continue }
+        kit.put(mut path, key[from..i])
+        kit.put(mut path, if c == '~' { "~0" } else { "~1" })
+        from = i + 1
+    }
+    kit.put(mut path, key[from..key.len()])
+}
+
+/// The unescaped parts of a JSON Pointer, or `.None` when it is malformed. The root has no parts.
+@inline(never)
+pub fn segments(pointer: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    if pointer.is_empty() { return .Some(move out) }
+    if pointer.byte(0) != '/' { return .None }
+    let part = ""
+    let from: u64 = 1
+    let i: u64 = 1
+    while i < pointer.len() {
+        let c = pointer.byte(i)
+        if c == '~' {
+            let next: u8 = if i + 1 < pointer.len() { pointer.byte(i + 1) } else { 0 }
+            if next != '0' && next != '1' { return .None }
+            kit.put(mut part, pointer[from..i])
+            kit.put(mut part, if next == '0' { "~" } else { "/" })
+            i += 1
+            from = i + 1
+        } else if c == '/' {
+            kit.put(mut part, pointer[from..i])
+            out.push(std.mem.take(mut part))
+            from = i + 1
+        }
+        i += 1
+    }
+    kit.put(mut part, pointer[from..pointer.len()])
+    out.push(move part)
+    .Some(move out)
+}
+
+/// A canonical array index (`0`, `17`, not `01`). Values past `u32` answer a huge number.
+@inline(never)
+pub fn index_of(key: str) -> Option<u64> {
+    if key.len() > 1 && key.byte(0) == '0' { return .None }
+    if key.is_empty() { return .None }
+    let n: u64 = 0
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if c < '0' || c > '9' { return .None }
+        if n < 1_000_000_000_000 { n = n * 10 + (c - '0').to_u64() }
+    }
+    .Some(n)
+}
+
+/// Appends one ASCII character.
+@inline(never)
+pub fn put_byte(mut out: str, c: u8) { out.push_byte(c & 127) }
+
+/// Appends `c` as two hexadecimal digits. `a` is `'a'` or `'A'`.
+@inline(never)
+pub fn put_hex(mut out: str, c: u8, a: u8) {
+    for d in [c >> 4, c & 15] { put_byte(mut out, if d < 10 { '0' + d } else { a + (d - 10) }) }
+}
+
+/// Value of a hexadecimal digit, or 255.
+pub fn hex_digit(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let low = c | 32
+    if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { 255 }
+}
+
+/// Decodes `%41` pairs, and `+` as a space when `plus`. Broken pairs stay as they are.
+pub fn percent_decode(s: str, plus: bool) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '+' && plus { c = ' ' }
+        if c == '%' && i + 2 < s.len() {
+            let hi = hex_digit(s.byte(i + 1))
+            let lo = hex_digit(s.byte(i + 2))
+            if hi < 16 && lo < 16 {
+                c = hi * 16 + lo
+                i += 2
+            }
+        }
+        out.push(c)
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The validator works to a step budget where the original stopped after three seconds.
+@inline(never)
+pub fn too_slow() -> kit.Fail { kit.bad("Validation took too many steps. Simplify the schema or input.") }

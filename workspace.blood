@@ -5,7 +5,8 @@ Workspace {
         "ui",
         "gen",
         "golden",
-        "tools/core",
-        "wasm/core",
+        "tools/json",
+        "wasm/json",
+        "wasm/schema",
     ]
 }

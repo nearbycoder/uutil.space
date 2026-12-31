@@ -1,0 +1,37 @@
+namespace json.sets
+
+priv const FIELDS: [[str; 5]; 3] = [
+    ["area", "input", "Left JSON array", "[{\"id\":1,\"name\":\"Alex\"},{\"id\":2},\"local\",\"local\"]", ""],
+    ["area", "right", "Right JSON array", "[{\"name\":\"Alex\",\"id\":1},{\"id\":3},\"fast\"]", ""],
+    ["choice", "operation", "Set operation", "Union", "Union|Intersection|Left difference|Symmetric difference"],
+]
+
+pub fn spec() -> kit.Spec { json.form("json-set.json", FIELDS) }
+
+/// The first of every distinct value, with its comparison text.
+priv fn distinct(text: str, mut seen: Map<str, u64>) -> Vec<(str, kit.Json)> fails { kit.Fail } {
+    let out: Vec<(str, kit.Json)> = []
+    for x in move json.array(text)? {
+        let key = json.canonical(x)
+        if seen.contains(key) { continue }
+        seen.insert(key.clone(), 0)
+        out.push((move key, move x))
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let in_a: Map<str, u64> = Map.new()
+    let in_b: Map<str, u64> = Map.new()
+    let a = distinct(i.get("input"), mut in_a)?
+    let b = distinct(i.get("right"), mut in_b)?
+    let op = i.get("operation")
+    let out: Vec<kit.Json> = []
+    for p in a {
+        if op == "Union" || in_b.contains(p.0) == (op == "Intersection") { out.push(p.1.clone()) }
+    }
+    if op == "Union" || op == "Symmetric difference" {
+        for p in b { if !in_a.contains(p.0) { out.push(p.1.clone()) } }
+    }
+    json.printed(.Arr(move out))?
+}

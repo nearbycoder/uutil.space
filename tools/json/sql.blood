@@ -1,0 +1,76 @@
+/// SQL literals and names shared by the two SQL tools.
+namespace json
+
+/// A JSON escape for half a surrogate pair. Blood text cannot hold one, so SQL tools refuse it up front.
+pub fn refuse_lone_surrogates(src: str) fails { kit.Fail } {
+    let high = false
+    let i: u64 = 0
+    while i < src.len() {
+        let c = src.byte(i)
+        i += 1
+        if c == '\\' && i < src.len() {
+            if (src.byte(i) | 32) == 'u' && i + 2 < src.len() && (src.byte(i + 1) | 32) == 'd' {
+                let kind = src.byte(i + 2) | 32
+                let low = kind >= 'c' && kind <= 'f'
+                if low || kind == '8' || kind == '9' || kind == 'a' || kind == 'b' {
+                    if low != high { break }
+                    high = !low
+                    i += 5
+                    continue
+                }
+            }
+            i += 1
+        }
+        if high { break }
+    }
+    if high || i < src.len() { fail kit.bad("SQL strings cannot contain NUL or unpaired Unicode surrogates.") }
+}
+
+/// A string literal that needs no setting of the server to be read correctly.
+pub fn sql_string(mut out: str, s: str, dialect: str) fails { kit.Fail } {
+    for i in 0..s.len() {
+        if s.byte(i) == 0 { fail kit.bad("SQL strings cannot contain NUL or unpaired Unicode surrogates.") }
+    }
+    if dialect == "MySQL" {
+        kit.put(mut out, "CONVERT(X'")
+        for i in 0..s.len() { put_hex(mut out, s.byte(i), 'a') }
+        kit.put(mut out, "' USING utf8mb4)")
+        return
+    }
+    let postgres = dialect == "PostgreSQL"
+    if postgres { kit.put(mut out, "E") }
+    quote(mut out, s, '\'', postgres)
+}
+
+/// Wraps `s` in `q` and doubles every `q` inside, and backslashes when `slashes`.
+priv fn quote(mut out: str, s: str, q: u8, slashes: bool) {
+    put_byte(mut out, q)
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != q && !(slashes && c == '\\') { continue }
+        kit.put(mut out, s[from..i])
+        put_byte(mut out, c)
+        from = i
+    }
+    kit.put(mut out, s[from..s.len()])
+    put_byte(mut out, q)
+}
+
+/// A quoted identifier, or `.None` when it is blank, longer than 63 bytes or has a control character.
+/// `rubout` also refuses U+007F.
+pub fn sql_name(name: str, dialect: str, rubout: bool) -> Option<str> {
+    if trim(name).is_empty() || name.len() > 63 { return .None }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || (rubout && c == 127) { return .None }
+    }
+    let out = ""
+    quote(mut out, name, if dialect == "MySQL" { '`' } else { '"' }, false)
+    .Some(move out)
+}
+
+/// `TRUE` and `FALSE` where the dialect has them, otherwise 1 and 0.
+pub fn sql_bool(b: bool, dialect: str) -> str {
+    if dialect == "PostgreSQL" { if b { "TRUE" } else { "FALSE" } } else if b { "1" } else { "0" }
+}

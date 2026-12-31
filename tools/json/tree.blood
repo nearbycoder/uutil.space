@@ -1,0 +1,78 @@
+namespace json.tree
+
+priv const FIELDS: [[str; 5]; 3] = [
+    ["area", "input", "JSON document", "{\"user\":{\"name\":\"Alex\",\"active\":true},\"tags\":[\"local\",\"fast\"],\"empty\":null}", ""],
+    ["choice", "filter", "Nodes to show", "All", "All|Leaves|Containers"],
+    ["line", "depth", "Maximum displayed depth", "10", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("json-tree.json", FIELDS) }
+
+priv struct Walk {
+    limit: u64
+    filter: str
+    nodes: Vec<kit.Json> = []
+    counts: Vec<(str, kit.Json)> = []
+    path_units: u64 = 0
+    total: u64 = 0
+    deepest: u64 = 0
+}
+
+priv fn tally(mut counts: Vec<(str, kit.Json)>, kind: str) {
+    for n in 0..counts.len() {
+        if counts[n].0 == kind {
+            if counts[n].1 is .Num(x) { counts[n].1 = .Num(x + 1.0) }
+            return
+        }
+    }
+    counts.push((kind.clone(), .Num(1.0)))
+}
+
+priv fn code_points(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) < 128 || s.byte(i) >= 192 { n += 1 } }
+    n
+}
+
+priv fn visit(mut w: Walk, v: kit.Json, path: str, depth: u64) fails { kit.Fail } {
+    w.path_units += kit.js_len(path)
+    if w.path_units > 1_000_000 { fail kit.bad("Expanded pointer paths exceed 1 MB; shorten keys or reduce nesting.") }
+    w.total += 1
+    if w.total > 10000 { fail kit.bad("Use a document with at most 10,000 nodes.") }
+    if depth > w.deepest { w.deepest = depth }
+    let kind = json.type_name(v)
+    tally(mut w.counts, kind)
+    let container = v is .Arr(_) | .Obj(_)
+    if depth <= w.limit && (w.filter == "All" || (w.filter == "Containers") == container) {
+        let row: Vec<(str, kit.Json)> = [("pointer", .Str(path.clone())), ("type", .Str(move kind)), ("depth", json.count(depth))]
+        match v {
+            .Arr(xs) => row.push(("size", json.count(xs.len()))),
+            .Obj(o) => row.push(("size", json.count(o.len()))),
+            .Str(s) => row.push(("size", json.count(code_points(s)))),
+            _ => {},
+        }
+        w.nodes.push(json.record(move row))
+    }
+    if v is .Arr(xs) { for n in 0..xs.len() { visit(mut w, xs[n], "$path/$n", depth + 1)? } }
+    if v is .Obj(o) {
+        for p in o.items {
+            let child = path.clone()
+            json.push_segment(mut child, p.0)
+            visit(mut w, p.1, child, depth + 1)?
+        }
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.strict_json(i.get("input"))?
+    let w = Walk { limit: kit.integer(i.get("depth"), 0, 80)?.to_u64(), filter: i.get("filter") }
+    visit(mut w, doc, "", 0)?
+    let nodes = std.mem.take(mut w.nodes)
+    json.printed(json.record([
+        ("totalNodes", json.count(w.total)),
+        ("maxDepth", json.count(w.deepest)),
+        ("counts", json.record(std.mem.take(mut w.counts))),
+        ("displayedNodes", json.count(nodes.len())),
+        ("nodes", .Arr(move nodes)),
+    ]))?
+}
