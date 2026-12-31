@@ -1,0 +1,174 @@
+/// JavaScript number reading and rounding shared by the calculators.
+namespace math
+
+/// Bytes of the JavaScript white space character at `i`, or 0.
+priv fn space_at(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 194 || i + 1 >= s.len() { return 0 }
+    let n = c.to_u32() * 256 + s.byte(i + 1).to_u32()
+    if n == 0xC2A0 { return 2 }
+    if i + 2 >= s.len() { return 0 }
+    n = n * 256 + s.byte(i + 2).to_u32()
+    if (n >= 0xE28080 && n <= 0xE2808A) || n == 0xE280A8 || n == 0xE280A9 || n == 0xE280AF
+        || n == 0xE2819F || n == 0xE19A80 || n == 0xE38080 || n == 0xEFBBBF { 3 } else { 0 }
+}
+
+/// `text.trim()`.
+pub fn trim(s: str) -> str {
+    let from: u64 = 0
+    let to = s.len()
+    while from < to {
+        let n = space_at(s, from)
+        if n == 0 { break }
+        from += n
+    }
+    while to > from {
+        let n: u64 = 1
+        while n < 4 && !(to >= from + n && space_at(s, to - n) == n) { n += 1 }
+        if n == 4 { break }
+        to -= n
+    }
+    s[from..to].clone()
+}
+
+/// Splits at runs of white space, commas and (when asked) semicolons. Text that starts or ends
+/// with a separator gives an empty first or last item.
+pub fn split_list(s: str, semicolons: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let end = i
+        while i < s.len() {
+            let c = s.byte(i)
+            let n: u64 = if c == ',' || (semicolons && c == ';') { 1 } else { space_at(s, i) }
+            if n == 0 { break }
+            i += n
+        }
+        if i > end { out.push(s[from..end].clone()); from = i } else { i += 1 }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// `Number(text)`, with NaN for text that is not a number.
+pub fn number(text: str) -> f64 {
+    let t = trim(text)
+    if t.is_empty() { return 0.0 }
+    if t.len() > 2 && t.byte(0) == '0' {
+        let mark = std.text.ascii_lower(t.byte(1))
+        let base: u32 = if mark == 'x' { 16 } else if mark == 'o' { 8 } else if mark == 'b' { 2 } else { 0 }
+        if base > 0 {
+            let x: f64 = 0.0
+            for i in 2..t.len() {
+                let d = digit(t.byte(i))
+                if d >= base { return std.f64.NAN }
+                x = x * base.to_f64() + d.to_f64()
+            }
+            return x
+        }
+    }
+    kit.to_num(t) ?? std.f64.NAN
+}
+
+/// Value of a base 36 digit, or 99.
+pub fn digit(c: u8) -> u32 {
+    let d: u8 = if c >= '0' && c <= '9' { c - '0' }
+        else if c >= 'a' && c <= 'z' { c - 'a' + 10 }
+        else if c >= 'A' && c <= 'Z' { c - 'A' + 10 }
+        else { 99 }
+    d.to_u32()
+}
+
+/// The number list of the batch tools.
+pub fn numbers(text: str) -> Vec<f64> fails { kit.Fail } {
+    let list = trim(text)
+    let items = split_list(list, true)
+    if items.len() > 5000 || list.is_empty() { fail refuse("Enter between 1 and 5000 numbers.") }
+    let out: Vec<f64> = []
+    for t in items { out.push(kit.finite(t, -1e100, 1e100)?) }
+    out
+}
+
+/// `x.toFixed(places)`.
+pub fn fixed(x: f64, places: u64) -> str {
+    if x.abs() < 1e21 { kit.fixed(x, places) } else { kit.num(x) }
+}
+
+/// `Number(x.toFixed(places))`.
+@inline(never)
+pub fn round(x: f64, places: u64) -> f64 {
+    if x.abs() < 1e21 { kit.read_num(kit.fixed(x, places)) } else { x }
+}
+
+pub fn least(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+
+pub fn most(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+
+/// `x ** n` for a small whole `n`.
+pub fn power(x: f64, n: i64) -> f64 {
+    let p = 1.0
+    for _i in 0..n { p = p * x }
+    p
+}
+
+/// Ascending order, by shell sort: `std` sorting costs far more code than these lists need.
+pub fn sort(mut xs: Vec<f64>) {
+    let gap = xs.len() / 2
+    while gap > 0 {
+        for i in gap..xs.len() {
+            let x = xs[i]
+            let j = i
+            while j >= gap && xs[j - gap] > x { xs[j] = xs[j - gap]; j -= gap }
+            xs[j] = x
+        }
+        gap = gap / 2
+    }
+}
+
+/// Degrees normalized to 0–360, computed as `((x % 360) + 360) % 360`.
+pub fn turn(x: f64) -> f64 { (x % 360.0 + 360.0) % 360.0 }
+
+/// Text between each `sep` (an ASCII character). `std.text.split` brings in a substring search
+/// engine that no tool here needs.
+pub fn cut(s: view str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == sep { out.push(s[from..i].clone()); from = i + 1 }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// ASCII lowercase; other characters stay as they are.
+pub fn lower(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 'A' || c > 'Z' { continue }
+        kit.put(mut out, s[from..i])
+        out.push_byte(c + 32)
+        from = i + 1
+    }
+    kit.put(mut out, s[from..s.len()])
+    out
+}
+
+/// `text` with each `#` replaced by the next number.
+pub fn fill(text: view str, xs: [f64]) -> str {
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '#' || n >= xs.len() { continue }
+        kit.put(mut out, text[from..i])
+        kit.push_num(mut out, xs[n])
+        n += 1
+        from = i + 1
+    }
+    kit.put(mut out, text[from..text.len()])
+    out
+}

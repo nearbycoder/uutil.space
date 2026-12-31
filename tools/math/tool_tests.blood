@@ -1,0 +1,238 @@
+/// What the fixtures cannot reach: forms, figures and buttons, limits and hostile input.
+namespace math
+
+priv fn field(v: kit.Json, at: u64) -> str {
+    if v is .Arr(xs) && at < xs.len() && xs[at] is .Str(s) { s.clone() } else { "" }
+}
+
+/// The form's defaults with `values` laid over them.
+priv fn filled(id: str, action: u64, values: [(str, str)]) -> kit.Input {
+    let i = kit.Input { id: id.clone(), action }
+    let s = spec(id) ?? kit.Spec { fields: [] }
+    for f in s.fields {
+        let v = f.value.clone()
+        for p in values { if p.0 == f.key { v = p.1.clone() } }
+        i.values.push((f.key.clone(), move v))
+    }
+    i
+}
+
+/// Every block's text, for comparing whole answers.
+priv fn shown(r: Result<kit.Out, kit.Fail>) -> str {
+    let out = ""
+    match r {
+        .Err(e) => { if e is .Msg(m) { return "error: $m" } },
+        .Ok(o) => {
+            for b in o.blocks {
+                match b {
+                    .Text { text, .. } => kit.put(mut out, "text: $text\n"),
+                    .Metrics(xs) => { for x in xs { kit.put(mut out, "metric: ${x.0} = ${x.1}\n") } },
+                    .Swatches(xs) => { for x in xs { kit.put(mut out, "swatch: ${x.0}\n") } },
+                    .Markup(m) => kit.put(mut out, "markup: $m\n"),
+                    .Note { text, .. } => kit.put(mut out, "note: $text\n"),
+                    _ => kit.put(mut out, "other\n"),
+                }
+            }
+            for p in o.set { kit.put(mut out, "set: ${p.0} = ${p.1}\n") }
+        },
+    }
+    out
+}
+
+test "math forms keep every label, default, choice and help text" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("tests/spec/math.json")?
+        let doc = kit.parse_json(text)?
+        let seen: u64 = 0
+        if doc is .Arr(tools) {
+            for t in tools {
+                let id = math.str_of(t, "id")
+                let s = spec(id) ?? kit.Spec { fields: [] }
+                let names: view Vec<kit.Json> = if math.member(t, "fields") is .Some(m) && m is .Arr(xs) { xs } else { [] }
+                assert s.filename == math.str_of(t, "filename")
+                assert s.fields.len() == names.len()
+                assert s.actions.len() == 1 && s.actions[0].label == "Run tool" && s.limit == 200_000 && !s.live
+                for n in 0..names.len() {
+                    let f: view kit.Field = s.fields[n]
+                    let want: view kit.Json = names[n]
+                    assert "$id ${f.key}" == "$id ${field(want, 0)}"
+                    assert f.label == field(want, 1)
+                    assert f.value == field(want, 2)
+                    assert f.help == field(want, 6)
+                    let kind = match f.kind { .Area { .. } => "area", .Select(_) => "select", .Line => "text", _ => "other" }
+                    assert "${f.key} $kind" == "${f.key} ${field(want, 3)}"
+                    if want is .Arr(cells) {
+                        assert cells[4] is .Bool(b) && b == f.optional
+                        let listed = ""
+                        if f.kind is .Select(opts) { for o in opts { listed = "$listed|${o.0}" } }
+                        let wanted = ""
+                        if cells[5] is .Arr(opts) { for o in opts { if o is .Str(x) { wanted = "$wanted|$x" } } }
+                        assert listed == wanted
+                    }
+                    seen += 1
+                }
+            }
+        }
+        assert seen > 100
+    }
+}
+
+test "math every form runs with its own defaults" {
+    for id in ids() { assert !shown(run(filled(id, 0, []))).starts_with("error") }
+}
+
+test "contrast shows the ratio, a sample and alternatives that can be applied" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("tests/spec/contrast.json")?
+        let doc = kit.parse_json(text)?
+        let seen: u64 = 0
+        if doc is .Arr(rows) {
+            for r in rows {
+                let got = shown(run(filled("color-contrast-checker", 0, [("fg", field(r, 0)), ("bg", field(r, 1))])))
+                assert got.contains("metric: Contrast ratio = ${field(r, 2)}\n")
+                assert got.contains("style=\"color:${field(r, 3)};background:${field(r, 4)}\"")
+                let buttons = ""
+                if r is .Arr(cells) && cells[5] is .Arr(list) {
+                    for a in list {
+                        if a is .Str(s) {
+                            buttons = "$buttons<button type=button data-do=set data-field=fg data-value=\"${s[0..7]}\">$s</button>"
+                        }
+                    }
+                }
+                assert got.contains("<p class=actions>$buttons</p>")
+                seen += 1
+            }
+        }
+        assert seen > 80
+    }
+}
+
+test "color converter shows a sample of the color" {
+    let got = shown(run(filled("color-converter", 0, [("color", "#ff000080")])))
+    assert got.contains("swatch: rgba(255, 0, 0, 0.5019607843137255)\n")
+}
+
+test "chmod presets fill the field and run" {
+    let got = shown(run(filled("chmod-calculator", 2, [])))
+    assert got.contains("\"symbolic\": \"rw-r--r--\"")
+    assert got.contains("set: mode = 644\n")
+    // The main button and an action that does not exist read the field.
+    assert shown(run(filled("chmod-calculator", 0, []))).contains("\"octal\": \"754\"")
+    assert shown(run(filled("chmod-calculator", 9, []))).contains("\"octal\": \"754\"")
+}
+
+test "results over 2 MB are refused" {
+    let criteria = ""
+    let scores = ""
+    for n in 0..50 {
+        let name = "criterion $n ${"x".repeat(80)}"
+        let comma = if n > 0 { "," } else { "" }
+        criteria = "$criteria$comma{\"name\":\"$name\",\"weight\":1,\"min\":0,\"max\":3,\"direction\":\"higher\"}"
+        scores = "$scores$comma\"$name\":1"
+    }
+    let candidates = ""
+    for n in 0..200 {
+        candidates = "$candidates${if n > 0 { "," } else { "" }}{\"name\":\"c$n\",\"scores\":{$scores}}"
+    }
+    let data = "{\"criteria\":[$criteria],\"candidates\":[$candidates]}"
+    let full = filled("weighted-score-calculator", 0, [("input", data.clone())])
+    assert shown(run(full)) == "error: Result exceeds 2 MB. Reduce the input or output size."
+    let brief = filled("weighted-score-calculator", 0, [("input", data), ("details", "Summary")])
+    assert run(brief).is_ok()
+}
+
+test "number base accepts very long numbers up to its limit" {
+    let long = filled("number-base", 0, [("value", "1".repeat(100_001)), ("base", "2")])
+    assert shown(run(long)) == "error: Keep the number below 100,000 digits."
+    let fits = filled("number-base", 0, [("value", "1".repeat(20_000)), ("base", "16")])
+    assert shown(run(fits)).contains("\"hexadecimal\": \"1111")
+}
+
+test "whole numbers multiply and divide back" {
+    let a = math.Int.read("123456789012345678901234567890123456789", 10, true)
+    let b = math.Int.read("FFFFFFFFFFFFFFFFFFFFF", 16, false)
+    let p = a.times(b)
+    assert p.text(10) == "-2388001597499845525109096547915944654791355665319409461995405035"
+    let (q, r) = p.divide(b)
+    assert q.text(10) == a.text(10)
+    assert r.is_zero()
+}
+
+priv fn ids() -> Vec<str> {
+    let out: Vec<str> = []
+    for id in ["number-statistics", "number-sequence-generator", "integer-bitwise-calculator", "fraction-calculator",
+        "percentage-calculator", "weighted-score-calculator", "linear-regression", "matrix-calculator", "moving-average",
+        "radix-arithmetic", "unit-converter", "data-transfer-planner", "data-size-converter", "number-base",
+        "retry-backoff-planner", "pagination-planner", "chmod-calculator", "aspect-ratio-resize", "css-spacing-scale",
+        "css-fluid-type", "css-bezier-sampler", "css-grid-planner", "css-shadow-builder", "css-gradient-builder",
+        "color-converter", "color-contrast-checker"] {
+        out.push(id.clone())
+    }
+    out
+}
+
+/// Texts chosen to break readers: nothing, fragments, controls, brackets, extremes and near misses.
+priv fn hostile() -> Vec<str> {
+    let list: Vec<str> = [
+        "", " ", "a", "é", "😀", "\u{FEFF}", "\u{2028}", "ß", "\r\n", "\r\n\r\n\r\n", "\u{0}", "\u{1}\u{7f}\u{1b}[0m",
+        "(", ")", "[", "]", "{", "}", "\"", "\\", "[1,", "{\"a\":", "[[[", "}}}", "((((", "\"abc", "[1,2],[3]",
+        "0", "-0", "-", "+", ".", "-.", "+.e", "e5", "1e", "1e+", "0x", "0b", "0o", "0xZZ", "-0x1", "1.", ".5", "..", "1..2", "1/", "/1", "/", "1/0", "0/0", "1/2/3",
+        "1", "-1", "2", "8", "7.5", "128", "1e308", "-1e308", "1e309", "5e-324", "1e-400", "1e999999999999999999999",
+        "9223372036854775807", "9223372036854775808", "-9223372036854775808", "9007199254740991", "9007199254740993",
+        "4294967296", "NaN", "Infinity", "-Infinity", "null", "true", "[]", "{}", "[null]", "[[]]", "[{}]", "[[null]]", "[[1]]", "[[1,2],[3]]",
+        "[[1,1],[1,1]]", "[[1e12,1],[1,1e12]]", "[[1e308,1e308],[1e308,-1e308]]", "[1,2,3]", "[{\"color\":\"#fff\"}]", "[{\"color\":5,\"position\":\"x\"},{}]",
+        "[{\"color\":\"#\"},{\"color\":\"#é\"}]", "[{\"x\":1e999,\"color\":\"#000\"}]", "{\"criteria\":[],\"candidates\":[]}", "{\"criteria\":[{}],\"candidates\":[{}]}",
+        "{\"criteria\":[{\"name\":\"a\",\"weight\":0,\"min\":0,\"max\":1,\"direction\":\"lower\"}],\"candidates\":[{\"name\":\"b\",\"scores\":{\"a\":null}}]}",
+        "{\"criteria\":[{\"name\":\"a\",\"weight\":1,\"min\":0,\"max\":1,\"direction\":\"lower\"}],\"candidates\":[{\"name\":\"b\",\"scores\":{\"a\":\"x\"}}]}",
+        "#", "#f", "#ff", "#ffff", "#fffff", "#éa", "#1234567", "#123456789", "rgb", "rgb(", "rgb()", "rgb(1,2", "rgb(1,2,3", "rgb(1 2 3 /)", "rgb(é)", "rgba(1,2,3,)", "rgb(%,%,%)",
+        "hsl(", "hsl()", "hsl(1", "hsl(1,2%,3%", "hsl(1é", "hsl(1deg 2% 3% / .)", "hwb(", "hwb()", "hwb(1 2% 3%", "hwb(999999 100% 100%)", "hwb(-1 60% 60%)", "transparent", "re", "redd", "white ",
+        "cubic-bezier(", "cubic-bezier()", "CUBIC-BEZIER(0,0,1,1)", "cubic-bezier(é)", ",,,", ",", ";", ", ,", "0,0,0,0", "1,-10,0,10", "0,10,1,-10",
+        "rwxrwxrw", "rwxrwxrwx", "rwxrwxrwé", "ééé", "8é", "---------", "888", "-a", "a-", "--", "1a", "a b", "Error", "Yes", "Meters (m)", "Kelvin (K)", "TiB", "1024", "50%",
+    ]
+    for open in ["[", "{", "(", "{\"a\":", "[[1,"] { list.push(open.repeat(5000)) }
+    list.push("9".repeat(400))
+    list.push("-${"9".repeat(5000)}")
+    list.push("0.${"3".repeat(5000)}")
+    list.push("1".repeat(20_000))
+    list.push("1,".repeat(6000))
+    list.push("1 ".repeat(4999))
+    list.push("a".repeat(150_000))
+    list.push("é".repeat(5000))
+    list.push("${"9".repeat(100)}/${"7".repeat(100)}")
+    list.push("rgb(${"1".repeat(3000)},2,3)")
+    list.push("[${"[1,2],".repeat(4999)}[1,2]]")
+    list
+}
+
+test "math tools never trap on hostile input" {
+    let tried: u64 = 0
+    let bad = hostile()
+    for id in ids() {
+        let s = spec(id) ?? kit.Spec { fields: [] }
+        for action in 0..s.actions.len() + 1 {
+            for text in bad {
+                // One field at a time, then every field at once.
+                for f in s.fields { let _one = run(filled(id, action, [(f.key.clone(), text.clone())])); tried += 1 }
+                let all: Vec<(str, str)> = []
+                for f in s.fields { all.push((f.key.clone(), text.clone())) }
+                let _all = run(filled(id, action, all))
+            }
+            // No fields at all: `get` answers `""`.
+            let _none = run(kit.Input { id: id.clone(), action })
+        }
+        // Every choice with every other field at its default, and hostile text under each choice.
+        for f in s.fields {
+            if f.kind is .Select(opts) {
+                for o in opts {
+                    for g in s.fields {
+                        for text in ["0", "1", "-1", "2", "1e12", "100000", "9007199254740991", "[[1]]", "é"] {
+                            let _mix = run(filled(id, 0, [(g.key.clone(), text.clone()), (f.key.clone(), o.0.clone())]))
+                            tried += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert tried > 10_000
+}

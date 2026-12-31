@@ -1,0 +1,235 @@
+/// Signed whole numbers of any size: a sign and little-endian `u32` limbs without leading zeros.
+namespace math
+
+pub struct Int {
+    pub neg: bool = false
+    pub w: Vec<u32> = []
+}
+
+pub fn Int.from(n: u32) -> Int {
+    let a = Int { w: [n] }
+    a.tidy()
+    a
+}
+
+pub fn Int.is_zero(a: Int) -> bool { a.w.is_empty() }
+
+/// Drops leading zero limbs; zero has no sign.
+priv fn Int.tidy(mut a: Int) {
+    while !a.w.is_empty() && a.w[a.w.len() - 1] == 0 { let _ = a.w.pop() ?? 0 }
+    if a.w.is_empty() { a.neg = false }
+}
+
+/// `|a| = |a| * m + add`
+pub fn Int.scale(mut a: Int, m: u32, add: u32) {
+    let carry = add.to_u64()
+    for i in 0..a.w.len() {
+        carry += a.w[i].to_u64() * m.to_u64()
+        a.w[i] = carry.to_u32()
+        carry = carry >> 32
+    }
+    if carry > 0 { a.w.push(carry.to_u32()) }
+}
+
+/// Divides by a non-zero `d` in place and returns the remainder's magnitude.
+pub fn Int.shrink(mut a: Int, d: u32) -> u32 {
+    let rem: u64 = 0
+    let i = a.w.len()
+    while i > 0 {
+        i -= 1
+        let t = (rem << 32) + a.w[i].to_u64()
+        a.w[i] = (t / d.to_u64()).to_u32()
+        rem = t % d.to_u64()
+    }
+    a.tidy()
+    rem.to_u32()
+}
+
+/// Compares magnitudes: -1, 0 or 1.
+priv fn size_cmp(a: Int, b: Int) -> i64 {
+    if a.w.len() != b.w.len() { return if a.w.len() < b.w.len() { -1 } else { 1 } }
+    let i = a.w.len()
+    while i > 0 {
+        i -= 1
+        if a.w[i] != b.w[i] { return if a.w[i] < b.w[i] { -1 } else { 1 } }
+    }
+    0
+}
+
+/// `a - b` for magnitudes with `a >= b`.
+priv fn take_away(mut a: Int, b: Int) {
+    let borrow: i64 = 0
+    for i in 0..a.w.len() {
+        let t = a.w[i].to_i64() - borrow - (if i < b.w.len() { b.w[i].to_i64() } else { 0 })
+        a.w[i] = t.to_u32()
+        borrow = if t < 0 { 1 } else { 0 }
+    }
+    a.tidy()
+}
+
+/// `a + b`, or `a - b` when `minus`.
+pub fn Int.sum(a: Int, b: Int, minus: bool) -> Int {
+    let sign = if minus { !b.neg } else { b.neg }
+    if a.neg != sign {
+        if size_cmp(a, b) >= 0 {
+            let r = a.clone()
+            take_away(mut r, b)
+            return r
+        }
+        let r = b.clone()
+        r.neg = sign
+        take_away(mut r, a)
+        return r
+    }
+    let r = Int { neg: sign }
+    let carry: u64 = 0
+    let i: u64 = 0
+    while i < a.w.len() || i < b.w.len() || carry > 0 {
+        if i < a.w.len() { carry += a.w[i].to_u64() }
+        if i < b.w.len() { carry += b.w[i].to_u64() }
+        r.w.push(carry.to_u32())
+        carry = carry >> 32
+        i += 1
+    }
+    r.tidy()
+    r
+}
+
+pub fn Int.times(a: Int, b: Int) -> Int {
+    let r = Int { neg: a.neg != b.neg, w: Vec.filled(a.w.len() + b.w.len(), 0) }
+    for i in 0..a.w.len() {
+        let carry: u64 = 0
+        for j in 0..b.w.len() {
+            carry += a.w[i].to_u64() * b.w[j].to_u64() + r.w[i + j].to_u64()
+            r.w[i + j] = carry.to_u32()
+            carry = carry >> 32
+        }
+        r.w[i + b.w.len()] = carry.to_u32()
+    }
+    r.tidy()
+    r
+}
+
+/// Quotient truncated toward zero, and a remainder with the sign of `a`. `b` must not be zero.
+pub fn Int.divide(a: Int, b: Int) -> (Int, Int) {
+    let q = Int { neg: a.neg != b.neg, w: Vec.filled(a.w.len(), 0) }
+    let r = Int {}
+    // The leading limbs that are certainly smaller than `b` go straight to the remainder.
+    let i = a.w.len()
+    if i >= b.w.len() { i = i + 1 - b.w.len() } else { i = 0 }
+    for k in i..a.w.len() { r.w.push(a.w[k]) }
+    while i > 0 {
+        i -= 1
+        for bit in 0..32 {
+            let shift: u32 = 31 - bit.to_u32()
+            r.scale(2, (a.w[i] >> shift) & 1)
+            if size_cmp(r, b) >= 0 {
+                take_away(mut r, b)
+                q.w[i] = q.w[i] | (1u32 << shift)
+            }
+        }
+    }
+    q.tidy()
+    r.neg = a.neg
+    r.tidy()
+    (q, r)
+}
+
+/// Digits of the largest power of `radix` that fits a limb, and that power.
+priv fn chunk(radix: u32) -> (u64, u32) {
+    let digits: u64 = 1
+    let p = radix.to_u64()
+    while p * radix.to_u64() < 4294967296 { p = p * radix.to_u64(); digits += 1 }
+    (digits, p.to_u32())
+}
+
+/// `a.toString(radix)`.
+pub fn Int.text(a: Int, radix: u32) -> str {
+    if a.is_zero() { return "0" }
+    let (digits, p) = chunk(radix)
+    let left = Int { w: a.w.clone() }
+    let back: Vec<u8> = []
+    while !left.is_zero() {
+        let part = left.shrink(p)
+        for _k in 0..digits {
+            let d = (part % radix).to_u8()
+            back.push(if d < 10 { d + '0' } else { d - 10 + 'a' })
+            part = part / radix
+        }
+    }
+    while back[back.len() - 1] == '0' { let _ = back.pop() ?? 0 }
+    let out = if a.neg { "-" } else { "" }
+    let i = back.len()
+    while i > 0 {
+        i -= 1
+        out.push_byte(back[i] & 127)
+    }
+    out
+}
+
+/// Reads digits the caller has checked against `radix`.
+pub fn Int.read(digits: str, radix: u32, neg: bool) -> Int {
+    let a = Int { neg }
+    let (most, _p) = chunk(radix)
+    let i: u64 = 0
+    while i < digits.len() {
+        let m: u32 = 1
+        let part: u32 = 0
+        for _k in 0..most {
+            if i == digits.len() { break }
+            part = part * radix + digit(digits.byte(i))
+            m = m * radix
+            i += 1
+        }
+        a.scale(m, part)
+    }
+    a.tidy()
+    a
+}
+
+/// Ten to the power `n`.
+pub fn Int.pow10(n: u64) -> Int {
+    let a = Int.from(1)
+    for _i in 0..n { a.scale(10, 0) }
+    a
+}
+
+/// Sign and digits of plain decimal text: the digits without their point, and how many follow it.
+pub struct Plain {
+    pub neg: bool
+    pub digits: str
+    pub places: u64
+}
+
+/// Reads `[+-]digits[.digits]` with at most `whole` digits before and `places` after the point.
+pub fn plain(s: str, whole: u64, places: u64) -> Option<Plain> {
+    let from: u64 = if !s.is_empty() && (s.byte(0) == '-' || s.byte(0) == '+') { 1 } else { 0 }
+    let at = from
+    while at < s.len() && std.text.is_ascii_digit(s.byte(at)) { at += 1 }
+    let before = at - from
+    let digits = s[from..at].clone()
+    let after: u64 = 0
+    if at < s.len() && s.byte(at) == '.' {
+        let dot = at + 1
+        at = dot
+        while at < s.len() && std.text.is_ascii_digit(s.byte(at)) { at += 1 }
+        after = at - dot
+        kit.put(mut digits, s[dot..at])
+    }
+    if at < s.len() || digits.is_empty() || before > whole || after > places { return .None }
+    .Some(Plain { neg: s.starts_with("-"), digits: move digits, places: after })
+}
+
+/// Puts a decimal point `places` digits from the end of whole-number text.
+pub fn point(n: str, places: u64) -> str {
+    let out = if n.starts_with("-") { "-" } else { "" }
+    let digits: view str = n[out.len()..n.len()]
+    if places == 0 { return n.clone() }
+    if digits.len() <= places { kit.put(mut out, "0.") }
+    for _z in digits.len()..places { kit.put(mut out, "0") }
+    if digits.len() <= places { kit.put(mut out, digits); return out }
+    kit.put(mut out, digits[0..digits.len() - places])
+    kit.put(mut out, ".")
+    kit.put(mut out, digits[digits.len() - places..digits.len()])
+    out
+}

@@ -1,0 +1,104 @@
+namespace math.aspect_ratio
+
+pub fn spec() -> kit.Spec {
+    math.form("resize-plan.json", """
+        -sourceWidth|Source width (px)|1920
+        -sourceHeight|Source height (px)|1080
+        -targetWidth|Target box width (px)|1200
+        -targetHeight|Target box height (px)|800
+        =mode|Resize mode|Fit|Fit|Fill|Stretch
+        =upscale|Allow upscaling|Yes|Yes|No
+        """)
+}
+
+priv fn put(mut o: math.Out, key: str, x: f64) { o.num(key, math.round(x, 6)) }
+
+priv fn edges(mut o: math.Out, key: str, x: f64, y: f64) {
+    o.object(key)
+    put(mut o, "left", x)
+    put(mut o, "right", x)
+    put(mut o, "top", y)
+    put(mut o, "bottom", y)
+    o.end_object()
+}
+
+/// Whole pixels for a rendered size: down for Fit, up for Fill, nearest for Stretch.
+priv fn pixels(x: f64, fit: bool, stretch: bool) -> f64 {
+    math.most(1.0, if fit { (x + 1e-9).floor() } else if stretch { (x + 0.5).floor() } else { (x - 1e-9).ceil() })
+}
+
+/// Half of what is left over, or 0.
+priv fn half(gap: f64) -> f64 { math.most(0.0, gap / 2.0) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
+    let a = f.whole("sourceWidth", 1, 100_000)
+    let b = f.whole("sourceHeight", 1, 100_000)
+    let tw = f.whole("targetWidth", 1, 100_000).to_f64()
+    let th = f.whole("targetHeight", 1, 100_000).to_f64()
+    let sw = a.to_f64()
+    let sh = b.to_f64()
+    f.check()?
+    let mode = i.get("mode")
+    let fit = mode == "Fit"
+    let stretch = mode == "Stretch"
+    let sx = tw / sw
+    let sy = th / sh
+    if !stretch {
+        sx = if fit { math.least(sx, sy) } else { math.most(sx, sy) }
+        sy = sx
+    }
+    if f.is("upscale", "No") {
+        sx = math.least(1.0, sx)
+        sy = math.least(1.0, sy)
+    }
+    let width = sw * sx
+    let height = sh * sy
+    let x = half(width - tw)
+    let y = half(height - th)
+    let g = a
+    let h = b
+    while h != 0 { let r = g % h; g = h; h = r }
+    let rw = pixels(width, fit, stretch)
+    let rh = pixels(height, fit, stretch)
+    let o = math.object()
+    o.object("source")
+    o.num("width", sw)
+    o.num("height", sh)
+    o.str("aspectRatio", math.fill("#:#", [(a / g).to_f64(), (b / g).to_f64()]))
+    o.num("pixels", sw * sh)
+    o.end_object()
+    o.object("target")
+    o.num("width", tw)
+    o.num("height", th)
+    o.end_object()
+    o.str("mode", mode)
+    o.object("scale")
+    put(mut o, "x", sx)
+    put(mut o, "y", sy)
+    o.end_object()
+    o.object("rendered")
+    put(mut o, "width", width)
+    put(mut o, "height", height)
+    o.end_object()
+    o.object("suggestedRaster")
+    o.num("width", rw)
+    o.num("height", rh)
+    o.num("pixels", rw * rh)
+    o.end_object()
+    edges(mut o, "centeredCropInRenderedPixels", x, y)
+    edges(mut o, "centeredPadding", half(tw - width), half(th - height))
+    o.object("visibleSourceRect")
+    put(mut o, "x", x / sx)
+    put(mut o, "y", y / sy)
+    put(mut o, "width", math.least(sw, tw / sx))
+    put(mut o, "height", math.least(sh, th / sy))
+    o.end_object()
+    o.array("warnings")
+    if stretch && (sx - sy).abs() > 1e-12 { o.str("", "Stretch changes the source aspect ratio.") }
+    if !stretch && !fit && (width < tw - 1e-8 || height < th - 1e-8) {
+        o.str("", "No-upscale prevents full target coverage.")
+    }
+    o.end_array()
+    math.result(o.done())?
+}

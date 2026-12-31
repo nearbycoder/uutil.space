@@ -1,0 +1,163 @@
+namespace math.scorecard
+
+pub fn spec() -> kit.Spec {
+    math.form("weighted-scorecard.json", """
+        *input|Criteria and candidates (JSON)|{"criteria":[{"name":"quality","weight":70,"min":0,"max":10,"direction":"higher"},{"name":"ease","weight":30,"min":0,"max":10,"direction":"higher"}],"candidates":[{"name":"Option A","scores":{"quality":9,"ease":6}},{"name":"Option B","scores":{"quality":8,"ease":9}}]}
+        =missing|Missing or null scores|Error|Error|Zero normalized score|Exclude criterion
+        =bounds|Scores outside criterion range|Error|Error|Clamp
+        =details|Result detail|Include contributions|Include contributions|Summary
+        """)
+}
+
+priv struct Criterion { name: str, weight: f64, min: f64, max: f64, lower: bool }
+
+/// `raw` is NaN for a missing score.
+@derive(Copy)
+priv struct Part { criterion: u64, raw: f64, normalized: f64, clamped: bool }
+
+priv struct Row { name: str, score: f64, weight: f64, parts: Vec<Part> }
+
+/// A name of 1 to 100 characters that is not blank.
+priv fn name_of(v: kit.Json) -> Option<str> {
+    if math.member(v, "name") is .Some(n) && n is .Str(s) && !math.trim(s).is_empty() && kit.js_len(s) <= 100 {
+        return .Some(s.clone())
+    }
+    .None
+}
+
+priv fn list(v: kit.Json, key: str, limit: u64) -> Option<view Vec<kit.Json>> {
+    if math.member(v, key) is .Some(m) && m is .Arr(xs) && !xs.is_empty() && xs.len() <= limit { return .Some(xs) }
+    .None
+}
+
+priv fn criterion(v: kit.Json) -> Criterion fails { kit.Fail } {
+    let weight = math.num_of(v, "weight")
+    let min = math.num_of(v, "min")
+    let max = math.num_of(v, "max")
+    let direction = math.str_of(v, "direction")
+    let name = name_of(v)
+    if name is .Some(n) && weight >= 0.0 && weight <= 1e6 && min.abs() <= 1e12 && max.abs() <= 1e12 && max > min
+        && (direction == "higher" || direction == "lower") {
+        return Criterion { name: n.clone(), weight, min, max, lower: direction == "lower" }
+    }
+    fail math.refuse("Each criterion needs name, non-negative weight, increasing min/max and higher/lower direction.")
+}
+
+/// A failure that names what it is about.
+priv fn named(before: str, name: str) -> kit.Fail {
+    let msg = before.clone()
+    kit.put(mut msg, name)
+    kit.put(mut msg, ".")
+    math.refuse(msg)
+}
+
+/// The candidate's parts in criterion order.
+priv fn score(all: Vec<Criterion>, scores: kit.JsonObj, who: str, f: math.Ask) -> Vec<Part> fails { kit.Fail } {
+    let parts: Vec<Part> = []
+    for n in 0..all.len() {
+        let c: view Criterion = all[n]
+        let raw: f64 = std.f64.NAN
+        let absent = true
+        if scores.get(c.name) is .Some(v) {
+            absent = v is .Null
+            if v is .Num(x) { raw = x }
+        }
+        if absent {
+            if f.is("missing", "Error") { fail named("Missing ${c.name} score for ", who) }
+            if !f.is("missing", "Exclude criterion") {
+                parts.push(Part { criterion: n, raw, normalized: 0.0, clamped: false })
+            }
+            continue
+        }
+        if !(raw.abs() <= 1e12) { fail math.refuse("Scores must be finite numbers within ±10^12.") }
+        let clamped = raw < c.min || raw > c.max
+        if clamped && f.is("bounds", "Error") { fail named("Score outside the range for ", c.name) }
+        let part = (math.most(c.min, math.least(c.max, raw)) - c.min) / (c.max - c.min)
+        parts.push(Part { criterion: n, raw, normalized: if c.lower { 1.0 - part } else { part }, clamped })
+    }
+    parts
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let data = kit.strict_json(i.get("input"))?
+    let f = math.ask(i)
+    let all: Vec<Criterion> = []
+    let rows: Vec<Row> = []
+    let (.Some(criteria), .Some(candidates)) = (list(data, "criteria", 50), list(data, "candidates", 200)) else {
+        fail math.refuse("Provide criteria (1–50) and candidates (1–200) arrays.")
+    }
+    let unique = true
+    let positive = false
+    for v in criteria {
+        let c = criterion(v)?
+        for d in all { if d.name == c.name { unique = false } }
+        if c.weight > 0.0 { positive = true }
+        all.push(move c)
+    }
+    if !unique || !positive { fail math.refuse("Criterion names must be unique and at least one weight positive.") }
+    for v in candidates {
+        let name = name_of(v) ?? ""
+        for r in rows { if r.name == name { name = "" } }
+        let scores = math.member(v, "scores")
+        if !name.is_empty() && scores is .Some(s) && s is .Obj(o) {
+            for p in o.items {
+                let known = false
+                for c in all { if c.name == p.0 { known = true } }
+                if !known { fail named("Unknown score criterion for ", name) }
+            }
+            let parts = score(all, o, name, f)?
+            let weight: f64 = 0.0
+            for p in parts { weight += all[p.criterion].weight }
+            if weight == 0.0 { fail named("No positive-weight scores remain for ", name) }
+            let total: f64 = 0.0
+            for p in parts { total += p.normalized * all[p.criterion].weight / weight * 100.0 }
+            rows.push(Row { name: move name, score: total, weight, parts: move parts })
+        } else {
+            fail math.refuse("Candidates need unique names and score objects.")
+        }
+    }
+    // Highest score first; equal scores keep their order.
+    let order: Vec<u64> = []
+    for n in 0..rows.len() {
+        order.push(n)
+        let at = n
+        while at > 0 && rows[order[at - 1]].score < rows[n].score { order[at] = order[at - 1]; at -= 1 }
+        order[at] = n
+    }
+    let o = math.object()
+    o.int("criteriaCount", all.len().to_i64())
+    o.int("candidateCount", rows.len().to_i64())
+    o.field("missingPolicy", f, "missing")
+    o.array("rankings")
+    let rank: i64 = 0
+    let last: f64 = std.f64.NAN
+    for n in 0..order.len() {
+        let r: view Row = rows[order[n]]
+        if r.score != last { rank = n.to_i64() + 1 }
+        last = r.score
+        o.object("")
+        o.int("rank", rank)
+        o.str("name", r.name)
+        o.num("scorePercent", r.score)
+        o.num("includedWeight", r.weight)
+        o.int("excludedCriteria", (all.len() - r.parts.len()).to_i64())
+        if f.is("details", "Include contributions") {
+            o.array("contributions")
+            for p in r.parts {
+                let c: view Criterion = all[p.criterion]
+                o.object("")
+                o.str("criterion", c.name)
+                o.num("weight", c.weight)
+                o.num("raw", p.raw)
+                o.num("normalized", p.normalized)
+                o.bool("clamped", p.clamped)
+                o.num("weightedPoints", p.normalized * c.weight / r.weight * 100.0)
+                o.end_object()
+            }
+            o.end_array()
+        }
+        o.end_object()
+    }
+    o.end_array()
+    math.result(o.done())?
+}

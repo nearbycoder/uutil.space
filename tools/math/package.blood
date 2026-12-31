@@ -1,0 +1,9 @@
+/// Calculators, unit and color converters, and CSS generators.
+Package {
+    name: "math"
+    src: "."
+    caps: []
+    test_caps: [.Fs, .Stdio]
+    deps: [Dep { name: "kit" }]
+    test_deps: [Dep { name: "golden", caps: [.Fs] }]
+}

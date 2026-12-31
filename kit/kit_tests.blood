@@ -10,6 +10,11 @@ test "numbers print like JavaScript" {
         (1.7976931348623157e308, "1.7976931348623157e+308"), (5e-324, "5e-324"),
     ]
     for i in 0..cases.len() { assert num(cases[i].0) == cases[i].1 }
+    // Halfway between two answers of the same length: the even digit wins.
+    assert num(2197399532967621.25) == "2197399532967621.2"
+    assert num(1919490749383748.25) == "1919490749383748.2"
+    assert num(150673815658192.625) == "150673815658192.62"
+    assert num(1133333333333333.75) == "1133333333333333.8"
 }
 
 test "a tie between two shortest digits takes the even one" {

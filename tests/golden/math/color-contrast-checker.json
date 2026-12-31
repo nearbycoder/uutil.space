@@ -1,0 +1,14 @@
+{"id":"color-contrast-checker","cases":[
+{"action":0,"values":{},"out":["AA normal: Fail\nAAA normal: Fail\nAA large: Pass"]},
+{"action":0,"values":{"fg":"#000","bg":"#fff"},"out":["AA normal: Pass\nAAA normal: Pass\nAA large: Pass"]},
+{"action":0,"values":{"fg":"#aaa"},"out":["AA normal: Fail\nAAA normal: Fail\nAA large: Fail"]},
+{"action":0,"values":{"fg":"rgba(0,0,0,.5)","bg":"white"},"error":"Use opaque colors to calculate a reliable contrast ratio."},
+{"action":0,"values":{"fg":"white","bg":"transparent"},"error":"Use opaque colors to calculate a reliable contrast ratio."},
+{"action":0,"values":{"fg":"nope"},"error":true},
+{"action":0,"values":{"fg":""},"error":true},
+{"action":0,"values":{"bg":"#777"},"out":["AA normal: Fail\nAAA normal: Fail\nAA large: Fail"]},
+{"action":0,"values":{"fg":"hsl(210 80% 60%)","bg":"navy"},"out":["AA normal: Pass\nAAA normal: Fail\nAA large: Pass"]},
+{"action":0,"values":{"fg":"#767676"},"out":["AA normal: Pass\nAAA normal: Fail\nAA large: Pass"]},
+{"action":0,"values":{"fg":"gold","bg":"rgb(250,250,210)"},"out":["AA normal: Fail\nAAA normal: Fail\nAA large: Fail"]},
+{"action":0,"values":{"fg":"hwb(0 0% 0%)","bg":"#000000"},"out":["AA normal: Pass\nAAA normal: Fail\nAA large: Pass"]}
+]}

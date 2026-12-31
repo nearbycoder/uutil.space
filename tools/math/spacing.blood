@@ -1,0 +1,55 @@
+namespace math.spacing
+
+pub fn spec() -> kit.Spec {
+    math.form("spacing-scale.css", """
+        -base|Base spacing (pixels)|4
+        =scale|Scale type|Linear|Linear|Modular
+        -ratio|Modular ratio|1.5|Used only for modular scales.
+        -steps|Non-zero steps|8
+        =unit|Output units|rem|rem|px
+        -root|Root font size (pixels)|16
+        -prefix|CSS variable prefix|space
+        =format|Output format|CSS|CSS|JSON tokens
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
+    let steps = f.whole("steps", 1, 32)
+    let base = f.within("base", 0.25, 64.0, "Base spacing must be between 0.25 and 64 pixels.")
+    let root = f.within("root", 8.0, 64.0, "Root font size must be between 8 and 64 pixels.")
+    let modular = f.is("scale", "Modular")
+    let ratio: f64 = if modular {
+        f.within("ratio", 1.05, 3.0, "Modular ratio must be between 1.05 and 3.")
+    } else { 1.0 }
+    let prefix = i.get("prefix")
+    let good = !prefix.is_empty() && prefix.len() <= 40
+    for k in 0..prefix.len() {
+        let d = math.digit(prefix.byte(k))
+        if (d > 35 || (d < 10 && k == 0)) && !(prefix.byte(k) == '-' && k > 0) { good = false }
+    }
+    f.expect(good, "Use a prefix starting with a letter, followed by letters, digits or hyphens (up to 40 characters).")
+    f.check()?
+    let rem = f.is("unit", "rem")
+    let json = f.is("format", "JSON tokens")
+    let o = math.array_text()
+    let css = ":root {"
+    for n in 0..steps + 1 {
+        let px = if n == 0 { 0.0 } else if modular { base * math.power(ratio, n - 1) } else { base * n.to_f64() }
+        if px > 10_000.0 { fail math.refuse("Scale exceeds 10,000 pixels. Reduce steps or ratio.") }
+        let name = "--"
+        kit.put(mut name, prefix)
+        kit.put(mut name, math.fill("-#", [n.to_f64()]))
+        let value = kit.num(math.round(if rem { px / root } else { px }, 4))
+        kit.put(mut value, if rem { "rem" } else { "px" })
+        for part in ["\n  ", name.clone(), ": ", value.clone(), ";"] { kit.put(mut css, part) }
+        o.object("")
+        o.str("name", name)
+        o.str("value", value)
+        o.num("pixels", math.round(px, 4))
+        o.end_object()
+    }
+    kit.put(mut css, "\n}")
+    if json { css = o.done_array() }
+    math.result(move css)?
+}

@@ -1,0 +1,59 @@
+/// Reading parsed JSON input.
+namespace math
+
+pub fn member(v: kit.Json, key: str) -> Option<view kit.Json> {
+    match v {
+        .Obj(o) => match o.find(key) { .Some(i) => .Some(o.items[i].1), .None => .None },
+        _ => .None,
+    }
+}
+
+/// The number, or NaN when there is none.
+pub fn as_num(v: kit.Json) -> f64 {
+    match v {
+        .Num(x) => x,
+        _ => std.f64.NAN,
+    }
+}
+
+/// A numeric member, or NaN.
+pub fn num_of(v: kit.Json, key: str) -> f64 {
+    match member(v, key) {
+        .Some(m) => as_num(m),
+        .None => std.f64.NAN,
+    }
+}
+
+/// A text member, or `""`.
+pub fn str_of(v: kit.Json, key: str) -> str {
+    if member(v, key) is .Some(m) && m is .Str(s) { return s.clone() }
+    ""
+}
+
+/// The generated tools' JSON array field.
+pub fn array(text: str, limit: u64) -> Vec<kit.Json> fails { kit.Fail } {
+    let v = kit.strict_json(text)?
+    match move v {
+        .Arr(xs) if xs.len() <= limit => return move xs,
+        _ => {},
+    }
+    fail refuse(fill("Enter a JSON array with at most # items.", [limit.to_f64()]))
+}
+
+/// A CSS class name without the dot.
+pub fn class_name(s: str) fails { kit.Fail } {
+    let ok = !s.is_empty() && s.len() <= 80
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let d = digit(c)
+        if c != '_' && (d > 35 || (d < 10 && i == 0)) && !(c == '-' && i > 0) { ok = false }
+    }
+    if !ok { fail refuse("Enter a valid simple CSS class name (without the dot).") }
+}
+
+/// A `#` color whose digit count is allowed by the 9-bit mask `sizes`.
+pub fn is_hex(s: str, sizes: u32) -> bool {
+    if s.is_empty() || s.len() > 9 || s.byte(0) != '#' || (sizes >> (s.len() - 1).to_u32()) & 1 == 0 { return false }
+    for i in 1..s.len() { if digit(s.byte(i)) > 15 { return false } }
+    true
+}

@@ -1,0 +1,22 @@
+{"id":"matrix-calculator","cases":[
+{"action":0,"values":{},"out":["[\n  [\n    19,\n    22\n  ],\n  [\n    43,\n    50\n  ]\n]"]},
+{"action":0,"values":{"operation":"Add"},"out":["[\n  [\n    6,\n    8\n  ],\n  [\n    10,\n    12\n  ]\n]"]},
+{"action":0,"values":{"operation":"Subtract"},"out":["[\n  [\n    -4,\n    -4\n  ],\n  [\n    -4,\n    -4\n  ]\n]"]},
+{"action":0,"values":{"operation":"Transpose A"},"out":["[\n  [\n    1,\n    3\n  ],\n  [\n    2,\n    4\n  ]\n]"]},
+{"action":0,"values":{"input":"[[1,2,3],[4,5,6]]","other":"[[1],[2],[3]]"},"out":["[\n  [\n    14\n  ],\n  [\n    32\n  ]\n]"]},
+{"action":0,"values":{"input":"[[1,2,3]]","other":"","operation":"Transpose A"},"out":["[\n  [\n    1\n  ],\n  [\n    2\n  ],\n  [\n    3\n  ]\n]"]},
+{"action":0,"values":{"input":"[[1],[2,3]]"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"other":"[[1]]"},"error":"A's column count must equal B's row count."},
+{"action":0,"values":{"other":"[[1]]","operation":"Add"},"error":"Matrices must have equal shapes."},
+{"action":0,"values":{"other":""},"error":true},
+{"action":0,"values":{"input":"[]"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"input":"[[]]"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"input":"5"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"input":"[[1,\"2\"]]"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"input":"[[1e51]]","operation":"Transpose A"},"error":"Use strings for integers outside JavaScript's safe range."},
+{"action":0,"values":{"input":"[[1e50,-1e50],[0.1,0.2]]","other":"[[1e50,3],[1e50,0.3]]"},"error":"Use strings for integers outside JavaScript's safe range."},
+{"action":0,"values":{"input":"[[0.1,-0]]","other":"[[0.2,0]]","operation":"Add"},"out":["[\n  [\n    0.30000000000000004,\n    0\n  ]\n]"]},
+{"action":0,"values":{"input":"[[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1],[1]]","operation":"Transpose A"},"error":"Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50."},
+{"action":0,"values":{"input":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"},"error":"JSON nesting exceeds 80 levels."},
+{"action":0,"values":{"input":"[[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7]]","other":"[[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1],[0.1]]"},"out":["[\n  [\n    13.999999999999995\n  ]\n]"]}
+]}

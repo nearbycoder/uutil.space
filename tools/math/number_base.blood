@@ -1,0 +1,73 @@
+namespace math.number_base
+
+pub fn spec() -> kit.Spec {
+    let s = math.page("Convert", "output.txt", """
+        +value|Number value|101101
+        %base|Source base|2
+        """)
+    s.fields[0].title = "Value"
+    s.fields[1].title = "Base (2-36)"
+    s
+}
+
+/// `Number.parseInt(text, 10)`, or 0 when there is no number or it is far out of range.
+priv fn leading_int(text: str) -> u32 {
+    let t = math.trim(text)
+    let n: u32 = 0
+    for i in (if t.starts_with("+") { 1u64 } else { 0u64 })..t.len() {
+        let d = math.digit(t.byte(i))
+        if d > 9 { break }
+        if n < 1000 { n = n * 10 + d }
+    }
+    n
+}
+
+/// `text.toUpperCase()` for the ASCII and Latin-1 letters; the full Unicode tables take 22 KB.
+priv fn upper(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    let lead: u8 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let latin = lead == 0xC3 && c >= 0xA0 && c <= 0xBE && c != 0xB7
+        if lead == 0xC3 && c == 0x9F {
+            // A sharp s becomes two letters.
+            out.truncate(out.len() - 1)
+            out.push_byte('S')
+            out.push_byte('S')
+        } else { out.push_byte(if latin || (c >= 'a' && c <= 'z') { c - 32 } else { c }) }
+        lead = c
+    }
+    out.to_str() ?? ""
+}
+
+/// Longest number accepted: conversion time grows with the square of the length.
+const LIMIT: u64 = 100_000
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let base = leading_int(i.get("base"))
+    if base < 2 || base > 36 { fail math.refuse("Base must be an integer from 2 to 36.") }
+    let s = upper(math.trim(i.get("value")))
+    if s.is_empty() { fail math.refuse("Value is required.") }
+    let from: u64 = if s.starts_with("-") || s.starts_with("+") { 1 } else { 0 }
+    if s.len() == from { fail math.refuse("Value must contain at least one digit.") }
+    let at = from
+    while at < s.len() {
+        if math.digit(s.byte(at)) >= base {
+            let end = at + 1
+            while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+            let msg = "Invalid digit '"
+            kit.put(mut msg, s[at..end])
+            kit.put(mut msg, math.fill("' for base #.", [base.to_f64()]))
+            fail math.refuse(msg)
+        }
+        at += 1
+    }
+    if s.len() > LIMIT { fail math.refuse("Keep the number below 100,000 digits.") }
+    let n = math.Int.read(s[from..s.len()], base, s.starts_with("-"))
+    let o = math.object()
+    o.str("binary", n.text(2))
+    o.str("octal", n.text(8))
+    o.str("decimal", n.text(10))
+    o.str("hexadecimal", upper(n.text(16)))
+    kit.text(o.done())
+}

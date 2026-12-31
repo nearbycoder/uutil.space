@@ -1,0 +1,95 @@
+namespace math.contrast
+
+pub fn spec() -> kit.Spec {
+    let s = math.page("Check contrast", "output.txt", """
+        +fg|Foreground color|#777777
+        +bg|Background color|#ffffff
+        """)
+    s.live = true
+    for f in mut s.fields { f.kind = .Color }
+    s
+}
+
+/// `x ** 2.4` for `0 < x <= 1`: the square times its own fifth root, found by Newton's method.
+priv fn gamma(x: f64) -> f64 {
+    let square = x * x
+    let root: f64 = 1.0
+    for _k in 0..40 {
+        let fourth = root * root * root * root
+        let next = root - (root * fourth - square) / (5.0 * fourth)
+        if next >= root { break }
+        root = next
+    }
+    square * root
+}
+
+/// WCAG relative luminance.
+priv fn luminance(c: math.Color) -> f64 {
+    let t = math.rgb_of(c)
+    let sum: f64 = 0.0
+    let parts: [(f64, f64); 3] = [(t.a, 0.2126), (t.b, 0.7152), (t.c, 0.0722)]
+    for p in parts {
+        let v = p.0 / 255.0
+        sum += p.1 * (if v <= 0.04045 { v / 12.92 } else { gamma((v + 0.055) / 1.055) })
+    }
+    sum
+}
+
+priv fn ratio(a: math.Color, b: math.Color) -> f64 {
+    let x = luminance(a) + 0.05
+    let y = luminance(b) + 0.05
+    if x > y { x / y } else { y / x }
+}
+
+/// The closest lightness of `fg` that reaches `target`, as a hex color, or `""`.
+priv fn nearest(fg: math.Color, bg: math.Color, target: f64) -> str {
+    let hsl = math.hsl_of(fg)
+    let best: f64 = 1000.0
+    let found = ""
+    for k in 0..101 {
+        let x = math.Color { hsl: true, a: hsl.a, b: hsl.b, c: k.to_f64() }
+        let away = (k.to_f64() - hsl.c).abs()
+        if away < best && ratio(x, bg) >= target {
+            best = away
+            found = math.hex_of(x)
+        }
+    }
+    found
+}
+
+priv fn show(x: f64) -> str {
+    let s = kit.fixed(x, 2)
+    kit.put(mut s, ":1")
+    s
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let fg = math.color(i.get("fg"))?
+    let bg = math.color(i.get("bg"))?
+    if fg.alpha != 1.0 || bg.alpha != 1.0 { fail math.refuse("Use opaque colors to calculate a reliable contrast ratio.") }
+    let r = ratio(fg, bg)
+    let text = ""
+    let levels: [(str, f64); 3] = [("AA normal: ", 4.5), ("\nAAA normal: ", 7.0), ("\nAA large: ", 3.0)]
+    for t in levels {
+        kit.put(mut text, t.0)
+        kit.put(mut text, if r >= t.1 { "Pass" } else { "Fail" })
+    }
+    // Hex colors hold no characters that need escaping.
+    let sample = "<div class=\"block sample\" style=\"color:${math.hex_of(fg)};background:${math.hex_of(bg)}\"><p><b>Readable by design.</b></p><p>A sample of normal-sized text.</p></div>"
+    let buttons = "<h3>Accessible foreground alternatives</h3><p class=actions>"
+    let last = ""
+    for target in [4.5f64, 7.0] {
+        let hex = nearest(fg, bg, target)
+        if hex.is_empty() || hex == last { continue }
+        kit.put(mut buttons, "<button type=button data-do=set data-field=fg data-value=\"$hex\">$hex · ${show(ratio(math.color(hex)?, bg))}</button>")
+        last = move hex
+    }
+    kit.put(mut buttons, "</p>")
+    kit.blocks([
+        .Metrics([("Contrast ratio", show(r))]),
+        .Markup(move sample),
+        .Text { text: move text },
+        .Markup(move buttons),
+        .Note { text: "WCAG AA: 4.5:1 normal text, 3:1 large text. AAA: 7:1 normal text." },
+    ])
+}

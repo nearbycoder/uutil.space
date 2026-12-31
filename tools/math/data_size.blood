@@ -1,0 +1,53 @@
+namespace math
+
+/// Bytes in one `B`, `KB` … `TB` (powers of 1,000) or `KiB` … `TiB` (powers of 1,024).
+pub fn unit_bytes(unit: str) -> f64 {
+    let step: i64 = 0
+    for prefix in ["K", "M", "G", "T"] {
+        step += 1
+        if unit.starts_with(prefix) { break }
+    }
+    if unit == "B" { return 1.0 }
+    power(if unit.len() == 3 { 1024.0 } else { 1000.0 }, step)
+}
+
+namespace math.data_size
+
+pub fn spec() -> kit.Spec {
+    let s = math.page("Convert Size", "output.txt", """
+        #value|Data size value|1
+        =unit|Data size source unit|MiB|B|KB|MB|GB|TB|KiB|MiB|GiB|TiB
+        """)
+    s.fields[0].title = "Value"
+    s.fields[1].title = "Source unit"
+    s
+}
+
+/// `Number(x.toPrecision(12))` for `x >= 0`.
+priv fn precise(x: f64) -> f64 {
+    if x == 0.0 || x > std.f64.MAX { return x }
+    let (_digits, point) = kit.shortest(x)
+    if point <= 12 { return math.round(x, (12 - point).to_u64()) }
+    // 13 decimals show every bit of a number this large, so the cut digit decides the rounding.
+    let all = kit.fixed(x, 13)
+    let n = kit.read_num(all[0..12])
+    if all.byte(12) >= '5' { n += 1.0 }
+    kit.read_num(math.fill("#e#", [n, all.len().to_f64() - 26.0]))
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let unit = i.get("unit")
+    let x = math.number(i.get("value"))
+    if !(x >= 0.0 && x <= std.f64.MAX) { fail math.refuse("Data size must be a finite, non-negative number.") }
+    let bytes = x * math.unit_bytes(unit)
+    let o = math.object()
+    let input = i.get("value")
+    kit.put(mut input, " ")
+    kit.put(mut input, unit)
+    o.str("input", input)
+    o.num("bytes", bytes)
+    o.object("conversions")
+    for u in math.cut("B KB MB GB TB KiB MiB GiB TiB", ' ') { o.num(u, precise(bytes / math.unit_bytes(u))) }
+    o.end_object()
+    kit.text(o.done())
+}

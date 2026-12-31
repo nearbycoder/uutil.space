@@ -1,0 +1,104 @@
+namespace math.fraction
+
+pub fn spec() -> kit.Spec {
+    math.form("fraction-result.json", """
+        -input|First fraction or decimal|1/3
+        -other?|Second fraction or decimal|1/6
+        =operation|Operation|Add|Add|Subtract|Multiply|Divide|Compare|Simplify first
+        -places|Decimal preview places|12
+        =rounding|Decimal preview rounding|Half away from zero|Half away from zero|Truncate
+        """)
+}
+
+priv struct Fraction { n: math.Int, d: math.Int }
+
+/// Lowest terms with a positive denominator.
+priv fn reduce(n: math.Int, d: math.Int) -> Fraction fails { kit.Fail } {
+    if d.is_zero() { fail math.refuse("A denominator or divisor cannot be zero.") }
+    let a = n.clone()
+    let b = d.clone()
+    a.neg = false
+    b.neg = false
+    while !b.is_zero() {
+        let (_q, r) = a.divide(b)
+        a = move b
+        b = move r
+    }
+    a.neg = d.neg
+    let (top, _r) = n.divide(a)
+    let (bottom, _s) = d.divide(a)
+    Fraction { n: move top, d: move bottom }
+}
+
+priv fn part(text: str) -> math.Int fails { kit.Fail } {
+    let s = math.trim(text)
+    // A whole number has no point, not even at its end.
+    if !s.ends_with(".") && math.plain(s, 100, 0) is .Some(p) { return math.Int.read(p.digits, 10, p.neg) }
+    fail math.refuse("Use numerator/denominator with integer components up to 100 digits.")
+}
+
+priv fn read(s: str) -> Fraction fails { kit.Fail } {
+    if kit.js_len(s) > 200 { fail math.refuse("Keep each fraction below 200 characters.") }
+    let parts = math.cut(s, '/')
+    if parts.len() > 1 {
+        let n = part(parts[0])?
+        let d = part(parts[1])?
+        if parts.len() > 2 { let _ = part("")? }
+        return reduce(n, d)?
+    }
+    let .Some(p) = math.plain(s, 100, 50) else {
+        fail math.refuse("Use a fraction, integer or decimal with up to 50 fractional digits.")
+    }
+    reduce(math.Int.read(p.digits, 10, p.neg), math.Int.pow10(p.places))?
+}
+
+priv fn show(n: math.Int, d: math.Int) -> str {
+    let out = n.text(10)
+    kit.put(mut out, "/")
+    kit.put(mut out, d.text(10))
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let op = i.get("operation")
+    let g = math.ask(i)
+    let a = read(g.trimmed("input"))?
+    let b = read(if op == "Simplify first" { "0" } else { g.trimmed("other") })?
+    let places = g.whole("places", 0, 100).to_u64()
+    g.check()?
+    let o = math.object()
+    if op == "Compare" {
+        o.compare(a.n.times(b.d).sum(b.n.times(a.d), true))
+        o.str("first", show(a.n, a.d))
+        o.str("second", show(b.n, b.d))
+        return math.result(o.done())?
+    }
+    let f = match op {
+        "Add" | "Subtract" => reduce(a.n.times(b.d).sum(b.n.times(a.d), op == "Subtract"), a.d.times(b.d))?,
+        "Multiply" => reduce(a.n.times(b.n), a.d.times(b.d))?,
+        "Divide" => reduce(a.n.times(b.d), a.d.times(b.n))?,
+        _ => move a,
+    }
+    let size = f.n.clone()
+    size.neg = false
+    let (preview, left) = size.times(math.Int.pow10(places)).divide(f.d)
+    if g.is("rounding", "Half away from zero") && !left.times(math.Int.from(2)).sum(f.d, true).neg {
+        preview = preview.sum(math.Int.from(1), false)
+    }
+    // A preview that rounds to zero has no sign.
+    preview.neg = f.n.neg && !preview.is_zero()
+    let (whole, rest) = size.divide(f.d)
+    let mixed = if f.n.neg { "-" } else { "" }
+    if !whole.is_zero() || rest.is_zero() { kit.put(mut mixed, whole.text(10)) }
+    if !whole.is_zero() && !rest.is_zero() { kit.put(mut mixed, " ") }
+    if !rest.is_zero() { kit.put(mut mixed, show(rest, f.d)) }
+    o.str("fraction", show(f.n, f.d))
+    o.big("numerator", f.n, 10)
+    o.big("denominator", f.d, 10)
+    o.str("mixedNumber", mixed)
+    o.str("decimalPreview", math.point(preview.text(10), places))
+    o.int("decimalPlaces", places.to_i64())
+    o.bool("decimalExact", left.is_zero())
+    o.field("rounding", g, "rounding")
+    math.result(o.done())?
+}

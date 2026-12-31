@@ -1,0 +1,80 @@
+namespace math.sequence
+
+pub fn spec() -> kit.Spec {
+    math.form("number-sequence.txt", """
+        -input|Starting value|0
+        -change|Step (arithmetic) or ratio (geometric)|0.1
+        =mode|Sequence type|Arithmetic|Arithmetic|Geometric
+        -count|Number of values|6
+        =output|Output format|JSON strings|JSON strings|One per line|Comma separated
+        """)
+}
+
+/// `n / 10^scale`, without trailing zeros in the fraction.
+priv struct Decimal { n: math.Int, scale: u64 }
+
+priv fn tidy(mut d: Decimal) {
+    while d.scale > 0 {
+        let q = d.n.clone()
+        if q.shrink(10) != 0 { return }
+        d.n = move q
+        d.scale -= 1
+    }
+}
+
+priv fn read(s: str) -> Decimal fails { kit.Fail } {
+    let got = math.plain(s, 64, 12)
+    if got is .Some(p) && s.len() <= 64 {
+        let d = Decimal { n: math.Int.read(p.digits, 10, p.neg), scale: p.places }
+        tidy(mut d)
+        return d
+    }
+    fail math.refuse("Use decimal input up to 64 characters and 12 fractional digits; no exponent notation.")
+}
+
+priv fn show(d: Decimal) -> str fails { kit.Fail } {
+    let digits = d.n.text(10)
+    let size = digits.len() - (if d.n.neg { 1 } else { 0 })
+    if d.scale > 2000 || size > 2000 { fail math.refuse("A sequence value exceeds 2,000 digits or decimal places.") }
+    math.point(digits, d.scale)
+}
+
+/// Rewrites `d` with `scale` decimal places.
+priv fn widen(d: Decimal, scale: u64) -> math.Int {
+    let n = d.n.clone()
+    for _i in d.scale..scale { n.scale(10, 0) }
+    n
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
+    let now = read(f.trimmed("input"))?
+    let change = read(f.trimmed("change"))?
+    let count = f.whole("count", 1, 1000)
+    f.check()?
+    let geometric = f.is("mode", "Geometric")
+    let json = f.is("output", "JSON strings")
+    let gap = if f.is("output", "One per line") { "\n" } else { ", " }
+    let o = math.array_text()
+    let list = ""
+    let size: u64 = 0
+    for k in 0..count {
+        let value = show(now)?
+        size += value.len()
+        if size > 1_000_000 { fail math.refuse("Sequence exceeds 1 MB.") }
+        if json { o.str("", value) } else {
+            if k > 0 { kit.put(mut list, gap) }
+            kit.put(mut list, value)
+        }
+        if k == count - 1 { break }
+        if geometric {
+            now = Decimal { n: now.n.times(change.n), scale: now.scale + change.scale }
+        } else {
+            let scale = if now.scale > change.scale { now.scale } else { change.scale }
+            now = Decimal { n: widen(now, scale).sum(widen(change, scale), false), scale }
+        }
+        tidy(mut now)
+    }
+    if json { list = o.done_array() }
+    math.result(move list)?
+}

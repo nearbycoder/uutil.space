@@ -1,0 +1,18 @@
+{"id":"chmod-calculator","cases":[
+{"action":0,"values":{},"out":["{\n  \"octal\": \"754\",\n  \"symbolic\": \"rwxr-xr--\",\n  \"owner\": \"rwx\",\n  \"group\": \"r-x\",\n  \"others\": \"r--\"\n}"]},
+{"action":0,"values":{"mode":"rw-r-----"},"out":["{\n  \"octal\": \"640\",\n  \"symbolic\": \"rw-r-----\",\n  \"owner\": \"rw-\",\n  \"group\": \"r--\",\n  \"others\": \"---\"\n}"]},
+{"action":0,"values":{"mode":"1755"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"000"},"out":["{\n  \"octal\": \"000\",\n  \"symbolic\": \"---------\",\n  \"owner\": \"---\",\n  \"group\": \"---\",\n  \"others\": \"---\"\n}"]},
+{"action":0,"values":{"mode":" 777\r\n"},"out":["{\n  \"octal\": \"777\",\n  \"symbolic\": \"rwxrwxrwx\",\n  \"owner\": \"rwx\",\n  \"group\": \"rwx\",\n  \"others\": \"rwx\"\n}"]},
+{"action":0,"values":{"mode":"rwxrwxrwx"},"out":["{\n  \"octal\": \"777\",\n  \"symbolic\": \"rwxrwxrwx\",\n  \"owner\": \"rwx\",\n  \"group\": \"rwx\",\n  \"others\": \"rwx\"\n}"]},
+{"action":0,"values":{"mode":"---------"},"out":["{\n  \"octal\": \"000\",\n  \"symbolic\": \"---------\",\n  \"owner\": \"---\",\n  \"group\": \"---\",\n  \"others\": \"---\"\n}"]},
+{"action":0,"values":{"mode":""},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"758"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"rwsr-xr-x"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"rwxr-xr-"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"٧٥٤"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"xwrxwrxwr"},"error":"Enter a three-digit octal mode or a nine-character symbolic mode."},
+{"action":0,"values":{"mode":"600"},"out":["{\n  \"octal\": \"600\",\n  \"symbolic\": \"rw-------\",\n  \"owner\": \"rw-\",\n  \"group\": \"---\",\n  \"others\": \"---\"\n}"]},
+{"action":0,"values":{"mode":"644"},"out":["{\n  \"octal\": \"644\",\n  \"symbolic\": \"rw-r--r--\",\n  \"owner\": \"rw-\",\n  \"group\": \"r--\",\n  \"others\": \"r--\"\n}"]},
+{"action":0,"values":{"mode":"755"},"out":["{\n  \"octal\": \"755\",\n  \"symbolic\": \"rwxr-xr-x\",\n  \"owner\": \"rwx\",\n  \"group\": \"r-x\",\n  \"others\": \"r-x\"\n}"]}
+]}

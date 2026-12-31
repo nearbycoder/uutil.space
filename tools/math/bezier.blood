@@ -1,0 +1,100 @@
+namespace math.bezier
+
+pub fn spec() -> kit.Spec {
+    math.form("bezier-samples.json", """
+        *input|Custom control points (x1, y1, x2, y2)|0.25, 0.1, 0.25, 1
+        =preset|Curve|Custom|Custom|Ease|Ease in|Ease out|Ease in out|Linear
+        -duration|Duration (ms)|300
+        -intervals|Sample intervals|10
+        -from|Starting value|0
+        -to|Ending value|100
+        """)
+}
+
+const PRESETS: str = "Ease:0.25,0.1,0.25,1|Ease in:0.42,0,1,1|Ease out:0,0,0.58,1|Ease in out:0.42,0,0.58,1|Linear:0,0,1,1"
+
+const RULE: str = "Enter finite values within the documented bounds."
+
+/// Text inside `cubic-bezier(...)` on one line, or the text itself.
+priv fn inner(s: str) -> str {
+    let head = "cubic-bezier("
+    let low = math.lower(s)
+    if low.starts_with(head) && low.ends_with(")") && math.cut(math.cut(s, '\n')[0], '\r')[0].len() == s.len() {
+        return s[head.len()..s.len() - 1].clone()
+    }
+    s.clone()
+}
+
+/// One coordinate of the curve at parameter `t`.
+priv fn curve(t: f64, a: f64, b: f64) -> f64 {
+    3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
+    let list = inner(f.trimmed("input"))
+    for p in math.cut(PRESETS, '|') {
+        let pair = math.cut(p, ':')
+        if f.is("preset", pair[0]) { list = pair[1].clone() }
+    }
+    let parts = math.cut(list, ',')
+    if parts.len() != 4 { fail math.refuse("Provide exactly four control points.") }
+    let p: Vec<f64> = []
+    let easing = "cubic-bezier("
+    for n in 0..4 {
+        let text = math.trim(parts[n])
+        let x = if text.is_empty() { std.f64.NAN } else { math.number(text) }
+        f.expect(if n % 2 == 0 { x >= 0.0 && x <= 1.0 } else { x.abs() <= 10.0 }, RULE)
+        if n > 0 { kit.put(mut easing, ", ") }
+        kit.push_num(mut easing, x)
+        p.push(x)
+    }
+    kit.put(mut easing, ")")
+    let duration = f.whole("duration", 1, 600_000)
+    let intervals = f.whole("intervals", 2, 200)
+    let from = f.within("from", -1e6, 1e6, RULE)
+    let to = f.within("to", -1e6, 1e6, RULE)
+    f.check()?
+    let least = std.f64.INFINITY
+    let most = std.f64.NEG_INFINITY
+    let rows = math.Out.nested(1)
+    rows.array("samples")
+    for n in 0..intervals + 1 {
+        let time = n.to_f64() / intervals.to_f64()
+        let y = time
+        if n != 0 && n != intervals {
+            // Bisection: find the parameter whose x is the elapsed time.
+            let low: f64 = 0.0
+            let high: f64 = 1.0
+            for _k in 0..48 {
+                let mid = (low + high) / 2.0
+                if curve(mid, p[0], p[2]) < time { low = mid } else { high = mid }
+            }
+            y = curve((low + high) / 2.0, p[1], p[3])
+        }
+        let shown = math.round(y, 6)
+        least = math.least(least, shown)
+        most = math.most(most, shown)
+        rows.object("")
+        rows.num("timeMs", math.round(time * duration.to_f64(), 6))
+        rows.num("inputProgress", math.round(time, 6))
+        rows.num("outputProgress", shown)
+        rows.num("value", math.round(from + (to - from) * y, 6))
+        rows.end_object()
+    }
+    rows.end_array()
+    let o = math.object()
+    o.str("easing", easing)
+    o.int("durationMs", duration)
+    let css = "transition-timing-function: "
+    kit.put(mut css, easing)
+    kit.put(mut css, math.fill(";\ntransition-duration: #ms;", [duration.to_f64()]))
+    o.str("css", css)
+    o.object("sampledOutputRange")
+    o.num("minimum", least)
+    o.num("maximum", most)
+    o.end_object()
+    o.bool("overshootDetectedInSamples", least < 0.0 || most > 1.0)
+    o.append(rows)
+    math.result(o.done())?
+}

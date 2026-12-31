@@ -1,0 +1,71 @@
+namespace math.transfer
+
+pub fn spec() -> kit.Spec {
+    math.form("transfer-plan.json", """
+        -input|Size per file|10
+        =sizeUnit|File size unit|MiB|B|KB|MB|GB|TB|KiB|MiB|GiB|TiB
+        -files|Equal-sized file count|4
+        -rate|Connection rate|100
+        =rateUnit|Rate unit|Mbps|bit/s|Kbps|Mbps|Gbps|MB/s|MiB/s
+        -overhead|Capacity lost to overhead (%)|10
+        -concurrency|Simultaneous transfers|2
+        =model|Bandwidth model|Shared total rate|Shared total rate|Rate per transfer
+        -setup|Setup delay per batch (seconds)|0.2
+        """)
+}
+
+/// Plain decimal text without a sign or exponent.
+priv fn amount(mut f: math.Ask, key: str, min: f64, max: f64) -> f64 {
+    let t = f.trimmed(key)
+    let n = kit.to_num(t) ?? -1.0
+    for i in 0..t.len() { if math.digit(t.byte(i)) > 9 && t.byte(i) != '.' { n = -1.0 } }
+    f.expect(n >= 0.0, "Enter a non-negative decimal number.")
+    f.expect(n >= min && n <= max, "Numeric input is outside the supported range.")
+    n
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
+    let each = amount(mut f, "input", 0.0, 1e12) * math.unit_bytes(i.get("sizeUnit"))
+    let files = f.whole("files", 1, 10_000)
+    let unit = i.get("rateUnit")
+    let rate = amount(mut f, "rate", 5e-324, 1e12) * match unit {
+        "bit/s" => 1.0,
+        "Kbps" => 1e3,
+        "Mbps" => 1e6,
+        "Gbps" => 1e9,
+        "MB/s" => 8e6,
+        _ => 8388608.0,
+    }
+    let usable = 1.0 - amount(mut f, "overhead", 0.0, 99.9) / 100.0
+    let asked = f.whole("concurrency", 1, 10_000)
+    let lanes = if asked < files { asked } else { files }
+    let delay = amount(mut f, "setup", 0.0, 86400.0)
+    let batches = (files + lanes - 1) / lanes
+    let bytes = each * files.to_f64()
+    let speed = rate / 8.0 * usable
+    let shared = f.is("model", "Shared total rate")
+    let payload = (if shared { bytes } else { batches.to_f64() * each }) / speed
+    let setup = batches.to_f64() * delay
+    let total = payload + setup
+    f.expect(total <= std.f64.MAX && bytes / usable <= std.f64.MAX, "The estimate exceeds the supported numeric range.")
+    f.check()?
+    let o = math.object()
+    o.int("files", files)
+    o.num("bytesPerFile", each)
+    o.num("totalPayloadBytes", bytes)
+    o.field("bandwidthModel", f, "model")
+    o.num("linkBitsPerSecond", rate)
+    o.num("peakPayloadBytesPerSecond", if shared { speed } else { speed * lanes.to_f64() })
+    o.int("concurrentTransfers", lanes)
+    o.int("batches", batches)
+    o.int("lastBatchFiles", files - (batches - 1) * lanes)
+    o.num("estimatedWireBytes", bytes / usable)
+    o.num("payloadSeconds", payload)
+    o.num("overheadSeconds", payload - payload * usable)
+    o.num("setupSeconds", setup)
+    o.num("totalSeconds", total)
+    o.num("totalMinutes", total / 60.0)
+    o.num("totalHours", total / 3600.0)
+    math.result(o.done())?
+}
