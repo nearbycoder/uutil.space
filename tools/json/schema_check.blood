@@ -70,7 +70,7 @@ pub fn Checker.matches(mut c: Checker, pattern: str, s: str) -> bool fails { kit
     json.regex.is_match(c.programs[at], s, mut c.budget)?
 }
 
-priv fn wrong(what: str) -> kit.Fail { kit.bad("The schema's \"$what\" keyword is not valid.") }
+priv fn wrong(what: str) -> kit.Fail { kit.bad(glue("The schema's \"", what, "\" keyword is not valid.")) }
 
 /// Checks `v`, or a missing property when there is none.
 priv fn check(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view kit.Json, base: str) fails { kit.Fail } {
@@ -322,11 +322,11 @@ priv fn depend(ids: Ids, mut c: Checker, x: view kit.Json, m: view kit.JsonObj, 
     }
     let mark = c.reserve()
     child(ids, mut c, .Some(x), rule, base, .Str(name.clone()))?
-    c.head(mark, "does not meet dependency required by $place")?
+    c.head(mark, glue("does not meet dependency required by ", place, ""))?
 }
 
 priv fn require(mut c: Checker, m: kit.JsonObj, name: str, place: str) fails { kit.Fail } {
-    if !m.has(name) { c.report("property $name not found, required by $place")? }
+    if !m.has(name) { c.report(glue(glue("property ", name, " not found, required by "), place, ""))? }
 }
 
 /// Appends a key the way the original spells paths in messages: `.a`, `[0]` or `["a b"]`.
@@ -351,14 +351,14 @@ priv fn push_place(mut out: str, key: str) {
     kit.put(mut out, "]")
 }
 
-priv fn bracketed(v: kit.Json) -> Option<str> { if id_of(v) is .Some(id) { .Some("<$id>") } else { .None } }
+priv fn bracketed(v: kit.Json) -> Option<str> { if id_of(v) is .Some(id) { .Some(glue("<", id, ">")) } else { .None } }
 
 /// How a message names one of several subschemas.
 priv fn name_of(v: view kit.Json, i: u64, brackets: bool) -> str {
-    if id_of(v) is .Some(id) { return if brackets { "<$id>" } else { id } }
+    if id_of(v) is .Some(id) { return if brackets { glue("<", id, ">") } else { id } }
     if v is .Obj(o) {
         if o.get("title") is .Some(t) && truthy(t) { return kit.json_text(t, "") }
-        if o.get("$$ref") is .Some(r) && truthy(r) { return "<${text_of(r)}>" }
+        if o.get("$$ref") is .Some(r) && truthy(r) { return glue("<", text_of(r), ">") }
     }
     "[subschema $i]"
 }
@@ -391,7 +391,7 @@ priv const LARGEST: f64 = 1.7976931348623157e308
 @inline(never)
 priv fn prohibit(ids: Ids, mut c: Checker, v: view kit.Json, rule: view kit.Json, base: str) fails { kit.Fail } {
     if is_type(ids, mut c, v, rule, base)? {
-        c.report("is of prohibited type ${id_of(rule) ?? text_of(rule)}")?
+        c.report(glue("is of prohibited type ", id_of(rule) ?? text_of(rule), ""))?
     }
 }
 
@@ -414,7 +414,7 @@ priv fn size(mut c: Checker, n: u64, key: str, arg: kit.Json, what: str) fails {
     let low = key.starts_with("min")
     let limit = number_of(arg)
     let ok = if low { n.to_f64() >= limit } else { n.to_f64() <= limit }
-    if !ok { c.report("does not meet ${if low { "minimum" } else { "maximum" }} $what of ${text_of(arg)}")? }
+    if !ok { c.report(glue(if low { "does not meet minimum " } else { "does not meet maximum " }, what, glue(" of ", text_of(arg), "")))? }
 }
 
 /// The keywords that look only at the value itself.
@@ -442,7 +442,7 @@ priv fn plain(mut c: Checker, v: view kit.Json, o: view kit.JsonObj, key: str, a
             if ok { return }
             let than = if low { "greater than" } else { "less than" }
             let how = if own { "strictly " } else { "" }
-            c.report("must be $how$than ${if strict { "" } else { "or equal to " }}${text_of(arg)}")?
+            c.report(glue(glue("must be ", how, than), if strict { " " } else { " or equal to " }, text_of(arg)))?
         },
         "multipleOf" | "divisibleBy" => {
             let .Num(n) = v else { return }
@@ -453,8 +453,8 @@ priv fn plain(mut c: Checker, v: view kit.Json, o: view kit.JsonObj, key: str, a
             let b = decimals(step)
             let scale = kit.read_num("1e${if a > b { a } else { b }}")
             if round(n * scale) % round(step * scale) == 0.0 { return }
-            let what = if key == "multipleOf" { "a multiple of (divisible by)" } else { "divisible by (multiple of)" }
-            c.report("is not $what ${kit.json_text(arg, "")}")?
+            let what = if key == "multipleOf" { "a multiple of (divisible by) " } else { "divisible by (multiple of) " }
+            c.report(glue("is not ", what, kit.json_text(arg, "")))?
         },
         "required" => {
             let .Obj(m) = v else { return }
@@ -462,20 +462,18 @@ priv fn plain(mut c: Checker, v: view kit.Json, o: view kit.JsonObj, key: str, a
             for i in 0..names.len() {
                 c.spend(1)?
                 let name = text_of(names[i])
-                if !m.has(name) { c.report("requires property ${kit.json_text(names[i], "")}")? }
+                if !m.has(name) { c.report(glue("requires property ", kit.json_text(names[i], ""), ""))? }
             }
         },
         "pattern" => {
             let .Str(s) = v else { return }
             let pattern = text_of(arg)
             if c.matches(pattern, s)? { return }
-            let message = "does not match pattern "
-            kit.push_json_str(mut message, pattern)
-            c.report(message)?
+            c.report(glue("does not match pattern ", kit.json_text(.Str(move pattern), ""), ""))?
         },
         "format" => {
             let .Str(s) = v else { return }
-            if !conforms(mut c, text_of(arg), s)? { c.report("does not conform to the ${kit.json_text(arg, "")} format")? }
+            if !conforms(mut c, text_of(arg), s)? { c.report(glue("does not conform to the ", kit.json_text(arg, ""), " format"))? }
         },
         "uniqueItems" => {
             let .Arr(xs) = v else { return }
@@ -502,7 +500,7 @@ priv fn plain(mut c: Checker, v: view kit.Json, o: view kit.JsonObj, key: str, a
             }
             c.report(message)?
         },
-        "const" => { if !same(v, arg, mut c.budget) { c.report("does not exactly match expected constant: ${text_of(arg)}")? } },
+        "const" => { if !same(v, arg, mut c.budget) { c.report(glue("does not exactly match expected constant: ", text_of(arg), ""))? } },
         _ => {},
     }
 }

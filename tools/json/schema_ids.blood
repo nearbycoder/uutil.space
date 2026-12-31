@@ -65,6 +65,15 @@ priv fn host_end(s: str) -> u64 {
     if std.text.matches_at(s, n, "//") { until(s, n + 2, "/?") } else { n }
 }
 
+/// The three texts in a row. Kept out of line because each interpolation is a lot of code.
+@inline(never)
+priv fn glue(a: str, b: str, c: str) -> str {
+    let out = a.clone()
+    kit.put(mut out, b)
+    kit.put(mut out, c)
+    out
+}
+
 /// The address of `to` as seen from `base`, which must be absolute.
 @inline(never)
 priv fn resolve(base: str, to: str) -> str fails { kit.Fail } {
@@ -75,22 +84,25 @@ priv fn resolve(base: str, to: str) -> str fails { kit.Fail } {
         let scheme = scheme_of(out)
         let host = host_end(out)
         let path = until(out, host, "?")
+        // How much of the base stays.
+        let keep = path
+        let slash = ""
         if scheme_of(link) > 0 {
-            out = link[0..hash].clone()
+            keep = 0
         } else if std.text.matches_at(link, 0, "//") {
-            out = "${out[0..scheme]}${link[0..hash]}"
+            keep = scheme
         } else if host == path {
-            out = "${out[0..host]}/${link[0..hash]}"
+            keep = host
+            slash = "/"
         } else if out.byte(host) != '/' {
-            fail kit.bad("A reference in the schema cannot be resolved against <$out>.")
+            fail kit.bad(glue("A reference in the schema cannot be resolved against <", out, ">."))
         } else if link.byte(0) == '/' {
-            out = "${out[0..host]}${link[0..hash]}"
-        } else if link.byte(0) == '?' {
-            out = "${out[0..path]}${link[0..hash]}"
-        } else {
-            while out.byte(path - 1) != '/' { path -= 1 }
-            out = "${out[0..path]}${link[0..hash]}"
+            keep = host
+        } else if link.byte(0) != '?' {
+            while out.byte(keep - 1) != '/' { keep -= 1 }
         }
+        let head = out[0..keep].clone()
+        out = glue(head, slash, link[0..hash])
         out = tidy(out)
     }
     kit.put(mut out, link[hash..link.len()])
@@ -154,7 +166,7 @@ priv fn collect(mut ids: Ids, v: view kit.Json, base: str, soft: bool) fails { k
         if ids.names.lookup(here) is .Some(i) {
             let steps: u64 = 1_000_000
             if quiet || same(ids.nodes[i], v, mut steps) { return }
-            fail kit.bad("Two different parts of the schema share the id <$here>.")
+            fail kit.bad(glue("Two different parts of the schema share the id <", here, ">."))
         }
         add(mut ids, here, v)
     }
@@ -203,7 +215,7 @@ priv fn walk(v: view kit.Json, target: str, slash: u64) -> view kit.Json from { 
     fail missing(target)
 }
 
-priv fn missing(target: str) -> kit.Fail { kit.bad("The schema refers to <$target>, which it does not contain.") }
+priv fn missing(target: str) -> kit.Fail { kit.bad(glue("The schema refers to <", target, ">, which it does not contain.")) }
 
 /// Whether two values are equal. Gives up and says no when `steps` run out.
 priv fn same(a: kit.Json, b: kit.Json, mut steps: u64) -> bool {

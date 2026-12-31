@@ -37,7 +37,10 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let base = resolve(BASE, id_of(schema) ?? "")?
     let ids = Ids {}
     collect(mut ids, schema, BASE, false)?
-    if ids.names.lookup(base).is_none() { add(mut ids, base, schema) }
+    // The original also knew the root by its id resolved a second time, so `sub/a.json` may name itself.
+    for name in [base.clone(), resolve(base, id_of(schema) ?? "")?] {
+        if ids.names.lookup(name).is_none() { add(mut ids, name, schema) }
+    }
     let c = Checker { env: i.env.clone() }
     check(ids, mut c, .Some(document), schema, base)?
     let count = c.issues.len()
