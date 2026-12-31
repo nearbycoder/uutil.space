@@ -1,0 +1,10 @@
+yaml-to-json                   yaml_to_json
+json-to-yaml                   json_to_yaml
+html-to-jsx                    html_to_jsx
+html-preview                   html_preview
+php-to-json                    php_to_json
+json-to-php                    json_to_php
+php-serializer                 php_serializer
+php-unserializer               php_unserializer
+json-to-code                   json_to_code
+markdown-preview               markdown_preview

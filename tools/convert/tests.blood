@@ -1,0 +1,87 @@
+/// What the recorded cases cannot reach: previews, and input meant to break things.
+namespace convert
+
+priv fn result(id: str, text: str) -> Result<kit.Out, kit.Fail> { run(kit.Input { id: id.clone(), values: [("in", text.clone())] }) }
+
+priv const TOOLS: str = "yaml-to-json json-to-yaml html-to-jsx markdown-preview html-preview php-to-json json-to-php php-serializer php-unserializer json-to-code"
+
+test "previews hold the page and no script of ours" {
+    match result("markdown-preview", "# Hi <b>\n\n[a](b)") {
+        .Ok(o) => {
+            assert o.blocks.len() == 2
+            match o.blocks[0] {
+                .Preview { html, label } => {
+                    assert label == "Markdown Preview"
+                    assert html.contains("<h1>Hi <b></h1>\n<p><a href=\"b\">a</a></p>\n</article>")
+                    assert html.contains("color-scheme:light dark")
+                    assert !html.contains("<script")
+                },
+                _ => { assert false },
+            }
+            match o.blocks[1] {
+                .Text { text, label, .. } => {
+                    assert label == "Rendered HTML"
+                    assert text == "<h1>Hi <b></h1>\n<p><a href=\"b\">a</a></p>\n"
+                },
+                _ => { assert false },
+            }
+        },
+        .Err(_) => { assert false },
+    }
+    match result("html-preview", "<p>x</p>") {
+        .Ok(o) => {
+            match o.blocks[0] {
+                .Preview { html, .. } => { assert html.contains("<p>x</p>") },
+                _ => { assert false },
+            }
+        },
+        .Err(_) => { assert false },
+    }
+}
+
+test "markdown stops at hostile nesting and at endless work" {
+    assert result("markdown-preview", ">".repeat(5000)) is .Err(_)
+    assert result("markdown-preview", "${"- ".repeat(5000)}a") is .Err(_)
+    assert result("markdown-preview", "[a](b".repeat(5000)) is .Ok(_)
+    // Every line here is read twice as often as the one before it.
+    let s = ""
+    for i in 0..60 { s.push("${"> ".repeat(60 - i)}a\n") }
+    assert result("markdown-preview", s) is .Err(_)
+}
+
+/// Every opener that some tool reacts to.
+priv const OPENERS: str = "[ { ( < > * _ ~ ` ! - + # & | \" ' \\ : ; , = ? % @ $$ [[ [a]( ![ [a][ <a <!-- <? ``` ~~~ array( [1, [1=> a:1:{ s:9: O:1: i: d: {\"a\": [\"a\", - ? !!seq &a *a \"\\u /* // # **a __a ~~a *a_ <div <pre> <a>"
+
+test "every tool returns for hostile input" {
+    let inputs: Vec<str> = ["", " ", "a", "0", "-", "é", "😀", "\u{0}", "\u{1}\u{2}\u{7F}", "\r\n", "\r", "\n", "\t", "\u{FEFF}", "\u{2028}", "}", "]", ")", "{]", "[}", "\r\n\r\n\r\n"]
+    for open in OPENERS.split(" ") {
+        inputs.push(open.clone())
+        inputs.push(open.repeat(5000))
+        inputs.push("$open\n".repeat(2000))
+        inputs.push("$open é\r\n".repeat(50))
+        inputs.push("${open.repeat(300)}x${"])}>".repeat(300)}")
+    }
+    for n in ["9".repeat(5000), "-${"9".repeat(400)}", "1e999", "-1e999", "1e-999", "0.${"0".repeat(400)}1", "9007199254740993", "-0", "1${"0".repeat(309)}"] {
+        inputs.push(n.clone())
+        inputs.push("[$n]")
+        inputs.push("i:$n;")
+        inputs.push("d:$n;")
+        inputs.push("a:$n:{}")
+        inputs.push("s:$n:\"\";")
+        inputs.push("- !!int $n\n- !!float $n\n- $n\n")
+        inputs.push("$n. a\n")
+        inputs.push("<?php return [$n => $n];")
+    }
+    inputs.push("a".repeat(100_000))
+    inputs.push("a b, ".repeat(20_000))
+    inputs.push("\"${"é😀 ".repeat(10_000)}\"")
+    inputs.push("{\"a\u{0}\": \"\u{0}\"}")
+    let runs: u64 = 0
+    for id in TOOLS.split(" ") {
+        for s in inputs {
+            let _ = result(id, s)
+            runs += 1
+        }
+    }
+    assert runs == inputs.len() * 10
+}

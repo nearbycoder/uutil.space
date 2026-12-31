@@ -1,0 +1,328 @@
+/// The two PHP readers: literals (`['a' => 1]`) and the `serialize` format.
+namespace convert
+
+priv const MAX_DEPTH: u64 = 512
+
+priv const TOO_DEEP: str = "This value is nested too deeply. Use at most 512 levels."
+
+/// `String(value)`, which is how PHP keys that are not plain strings reach JSON.
+priv fn push_js(mut out: str, v: kit.Json, inner: bool) {
+    match v {
+        .Null => { if !inner { kit.put(mut out, "null") } },
+        .Bool(b) => kit.put(mut out, if b { "true" } else { "false" }),
+        .Num(x) => kit.push_num(mut out, x),
+        .Str(s) => kit.put(mut out, s),
+        .Arr(xs) => {
+            for i in 0..xs.len() {
+                if i > 0 { kit.put(mut out, ",") }
+                push_js(mut out, xs[i], true)
+            }
+        },
+        .Obj(_) => kit.put(mut out, "[object Object]"),
+    }
+}
+
+/// Builds a list when every key is absent (`list`), otherwise an object.
+priv fn collect(move pairs: Vec<(str, kit.Json)>, list: bool) -> kit.Json {
+    if list {
+        let out: Vec<kit.Json> = []
+        for p in move pairs {
+            let (_k, v) = move p
+            out.push(move v)
+        }
+        return .Arr(move out)
+    }
+    let out = kit.JsonObj.new()
+    for p in move pairs {
+        let (k, v) = move p
+        // Assigning this key sets a prototype in JavaScript, so it never reaches the output.
+        if k != "__proto__" { out.set(move k, move v) }
+    }
+    .Obj(move out)
+}
+
+priv struct Php { s: str, at: u64 = 0 }
+
+priv fn Php.peek(p: Php) -> u8 { if p.at < p.s.len() { p.s.byte(p.at) } else { 0 } }
+
+priv fn Php.space(mut p: Php) { p.at = skip_space(p.s, p.at) }
+
+priv fn Php.eat(mut p: Php, c: u8) -> bool {
+    if p.at >= p.s.len() || p.s.byte(p.at) != c { return false }
+    p.at += 1
+    true
+}
+
+/// Is `word` next, in any case?
+priv fn Php.sees(p: Php, word: str) -> bool {
+    if p.s.len() - p.at < word.len() { return false }
+    for i in 0..word.len() {
+        if std.text.ascii_lower(p.s.byte(p.at + i)) != word.byte(i) { return false }
+    }
+    true
+}
+
+priv fn Php.word(mut p: Php, word: str) -> bool {
+    if !p.sees(word) { return false }
+    let end = p.at + word.len()
+    if end < p.s.len() && (std.text.is_ascii_alnum(p.s.byte(end)) || p.s.byte(end) == '_') { return false }
+    p.at = end
+    true
+}
+
+/// Reads one PHP literal, with an optional `<?php`, `return` and `;` around it.
+pub fn php_literal(s: str) -> kit.Json fails { kit.Fail } {
+    let p = Php { s: s.clone() }
+    p.space()
+    if p.sees("<?php") {
+        p.at += 5
+        p.space()
+    }
+    let _ = p.word("return")
+    let v = php_value(mut p, 0)?
+    p.space()
+    let _ = p.eat(';')
+    p.space()
+    if p.at < p.s.len() { fail .Msg("Unexpected trailing PHP content.") }
+    v
+}
+
+priv fn php_value(mut p: Php, depth: u64) -> kit.Json fails { kit.Fail } {
+    if depth > MAX_DEPTH { fail .Msg(TOO_DEEP.clone()) }
+    p.space()
+    if p.at >= p.s.len() { fail .Msg("Expected a PHP value.") }
+    let c = p.peek()
+    if c == '[' || p.sees("array") { return php_array(mut p, depth)? }
+    if c == '\'' || c == '"' { return .Str(php_string(mut p)?) }
+    if c == '-' || std.text.is_ascii_digit(c) {
+        let end = number_end(p.s, p.at)
+        if end == p.at { fail .Msg("Invalid PHP numeric literal.") }
+        let n = kit.read_num(p.s[p.at..end])
+        p.at = end
+        return .Num(n)
+    }
+    if p.word("true") { return .Bool(true) }
+    if p.word("false") { return .Bool(false) }
+    if p.word("null") { return .Null }
+    let rest: view str = p.s[p.at..]
+    fail .Msg("Unsupported PHP token near '${rest[0..kit.js_offset(rest, 12)]}'.")
+}
+
+/// End of `-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?` at `from`, or `from` when there is no number.
+priv fn number_end(s: str, from: u64) -> u64 {
+    let i = from
+    if i < s.len() && s.byte(i) == '-' { i += 1 }
+    let whole = digits_end(s, i)
+    let end = whole
+    if end < s.len() && s.byte(end) == '.' { end = digits_end(s, end + 1) }
+    if whole == i && end <= i + 1 { return from }
+    if end < s.len() && (s.byte(end) == 'e' || s.byte(end) == 'E') {
+        let e = end + 1
+        if e < s.len() && (s.byte(e) == '-' || s.byte(e) == '+') { e += 1 }
+        let last = digits_end(s, e)
+        if last > e { end = last }
+    }
+    end
+}
+
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn php_string(mut p: Php) -> str fails { kit.Fail } {
+    let quote = p.peek()
+    p.at += 1
+    let out = ""
+    let from = p.at
+    while p.at < p.s.len() {
+        let c = p.s.byte(p.at)
+        if c == quote {
+            convert.copy(mut out, p.s, from, p.at)
+            p.at += 1
+            return out
+        }
+        p.at += 1
+        if c != '\\' { continue }
+        if p.at == p.s.len() { fail .Msg("Unexpected end of PHP input.") }
+        convert.copy(mut out, p.s, from, p.at - 1)
+        from = p.at
+        let plain = match p.s.byte(p.at) { 'n' => "\n", 'r' => "\r", 't' => "\t", _ => "" }
+        if !plain.is_empty() {
+            kit.put(mut out, plain)
+            from += 1
+        }
+        p.at += char_len(p.s, p.at)
+    }
+    fail .Msg("Unterminated PHP string literal.")
+}
+
+priv fn php_array(mut p: Php, depth: u64) -> kit.Json fails { kit.Fail } {
+    let close: u8 = ']'
+    if !p.eat('[') {
+        if !p.word("array") { fail .Msg("Invalid PHP array syntax.") }
+        p.space()
+        if !p.eat('(') { fail .Msg("Expected '(' in PHP source.") }
+        close = ')'
+    }
+    let pairs: Vec<(str, kit.Json)> = []
+    let list = true
+    let next: f64 = 0.0
+    while true {
+        p.space()
+        if p.eat(close) { break }
+        let v = php_value(mut p, depth + 1)?
+        p.space()
+        let key: kit.Json = .Null
+        if p.sees("=>") {
+            p.at += 2
+            key = std.mem.replace(mut v, php_value(mut p, depth + 1)?)
+        }
+        let name = ""
+        if key is .Null {
+            kit.push_num(mut name, next)
+            next += 1.0
+        } else {
+            list = false
+            push_js(mut name, key, false)
+            if key is .Num(n) && kit.is_whole(n) && n + 1.0 > next { next = n + 1.0 }
+        }
+        pairs.push((move name, move v))
+        p.space()
+        if p.eat(',') { continue }
+        if p.eat(close) { break }
+        fail .Msg(if close == ']' { "Expected ',' or ']' in PHP array." } else { "Expected ',' or ')' in PHP array." })
+    }
+    collect(move pairs, list)
+}
+
+// ── serialize() ────────────────────────────────────────────────────────────
+
+/// Does trimmed text look like PHP's `serialize` format?
+pub fn is_serialized(s: str) -> bool {
+    if s == "N;" { return true }
+    if s.len() < 4 || s.byte(1) != ':' { return false }
+    let semi = seek(s, 0, ';')
+    let brace = seek(s, 0, '}')
+    if (semi == s.len() && brace == s.len()) || semi < 3 || brace < 4 { return false }
+    let t = s.byte(0)
+    if t == 's' || t == 'a' || t == 'O' {
+        let end = digits_end(s, 2)
+        return has(s, '"') && end > 2 && end < s.len() && s.byte(end) == ':'
+    }
+    if t != 'b' && t != 'i' && t != 'd' { return false }
+    let i: u64 = 2
+    while i < s.len() && (std.text.is_ascii_digit(s.byte(i)) || has(".E+-", s.byte(i))) { i += 1 }
+    i > 2 && i < s.len() && s.byte(i) == ';'
+}
+
+priv struct Dump { s: str, at: u64 = 0 }
+
+priv fn Dump.err(d: Dump, what: str) -> kit.Fail { .Msg("$what at index ${d.at} while unserializing payload.") }
+
+/// The bytes before the next `c`, leaving the cursor on it.
+priv fn Dump.until(mut d: Dump, c: u8) -> str fails { kit.Fail } {
+    let i = d.at
+    while i < d.s.len() && d.s.byte(i) != c { i += 1 }
+    if i >= d.s.len() { fail d.err(if c == ';' { "Expected ';'" } else { "Expected ':'" }) }
+    let from = d.at
+    d.at = i
+    convert.part(d.s, from, i)
+}
+
+priv fn Dump.expect(mut d: Dump, what: str) fails { kit.Fail } {
+    if !std.text.matches_at(d.s, d.at, what) { fail d.err("Expected '$what'") }
+    d.at += what.len()
+}
+
+/// `parseInt(text, 10)`, or `parseFloat(text)` when `float`. NaN when no number leads.
+priv fn leading_number(t: str, float: bool) -> f64 {
+    let from = skip_space(t, 0)
+    if t[from..].starts_with("+") && !t[from..].starts_with("+-") { from += 1 }
+    let end = number_end(t, from)
+    if float {
+        let minus = t[from..].starts_with("-")
+        if std.text.matches_at(t, from + (if minus { 1 } else { 0 }), "Infinity") { return if minus { -1.0 / 0.0 } else { 1.0 / 0.0 } }
+    } else {
+        let i = if t[from..].starts_with("-") { from + 1 } else { from }
+        end = digits_end(t, i)
+        if end == i { return 0.0 / 0.0 }
+    }
+    if end == from { 0.0 / 0.0 } else { kit.read_num(t[from..end]) }
+}
+
+priv fn Dump.length(mut d: Dump) -> u64 fails { kit.Fail } {
+    let n = leading_number(d.until(':')?, false)
+    if !(n >= 0.0) { fail d.err("Expected a length") }
+    n.to_u64()
+}
+
+/// Reads one serialized value. `key` accepts whole numbers of any size, which are only names there.
+priv fn php_item(mut d: Dump, depth: u64, key: bool) -> kit.Json fails { kit.Fail } {
+    if depth > MAX_DEPTH { fail .Msg(TOO_DEEP.clone()) }
+    if d.at + 2 > d.s.len() { fail d.err("Unexpected end of input") }
+    let t = d.s.byte(d.at)
+    if !has("NidbsaCO", t) { fail d.err("Unknown type") }
+    if d.s.byte(d.at + 1) != (if t == 'N' { ';' } else { ':' }) { fail d.err("Syntax error") }
+    d.at += 2
+    if t == 'N' { return .Null }
+    if t == 'b' {
+        if d.at >= d.s.len() { return .Bool(false) }
+        let yes = d.s.byte(d.at) == '1'
+        d.at += char_len(d.s, d.at)
+        return .Bool(yes)
+    }
+    if t == 'i' || t == 'd' {
+        let raw = d.until(';')?
+        let n = leading_number(raw, t == 'd')
+        if kit.num(n) == raw { return .Num(n) }
+        if has(raw, '.') { return .Num(leading_number(raw, true)) }
+        if key && whole_name(raw) is .Some(name) { return .Str(move name) }
+        fail .Msg("The number $raw cannot be kept exactly in JSON. Store it as a string instead.")
+    }
+    let n = d.length()?
+    if t == 'a' {
+        d.expect(":{")?
+        let pairs: Vec<(str, kit.Json)> = []
+        let list = true
+        for i in 0..n {
+            let k = php_item(mut d, depth + 1, true)?
+            d.expect(";")?
+            let v = php_item(mut d, depth + 1, false)?
+            if d.at < d.s.len() && d.s.byte(d.at) == ';' { d.at += 1 }
+            list = list && k is .Num(x) && x == i.to_f64()
+            let name = ""
+            push_js(mut name, k, false)
+            pairs.push((move name, move v))
+        }
+        d.expect("}")?
+        return collect(move pairs, list)
+    }
+    d.expect(":\"")?
+    let end = std.num.min(d.at.checked_add(n) ?? std.u64.MAX, d.s.len())
+    if !d.s.is_char_boundary(end) { fail d.err("Expected '\"'") }
+    let body = convert.part(d.s, d.at, end)
+    d.at = end
+    d.expect("\"")?
+    if t == 's' { return .Str(move body) }
+    fail .Msg("The class $body is not available here. Only arrays and plain values can be converted.")
+}
+
+/// The decimal text of a whole number that JavaScript would read as a BigInt.
+priv fn whole_name(raw: str) -> Option<str> {
+    let t = trimmed(raw)
+    let neg = t.starts_with("-")
+    let i: u64 = if neg || t.starts_with("+") { 1 } else { 0 }
+    if digits_end(t, i) != t.len() || (i == 1 && t.len() == 1) { return .None }
+    while i < t.len() && t.byte(i) == '0' { i += 1 }
+    if i == t.len() { return .Some("0") }
+    let out = if neg { "-" } else { "" }
+    convert.copy(mut out, t, i, t.len())
+    .Some(move out)
+}
+
+pub fn unserialize(s: str) -> kit.Json fails { kit.Fail } {
+    let d = Dump { s: s.clone() }
+    php_item(mut d, 0, false)?
+}

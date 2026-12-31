@@ -1,0 +1,20 @@
+{"id":"json-to-php","cases":[
+{"action":0,"values":{},"out":["[\n  'name' => 'uutil',\n  'count' => 3,\n  'active' => true\n]"]},
+{"action":0,"values":{"in":""},"error":true},
+{"action":0,"values":{"in":"null"},"out":["null"]},
+{"action":0,"values":{"in":"true"},"out":["true"]},
+{"action":0,"values":{"in":"\"it's \\\\ ok\""},"out":["'it\\'s \\\\ ok'"]},
+{"action":0,"values":{"in":"1.5"},"out":["1.5"]},
+{"action":0,"values":{"in":"1e21"},"out":["1e+21"]},
+{"action":0,"values":{"in":"1e999"},"out":["Infinity"]},
+{"action":0,"values":{"in":"-0"},"out":["0"]},
+{"action":0,"values":{"in":"[]"},"out":["[]"]},
+{"action":0,"values":{"in":"{}"},"out":["[]"]},
+{"action":0,"values":{"in":"[1,[2,[]],{\"a\":{}}]"},"out":["[\n  1,\n  [\n    2,\n    []\n  ],\n  [\n    'a' => []\n  ]\n]"]},
+{"action":0,"values":{"in":"{\"2\":\"x\",\"10\":1,\"a\":[true,false,null],\"it's\":\"\\\\\",\"-1\":0,\"01\":1,\"\":2}"},"out":["[\n  2 => 'x',\n  10 => 1,\n  'a' => [\n    true,\n    false,\n    null\n  ],\n  'it\\'s' => '\\\\',\n  '-1' => 0,\n  01 => 1,\n  '' => 2\n]"]},
+{"action":0,"values":{"in":"{\"é\":\"日本😀\",\"nl\":\"a\\nb\\t\\\"q\\\"\"}"},"out":["[\n  'é' => '日本😀',\n  'nl' => 'a\nb\t\"q\"'\n]"]},
+{"action":0,"values":{"in":"{\"a\":1,\"a\":2}"},"out":["[\n  'a' => 2\n]"]},
+{"action":0,"values":{"in":"{'a':1}"},"error":true},
+{"action":0,"values":{"in":"[1e-7,0.1,123456789012345680000]"},"out":["[\n  1e-7,\n  0.1,\n  123456789012345680000\n]"]},
+{"action":0,"values":{"in":"{\"__proto__\":1}"},"out":["[\n  '__proto__' => 1\n]"]}
+]}

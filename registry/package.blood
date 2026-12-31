@@ -4,6 +4,7 @@ Package {
     src: "."
     caps: []
     deps: [
+        Dep { name: "convert" },
         Dep { name: "csv" },
         Dep { name: "encode" },
         Dep { name: "json" },

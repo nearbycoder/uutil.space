@@ -1,0 +1,133 @@
+/// Text helpers that follow JavaScript's rules.
+namespace convert
+
+/// Byte length of the character starting at `i`.
+pub fn char_len(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+}
+
+/// Byte length of the JavaScript whitespace character at `i`, or 0.
+pub fn space_len(s: str, i: u64) -> u64 {
+    if i >= s.len() { return 0 }
+    let b = s.byte(i)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 194 || (b != 194 && b != 225 && b != 226 && b != 227 && b != 239) { return 0 }
+    let u: u32 = std.text.decode_char(s, i).c
+    match u {
+        0xA0 => 2,
+        0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000 | 0xFEFF => 3,
+        c if c >= 0x2000 && c <= 0x200A => 3,
+        _ => 0,
+    }
+}
+
+/// `s.slice(from, to).trimEnd()`, as an end offset.
+pub fn trim_to(s: str, from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from {
+        let i = end - 1
+        while i > from && !s.is_char_boundary(i) { i -= 1 }
+        if space_len(s, i) == 0 { break }
+        end = i
+    }
+    end
+}
+
+/// Skips whitespace from `i`.
+pub fn skip_space(s: str, from: u64) -> u64 {
+    let i = from
+    while true {
+        let n = space_len(s, i)
+        if n == 0 { return i }
+        i += n
+    }
+    i
+}
+
+/// `s.trim()` as JavaScript does it.
+pub fn trimmed(s: str) -> str {
+    let from = skip_space(s, 0)
+    s[from..trim_to(s, from, s.len())].clone()
+}
+
+/// `text.replaceAll(from, to)` for one ASCII character. Much smaller than the general `replace`.
+pub fn swap(s: str, from: u8, to: str) -> str {
+    let out = ""
+    let cut: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != from { continue }
+        kit.put(mut out, s[cut..i])
+        kit.put(mut out, to)
+        cut = i + 1
+    }
+    kit.put(mut out, s[cut..s.len()])
+    out
+}
+
+/// Changes the case of ASCII letters.
+@inline(never)
+pub fn recase(s: str, upper: bool) -> str {
+    let out = ""
+    let cut: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let to = if upper { std.text.ascii_upper(c) } else { std.text.ascii_lower(c) }
+        if to == c { continue }
+        kit.put(mut out, s[cut..i])
+        out.push_byte(to & 127)
+        cut = i + 1
+    }
+    kit.put(mut out, s[cut..s.len()])
+    out
+}
+
+/// Position of `c` at or after `from`, or the length of the text.
+@inline(never)
+pub fn seek(s: str, from: u64, c: u8) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != c { i += 1 }
+    i
+}
+
+/// Does the text hold this ASCII character?
+pub fn has(s: str, c: u8) -> bool { seek(s, 0, c) < s.len() }
+
+/// Is `s` one of the words in a list like `" yes no "`?
+pub fn one_of(s: str, list: str) -> bool { !s.is_empty() && !has(s, ' ') && word_at(list, ' ', s, ' ').is_some() }
+
+/// Finds `word` between two characters of a list and returns the offset behind them. 0 stands for any.
+@inline(never)
+pub fn word_at(list: str, before: u8, word: str, after: u8) -> Option<u64> {
+    for at in 0..list.len() {
+        if !std.text.matches_at(list, at, word) || (before != 0 && (at == 0 || list.byte(at - 1) != before)) { continue }
+        let end = at + word.len()
+        if after == 0 { return .Some(end) }
+        if end < list.len() && list.byte(end) == after { return .Some(end + 1) }
+    }
+    .None
+}
+
+/// The input of every tool in this package: one large field.
+pub fn source(label: str, title: str, value: str, rows: u32) -> Vec<kit.Field> {
+    [kit.Field {
+        key: "in",
+        label: label.clone(),
+        title: title.clone(),
+        placeholder: label.clone(),
+        value: value.clone(),
+        kind: .Area { rows: rows },
+    }]
+}
+
+/// `s[from..to]` as text of its own. Slicing in place costs about 100 bytes of code each time.
+@inline(never)
+pub fn part(s: str, from: u64, to: u64) -> str { s[from..to].clone() }
+
+/// Appends `s[from..to]`.
+@inline(never)
+pub fn copy(mut out: str, s: str, from: u64, to: u64) { kit.put(mut out, s[from..to]) }
+
+/// Appends one ASCII character.
+@inline(never)
+pub fn byte(mut out: str, c: u8) { out.push_byte(c & 127) }

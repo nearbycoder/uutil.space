@@ -10,6 +10,7 @@ Workspace {
         "site",
         "shell",
         "server",
+        "tools/convert",
         "tools/csv",
         "tools/encode",
         "tools/json",

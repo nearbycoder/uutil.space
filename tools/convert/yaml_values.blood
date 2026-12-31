@@ -1,0 +1,355 @@
+/// YAML scalars and events to JSON values, as js-yaml's core schema reads them.
+namespace convert.yaml
+
+/// What the aliases of one document may add up to, in values.
+priv const MAX_ALIASED: u64 = 5_000_000
+
+/// Text of a plain or quoted scalar: folds line breaks and resolves escapes.
+priv fn flow_text(s: str, from: u64, to: u64, quote: u8) -> str {
+    let out = ""
+    let at = from
+    let cut = from
+    let end = from
+    // A first half of a surrogate pair waits here for the second.
+    let half: u32 = 0
+    while at < to {
+        let c = s.byte(at)
+        if quote == '\'' && c == quote {
+            convert.copy(mut out, s, cut, at + 1)
+            at += 2
+        } else if quote == '"' && c == '\\' {
+            convert.copy(mut out, s, cut, at)
+            at += 1
+            let e = s.byte(at)
+            if eol(e) {
+                at = breaks(s, at, to).0
+            } else {
+                let more: u64 = match e { 'x' => 2, 'u' => 4, 'U' => 8, _ => 0 }
+                let cp: u32 = match e {
+                    '0' | 'x' | 'u' | 'U' => 0,
+                    'a' => 7,
+                    'b' => 8,
+                    't' => 9,
+                    'n' => 10,
+                    'v' => 11,
+                    'f' => 12,
+                    'r' => 13,
+                    'e' => 27,
+                    'N' => 0x85,
+                    '_' => 0xA0,
+                    'L' => 0x2028,
+                    'P' => 0x2029,
+                    _ => e.to_u32(),
+                }
+                for k in 1..more + 1 { cp = (cp % 0x1000000) * 16 + hex(s.byte(at + k)).to_u32() }
+                at += 1 + more
+                if cp >= 0xD800 && cp < 0xDC00 && std.text.matches_at(s, at, "\\u") {
+                    half = cp
+                    cut = at
+                    end = at
+                    continue
+                }
+                if half > 0 && cp >= 0xDC00 && cp < 0xE000 {
+                    cp = 0x10000 + (half - 0xD800) * 1024 + (cp - 0xDC00)
+                } else if half > 0 {
+                    std.text.push_scalar(mut out, 0xFFFD)
+                }
+                half = 0
+                if cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000) { cp = 0xFFFD }
+                std.text.push_scalar(mut out, cp)
+            }
+        } else if eol(c) {
+            convert.copy(mut out, s, cut, end)
+            let (next, count) = breaks(s, at, to)
+            if count == 1 { kit.put(mut out, " ") }
+            for _k in 1..count { kit.put(mut out, "\n") }
+            at = next
+        } else {
+            at += 1
+            if !blank(c) { end = at }
+            continue
+        }
+        cut = at
+        end = at
+    }
+    convert.copy(mut out, s, cut, if quote == 0 { end } else { to })
+    out
+}
+
+/// Skips line ends and the blanks around them: `(offset after them, line ends)`.
+priv fn breaks(s: str, from: u64, to: u64) -> (u64, u64) {
+    let at = from
+    let count: u64 = 0
+    while at < to && (blank(s.byte(at)) || eol(s.byte(at))) {
+        if s.byte(at) == '\n' || (s.byte(at) == '\r' && (at + 1 >= s.len() || s.byte(at + 1) != '\n')) { count += 1 }
+        at += 1
+    }
+    (at, count)
+}
+
+/// Text of a `|` or `>` scalar.
+priv fn block_text(s: str, e: Event) -> str {
+    let out = ""
+    let any = false
+    let empty: u64 = 0
+    let deeper = false
+    let at = e.from
+    while at < e.to {
+        let from = at
+        while at < e.to && !eol(s.byte(at)) { at += 1 }
+        let text = from
+        while text < at && (text - from).to_i64() < e.indent && s.byte(text) == ' ' { text += 1 }
+        let line: view str = s[text..at]
+        if at < e.to { at = breaks_one(s, at) }
+        if e.indent < 0 || line.is_empty() { empty += 1; continue }
+        let gaps = empty + (if any { 1 } else { 0 })
+        if e.style == '>' {
+            let more = blank(line.byte(0))
+            if !more && !deeper {
+                if any && empty == 0 { kit.put(mut out, " ") }
+                gaps = empty
+            } else if !more {
+                gaps = empty + 1
+            }
+            deeper = more
+        }
+        for _k in 0..gaps { kit.put(mut out, "\n") }
+        kit.put(mut out, line)
+        any = true
+        empty = 0
+    }
+    let last: u64 = if any && e.chomp != '-' { 1 } else { 0 }
+    if e.chomp == '+' { last += empty }
+    for _k in 0..last { kit.put(mut out, "\n") }
+    out
+}
+
+/// The offset after one line end.
+priv fn breaks_one(s: str, at: u64) -> u64 { if std.text.matches_at(s, at, "\r\n") { at + 2 } else { at + 1 } }
+
+/// Digits of a power-of-two base, rounded once like JavaScript does. Skips `_`. `.None` without digits
+/// or when the number is too large.
+priv fn radix(t: str, base: u64) -> Option<f64> {
+    let n: u64 = 0
+    let scale: f64 = 1.0
+    let any = false
+    for i in 0..t.len() {
+        if t.byte(i) == '_' { continue }
+        let d = hex(t.byte(i)).to_u64()
+        if d >= base { return .None }
+        any = true
+        if n < 0x100000000000000 { n = n * base + d; continue }
+        scale *= base.to_f64()
+        if d > 0 { n = n | 1 }
+    }
+    let x = n.to_f64() * scale
+    if any && x < 1.0 / 0.0 { .Some(x) } else { .None }
+}
+
+/// End of the run of digits (and `_` when `loose`) at `i`.
+priv fn run_end(t: str, from: u64, loose: bool) -> u64 {
+    let i = from
+    while i < t.len() && (std.text.is_ascii_digit(t.byte(i)) || (loose && t.byte(i) == '_')) { i += 1 }
+    i
+}
+
+/// End of a decimal number without a sign, or 0 when there is none at the start.
+priv fn decimal_end(t: str) -> u64 {
+    let end = run_end(t, 0, false)
+    let whole = end > 0
+    if end < t.len() && t.byte(end) == '.' {
+        let from = end + 1
+        end = run_end(t, from, false)
+        if !whole && end == from { return 0 }
+    } else if !whole {
+        return 0
+    }
+    if end < t.len() && (t.byte(end) | 32) == 'e' {
+        let from = end + 1
+        if from < t.len() && among(t.byte(from), "+-") { from += 1 }
+        let last = run_end(t, from, false)
+        if last > from { end = last }
+    }
+    end
+}
+
+/// Splits a sign from a number: `(is negative, rest)`.
+priv fn signed(s: str) -> (bool, str) {
+    let n: u64 = if s.starts_with("-") || s.starts_with("+") { 1 } else { 0 }
+    (s.starts_with("-"), convert.part(s, n, s.len()))
+}
+
+priv fn is_inf(t: str) -> bool { convert.one_of(t, " .inf .Inf .INF ") }
+
+/// A number in YAML 1.2's core schema. `tagged` also allows the forms only an explicit tag does.
+priv fn number(s: str, whole: bool, fraction: bool, tagged: bool) -> Option<f64> {
+    let (minus, t) = signed(s)
+    let sign: f64 = if minus { -1.0 } else { 1.0 }
+    if fraction {
+        if is_inf(t) { return .Some(sign / 0.0) }
+        if convert.one_of(s, " .nan .NaN .NAN ") { return .Some(0.0 / 0.0) }
+    }
+    if whole && (tagged || t.len() == s.len()) && t.len() > 2 && t.byte(0) == '0' {
+        let base: u64 = match t.byte(1) { 'x' => 16, 'o' => 8, 'b' => if tagged { 2 } else { 0 }, _ => 0 }
+        if base > 0 && !convert.has(t, '_') {
+            if radix(t[2..t.len()], base) is .Some(x) { return .Some(sign * x) }
+            return .None
+        }
+    }
+    if t.is_empty() || (if fraction { decimal_end(t) } else { run_end(t, 0, false) }) != t.len() { return .None }
+    let x = kit.read_num(t)
+    if x < 1.0 / 0.0 { .Some(sign * x) } else { .None }
+}
+
+priv fn is_null(s: str) -> bool { s.is_empty() || convert.one_of(s, " ~ null Null NULL ") }
+
+priv fn boolean(s: str) -> Option<bool> {
+    if convert.one_of(s, " true True TRUE ") { return .Some(true) }
+    if convert.one_of(s, " false False FALSE ") { .Some(false) } else { .None }
+}
+
+priv struct Anchor { value: Option<kit.Json> = .None, size: u64 = 0, height: u64 = 0 }
+
+priv struct Builder {
+    r: Reader
+    next: u64 = 0
+    /// Anchor names (after a `&`) and their places in `anchors`.
+    names: kit.JsonObj = kit.JsonObj.new()
+    anchors: Vec<Anchor> = []
+    /// Values built so far, those that came from aliases, and the deepest level reached.
+    size: u64 = 0
+    copied: u64 = 0
+    deepest: u64 = 0
+}
+
+priv fn Builder.err(b: Builder, e: Event, what: str) -> kit.Fail {
+    let at = if e.props.tag != NONE { e.props.tag } else if e.from != NONE { e.from } else { 0 }
+    fault(b.r.s, at, what)
+}
+
+/// A letter for each standard tag, 0 without a tag and `?` for any other tag. A lone `!` means text.
+priv fn Builder.tag(b: Builder, p: Props) -> u8 {
+    if p.tag == NONE { return 0 }
+    let raw: view str = b.r.s[p.tag..p.tag_end]
+    if raw == "!" { return '!' }
+    let full = ""
+    let i: u64 = 2
+    let to = raw.len()
+    if raw.byte(1) == '<' {
+        to -= 1
+    } else {
+        i = convert.seek(raw, 1, '!') + 1
+        if i > raw.len() { i = 1 }
+        full = prefix(b.r, raw[0..i]) ?? (if i == 2 { "tag:yaml.org,2002:" } else { "!" })
+    }
+    convert.copy(mut full, raw, i, to)
+    let name = ":"
+    let k: u64 = 0
+    while k < full.len() {
+        let c = full.byte(k)
+        k += 1
+        if c == '%' {
+            c = hex(full.byte(k)) * 16 + hex(full.byte(k + 1))
+            k += 2
+        }
+        if c >= 128 { return '?' }
+        convert.byte(mut name, c)
+    }
+    let tags: str = ":tag:yaml.org,2002:str=s :tag:yaml.org,2002:seq=q :tag:yaml.org,2002:map=m :tag:yaml.org,2002:null=n :tag:yaml.org,2002:bool=b :tag:yaml.org,2002:int=i :tag:yaml.org,2002:float=f"
+    match convert.word_at(tags, 0, name, '=') { .Some(at) => tags.byte(at), .None => '?' }
+}
+
+priv fn Builder.scalar(b: Builder, e: Event) -> kit.Json fails { kit.Fail } {
+    let s = if e.from == NONE { "" } else if e.style == '|' || e.style == '>' { block_text(b.r.s, e) } else { flow_text(b.r.s, e.from, e.to, e.style) }
+    let tag = b.tag(e.props)
+    let plain = tag == 0 && e.style == 0
+    if tag == '!' || tag == 's' || (tag == 0 && !plain) { return .Str(move s) }
+    if (plain || tag == 'n') && is_null(s) { return .Null }
+    if (plain || tag == 'b') && boolean(s) is .Some(v) { return .Bool(v) }
+    if (plain || tag == 'i' || tag == 'f') && number(s, tag != 'f', tag != 'i', !plain) is .Some(x) { return .Num(x) }
+    if plain { return .Str(move s) }
+    if s.is_empty() && tag == 'q' { return .Arr([]) }
+    if s.is_empty() && tag == 'm' { return .Obj(kit.JsonObj.new()) }
+    fail b.err(e, "This value does not fit its tag, or the tag is not supported,")
+}
+
+/// Text of a mapping key.
+priv fn key_text(v: kit.Json) -> Option<str> {
+    match v {
+        .Null => .Some("null"),
+        .Bool(b) => .Some(if b { "true" } else { "false" }),
+        .Num(x) => .Some(kit.num(x)),
+        .Str(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+/// A name that never looks like a number, so that `JsonObj` keeps it in place.
+priv fn anchor_key(s: str, from: u64, to: u64) -> str {
+    let out = "&"
+    convert.copy(mut out, s, from, to)
+    out
+}
+
+priv fn Builder.pop(mut b: Builder) -> bool {
+    if !(b.r.events[b.next].what is .Pop) { return false }
+    b.next += 1
+    true
+}
+
+priv fn Builder.value(mut b: Builder, depth: u64) -> kit.Json fails { kit.Fail } {
+    let e = b.r.events[b.next]
+    b.next += 1
+    b.size += 1
+    b.deepest = std.num.max(b.deepest, depth)
+    if e.what is .Alias {
+        let .Some(.Num(at)) = b.names.get(anchor_key(b.r.s, e.from, e.to)) else { fail b.err(e, "Unknown alias") }
+        let a: view Anchor = b.anchors[at.to_u64()]
+        let .Some(v) = a.value else { fail b.err(e, "This alias is inside the value it repeats") }
+        b.size += a.size
+        b.copied += a.size
+        b.deepest = std.num.max(b.deepest, depth + a.height)
+        if b.copied > MAX_ALIASED || depth + a.height > kit.JSON_MAX_DEPTH { fail b.err(e, "The aliases expand to too much data") }
+        return v.clone()
+    }
+    let slot = b.anchors.len()
+    let before = b.size
+    let deepest = b.deepest
+    if e.props.anchor != NONE {
+        b.names.set(anchor_key(b.r.s, e.props.anchor, e.props.anchor_end), .Num(slot.to_f64()))
+        b.anchors.push(Anchor {})
+        b.deepest = depth
+    }
+    let out: kit.Json = .Null
+    if e.what is .Scalar {
+        out = b.scalar(e)?
+        if out is .Str(s) { b.size += s.len() / 16 }
+    } else {
+        let map = e.what is .Map
+        let tag = b.tag(e.props)
+        if tag != 0 && tag != '!' && tag != (if map { 'm' } else { 'q' }) { fail b.err(e, "This tag cannot be used here") }
+        let items: Vec<kit.Json> = []
+        let pairs = kit.JsonObj.new()
+        while !b.pop() {
+            if !map { items.push(b.value(depth + 1)?); continue }
+            let at = b.r.events[b.next]
+            let key = b.value(depth + 1)?
+            let v = b.value(depth + 1)?
+            let .Some(name) = key_text(key) else { fail b.err(at, "Use plain text, not a list or a mapping, as a key") }
+            if pairs.has(name) { fail b.err(at, "Duplicate key") }
+            pairs.set(move name, move v)
+        }
+        out = if map { .Obj(move pairs) } else { .Arr(move items) }
+    }
+    if e.props.anchor != NONE {
+        b.anchors[slot] = Anchor { value: .Some(out.clone()), size: b.size - before, height: b.deepest - depth }
+        b.deepest = std.num.max(b.deepest, deepest)
+    }
+    out
+}
+
+/// Parses a text that holds one YAML document.
+pub fn load(s: str) -> kit.Json fails { kit.Fail } {
+    let b = Builder { r: read(s)? }
+    b.value(0)?
+}

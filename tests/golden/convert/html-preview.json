@@ -1,0 +1,5 @@
+{"id":"html-preview","cases":[
+{"action":0,"values":{},"out":[]},
+{"action":0,"values":{"in":""},"out":[]},
+{"action":0,"values":{"in":"<b>é</b>"},"out":[]}
+]}

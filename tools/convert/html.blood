@@ -1,0 +1,84 @@
+/// HTML to JSX: renames the attributes React spells differently and closes void tags.
+namespace convert.html_to_jsx
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("<div>", "HTML", "<div class=\"card\"><h2>Hello</h2></div>", 12),
+        actions: [kit.Action { label: "Convert" }],
+        filename: "component.jsx",
+    }
+}
+
+/// `as written=as JSX spells it`. The first list matches exactly, the second in any case.
+priv const EXACT: str = " class=className for=htmlFor "
+priv const LOOSE: str = " tabindex=tabIndex maxlength=maxLength readonly=readOnly "
+
+priv const VOID: str = " area base br col embed hr img input link meta param source track wbr "
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+priv fn renamed(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let word: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if is_word(c) { continue }
+        if c == '=' && word < i {
+            let name: view str = s[word..i]
+            let list = EXACT
+            let at = convert.word_at(list, ' ', name, '=')
+            if at is .None {
+                list = LOOSE
+                at = convert.word_at(list, ' ', convert.recase(name, false), '=')
+            }
+            if at is .Some(k) {
+                convert.copy(mut out, s, from, word)
+                convert.copy(mut out, list, k, convert.seek(list, k, ' '))
+                from = i
+            }
+        }
+        word = i + 1
+    }
+    convert.copy(mut out, s, from, s.len())
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = renamed(convert.trimmed(i.get("in")))
+    let out = ""
+    let from: u64 = 0
+    // The next `/` or `>`; every tag that starts before it ends there.
+    let stop: u64 = 0
+    for at in 0..s.len() {
+        if at < from || s.byte(at) != '<' { continue }
+        if stop < at { stop = at }
+        while stop < s.len() && s.byte(stop) != '/' && s.byte(stop) != '>' { stop += 1 }
+        if stop == s.len() { break }
+        if s.byte(stop) == '/' { continue }
+        let end = at + 1
+        while std.text.is_ascii_alpha(s.byte(end)) { end += 1 }
+        if end == at + 1 || end > at + 7 || (end < stop && convert.space_len(s, end) == 0) { continue }
+        if !convert.one_of(convert.recase(s[at + 1..end], false), VOID) { continue }
+        convert.copy(mut out, s, from, stop)
+        kit.put(mut out, " />")
+        from = stop + 1
+    }
+    convert.copy(mut out, s, from, s.len())
+    kit.text(move out)
+}
+
+/// Shows pasted HTML in a sandboxed frame. Scripts never run in it.
+namespace convert.html_preview
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("<div>Hello</div>", "HTML Source", "<section><h1>uutil.space</h1><p>Live preview</p></section>", 16),
+        live: true,
+        filename: "preview.html",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    kit.blocks([.Preview { html: i.get("in"), label: "HTML Preview" }])
+}

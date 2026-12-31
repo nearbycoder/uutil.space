@@ -1,0 +1,139 @@
+/// Markdown to HTML with GitHub's extensions, shown and as source.
+namespace convert.markdown_preview
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: convert.source("# Title", "Markdown", "# uutil.space\n\n- Fast\n- Focused\n- Useful", 16),
+        live: true,
+    }
+}
+
+/// The preview follows the colour scheme of the page around it.
+priv const HEAD: str = "<!doctype html><meta charset=utf-8><style>:root{color-scheme:light dark}body{margin:0}pre{overflow:auto;padding:12px;background:#8882}code{font-family:ui-monospace,monospace}table{border-collapse:collapse}td,th{border:1px solid #8886;padding:4px 10px}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #8886}img{max-width:100%}</style><article style=\"font-family: ui-sans-serif, sans-serif; padding: 16px; line-height: 1.6\">"
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let html = convert.md.render(i.get("in"))?
+    let page = HEAD.clone()
+    kit.put(mut page, html)
+    kit.put(mut page, "</article>")
+    kit.blocks([.Preview { html: move page, label: "Markdown Preview" }, .Text { text: move html, label: "Rendered HTML" }])
+}
+
+namespace convert.md
+
+/// Markdown as HTML, the same as marked 18 writes it.
+pub fn render(source: str) -> str fails { kit.Fail } {
+    let s = ""
+    let cut: u64 = 0
+    for i in 0..source.len() {
+        if source.byte(i) != '\r' { continue }
+        convert.copy(mut s, source, cut, i)
+        cut = i + 1
+        if at(source, cut) != '\n' { convert.byte(mut s, '\n') }
+    }
+    convert.copy(mut s, source, cut, source.len())
+    let r = Reader {}
+    let blocks: Vec<Node> = []
+    read_blocks(mut r, s, mut blocks, false)
+    let done: Vec<str> = []
+    for k in 0..r.queue.len() {
+        let text = std.mem.take(mut r.queue[k])
+        done.push(read_text(mut r, text, false))
+    }
+    if r.fuel == 0 { fail .Msg("This Markdown takes too long to read.") }
+    if r.deep { fail .Msg("This Markdown nests too deeply.") }
+    let out = ""
+    write(mut out, blocks, done)
+    out
+}
+
+@inline(never)
+priv fn digits(n: u64) -> str {
+    let out = if n > 9 { digits(n / 10) } else { "" }
+    convert.byte(mut out, '0' + (n % 10).to_u8())
+    out
+}
+
+@inline(never)
+priv fn tagged(mut out: str, open: str, tag: str, text: str) {
+    kit.put(mut out, open)
+    kit.put(mut out, text)
+    kit.put(mut out, "</")
+    kit.put(mut out, tag)
+    kit.put(mut out, ">\n")
+}
+
+priv fn write(mut out: str, nodes: Vec<Node>, done: Vec<str>) {
+    for k in 0..nodes.len() {
+        let node: view Node = nodes[k]
+        let what = node.what
+        let n = node.n
+        if what == .Space { continue }
+        if what == .Code || what == .Html {
+            kit.put(mut out, node.raw)
+            continue
+        }
+        if what == .Table {
+            write_table(mut out, node, done)
+            continue
+        }
+        let text = ""
+        let open = "<p>"
+        let tag = "p"
+        if what == .Quote || what == .List || what == .Item {
+            write(mut text, node.kids, done)
+        } else { text = done[node.text].clone() }
+        if what == .Item {
+            open = "<li>"
+            tag = "li"
+        } else if what == .Quote {
+            open = "<blockquote>\n"
+            tag = "blockquote"
+        } else if what == .Heading {
+            open = "<h1>"
+            tag = "h1"
+            if n > 1 {
+                open = convert.swap(open, '1', digits(n))
+                tag = convert.swap(tag, '1', digits(n))
+            }
+        } else if what == .List {
+            open = "<ul>\n"
+            tag = "ul"
+            if n > 0 {
+                open = "<ol>\n"
+                tag = "ol"
+            }
+            if n > 0 && n != 2 { open = convert.swap("<ol start=\"1\">\n", '1', digits(n - 1)) }
+        } else {
+            if n > 0 {
+                let html = if n == 2 { "<input checked=\"\" disabled=\"\" type=\"checkbox\"> " } else { "<input disabled=\"\" type=\"checkbox\"> " }
+                kit.put(mut html, text)
+                text = move html
+            }
+            if what == .Text {
+                kit.put(mut out, text)
+                continue
+            }
+        }
+        tagged(mut out, open, tag, text)
+    }
+}
+
+priv fn write_table(mut out: str, node: Node, done: Vec<str>) {
+    kit.put(mut out, "<table>\n<thead>\n")
+    let columns = node.raw.len()
+    for row in 0..=node.n {
+        if row == 1 { kit.put(mut out, "<tbody>") }
+        kit.put(mut out, "<tr>\n")
+        for k in 0..columns {
+            let tag = if row == 0 { "th" } else { "td" }
+            let open = match node.raw.byte(k) { 'l' => "<td align=\"left\">", 'r' => "<td align=\"right\">", 'c' => "<td align=\"center\">", _ => "<td>" }
+            if row == 0 { open = convert.swap(open, 'd', "h") }
+            tagged(mut out, open, tag, done[node.text + row * columns + k])
+        }
+        kit.put(mut out, "</tr>\n")
+        if row == 0 { kit.put(mut out, "</thead>\n") }
+    }
+    if node.n > 0 { kit.put(mut out, "</tbody>") }
+    kit.put(mut out, "</table>\n")
+}
