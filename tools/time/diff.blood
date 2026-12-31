@@ -1,0 +1,153 @@
+/// Compares two texts line by line: a unified patch, and a table with the changed words or
+/// characters marked, side by side or in one column.
+namespace time.diff
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: kit.form("a~left~Original text~line1\nline2\nline3~~Original^a~right~Updated text~line1\nline2 changed\nline3\nline4~~Updated^s:~layout~Diff layout~split=Split view;unified=Unified view^s:~detail~Change granularity~word=Word changes;char=Character changes;none=Line-only changes"),
+        live: true,
+        filename: "changes.patch",
+    }
+}
+
+/// Lines that follow each other: `same` ones, or `del` removed and `add` added ones. `o` and `n`
+/// are the indexes of the first line in the old and the new text.
+@derive(Copy)
+pub struct Part { same: u64 = 0, del: u64 = 0, add: u64 = 0, o: u64, n: u64 }
+
+/// Both texts in one string, cut into lines. Equal lines have equal numbers.
+pub struct Pair {
+    text: str
+    old: Vec<Span> = []
+    new: Vec<Span> = []
+    a: Vec<u32> = []
+    b: Vec<u32> = []
+    fuel: i64 = 50_000_000
+}
+
+/// Lines with their line break. Text after the last break is a line of its own.
+priv fn lines(text: str, from: u64, to: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let at = from
+    while at < to {
+        let end = std.num.min(kit.until(text, at, '\n') + 1, to)
+        out.push(Span { from: at, to: end })
+        at = end
+    }
+    out
+}
+
+/// A line without its line break.
+priv fn bare(text: str, s: Span) -> Span {
+    let end = s.to
+    if end > s.from && text.byte(end - 1) == '\n' {
+        end -= 1
+        if end > s.from && text.byte(end - 1) == '\r' { end -= 1 }
+    }
+    Span { from: s.from, to: end }
+}
+
+/// Whether the last line has no line break at its end.
+priv fn open_end(text: str, all: [Span]) -> bool {
+    !all.is_empty() && text.byte(all[all.len() - 1].to - 1) != '\n'
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let p = Pair { text: i.get("left") }
+    let cut = p.text.len()
+    p.old = lines(p.text, 0, cut)
+    kit.put(mut p.text, i.get("right"))
+    p.new = lines(p.text, cut, p.text.len())
+    let all = p.old.clone()
+    for s in p.new { all.push(s) }
+    p.a = number(p.text, all)
+    for n in p.old.len()..p.a.len() { p.b.push(p.a[n]) }
+    p.a.truncate(p.old.len())
+    let (dels, adds) = (0u64, 0u64)
+    let hunks = p.hunks()
+    for h in hunks { for part in h { dels += part.del; adds += part.add } }
+    if hunks.is_empty() { return kit.blocks([.Note { text: "Both texts are the same.", tone: "good" }]) }
+    let patch = p.patch(hunks)
+    kit.blocks([
+        .Note { text: "${count(adds, "line")} added, ${count(dels, "line")} removed" },
+        .Markup("<div class=acts><button type=button data-do=grab data-from=left:Original>copy original</button><button type=button data-do=grab data-from=right:Updated>copy updated</button><button type=button data-do=grab data-from=\"left:Original right:Updated\">copy both</button></div>"),
+        .Markup(p.view(hunks, i.get("layout") == "split", i.get("detail"))),
+        .Text { text: move patch, label: "Unified patch", filename: "changes.patch" },
+    ])
+}
+
+@inline(never)
+priv fn count(n: u64, what: str) -> str {
+    let out = "$n $what"
+    if n != 1 { kit.put(mut out, "s") }
+    out
+}
+
+/// Groups of changes with up to four unchanged lines around them. Changes that follow each other
+/// stay apart when the comparison found them in another order than removed, added.
+pub fn Pair.hunks(mut p: Pair) -> Vec<Vec<Part>> {
+    let runs = steps(p.a, p.b, mut p.fuel)
+    let out: Vec<Vec<Part>> = []
+    let now: Vec<Part> = []
+    let (o, n) = (0u64, 0u64)
+    for k in 0..runs.len() {
+        let r = runs[k]
+        if r.kind == SAME {
+            if !now.is_empty() {
+                let joins = r.count <= 8 && k + 1 < runs.len()
+                now.push(Part { same: if joins { r.count } else { std.num.min(r.count, 4) }, o, n })
+                if !joins { out.push(move now); now = [] }
+            }
+            o += r.count
+            n += r.count
+            continue
+        }
+        if now.is_empty() && k > 0 {
+            let lead = std.num.min(runs[k - 1].count, 4)
+            now.push(Part { same: lead, o: o - lead, n: n - lead })
+        }
+        if r.kind == DEL {
+            now.push(Part { del: r.count, o, n })
+            o += r.count
+        } else {
+            now.push(Part { add: r.count, o, n })
+            n += r.count
+        }
+    }
+    if !now.is_empty() { out.push(move now) }
+    out
+}
+
+/// `start,length` of one side of a hunk. An empty side counts from the line before.
+priv fn range(mut out: str, from: u64, len: u64) {
+    kit.put(mut out, "${if len == 0 { from } else { from + 1 }},$len")
+}
+
+priv fn Pair.quote(p: Pair, mut out: str, sign: str, all: [Span], from: u64, len: u64) {
+    for s in all[from..from + len] {
+        kit.put(mut out, sign)
+        kit.put(mut out, p.text[s.from..s.to])
+        if p.text.byte(s.to - 1) != '\n' { kit.put(mut out, "\n\\ No newline at end of file\n") }
+    }
+}
+
+/// The patch as `diff -u` and `git apply` know it.
+pub fn Pair.patch(p: Pair, hunks: [Vec<Part>]) -> str {
+    let out = "=".repeat(67)
+    kit.put(mut out, "\n--- original.txt\n+++ updated.txt\n")
+    for h in hunks {
+        let (o, n) = (0u64, 0u64)
+        for x in h { o += x.same + x.del; n += x.same + x.add }
+        kit.put(mut out, "@@ -")
+        range(mut out, h[0].o, o)
+        kit.put(mut out, " +")
+        range(mut out, h[0].n, n)
+        kit.put(mut out, " @@\n")
+        for x in h {
+            p.quote(mut out, " ", p.old, x.o, x.same)
+            p.quote(mut out, "-", p.old, x.o, x.del)
+            p.quote(mut out, "+", p.new, x.n, x.add)
+        }
+    }
+    out
+}

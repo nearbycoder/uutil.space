@@ -1,0 +1,17 @@
+{
+  "id": "meeting-agenda",
+  "cases": [
+    {"out":["MEETING AGENDA\n10:00–10:05  Check-in\n10:05–10:25  Discuss options\n10:25–10:35  Decisions and next steps\n\nTotal: 35 min\nOver budget: 5 min"]},
+    {"values":{"start":"23:50"},"error":"Agenda must finish before midnight."},
+    {"values":{"start":"24:00"},"error":"Times must use 24-hour HH:MM."},
+    {"values":{"budget":"60"},"out":["MEETING AGENDA\n10:00–10:05  Check-in\n10:05–10:25  Discuss options\n10:25–10:35  Decisions and next steps\n\nTotal: 35 min\nSpare time: 25 min"]},
+    {"values":{"budget":"35"},"out":["MEETING AGENDA\n10:00–10:05  Check-in\n10:05–10:25  Discuss options\n10:25–10:35  Decisions and next steps\n\nTotal: 35 min\nSpare time: 0 min"]},
+    {"values":{"budget":"0"},"error":"Enter a whole number between 1 and 1440."},
+    {"values":{"budget":"1441"},"error":"Enter a whole number between 1 and 1440."},
+    {"values":{"input":"A | 0"},"error":"Enter a whole number between 1 and 1440."},
+    {"values":{"input":"A | 1439","start":"00:00"},"out":["MEETING AGENDA\n00:00–23:59  A\n\nTotal: 1439 min\nOver budget: 1409 min"]},
+    {"values":{"input":"A | 1440","start":"00:00"},"error":"Agenda must finish before midnight."},
+    {"values":{"input":"Rückblick ☕ | 5\r\n議題 | 15","start":"09:05"},"out":["MEETING AGENDA\n09:05–09:10  Rückblick ☕\n09:10–09:25  議題\n\nTotal: 20 min\nSpare time: 10 min"]},
+    {"values":{"start":"9:00"},"error":"Times must use 24-hour HH:MM."}
+  ]
+}

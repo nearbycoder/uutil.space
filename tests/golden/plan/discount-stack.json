@@ -1,0 +1,20 @@
+{
+  "id": "discount-stack",
+  "cases": [
+    {"out":["DISCOUNT CALCULATOR\nAfter discount 1 (20%): 80.00\nAfter discount 2 (10%): 72.00\nSavings before tax: 28.00\nTax: 5.76\nFinal price: 77.76"]},
+    {"values":{"price":"0.05","input":"50\n50","tax":"0"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (50%): 0.03\nAfter discount 2 (50%): 0.02\nSavings before tax: 0.03\nTax: 0.00\nFinal price: 0.02"]},
+    {"values":{"input":"100"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (100%): 0.00\nSavings before tax: 100.00\nTax: 0.00\nFinal price: 0.00"]},
+    {"values":{"input":"101"},"error":"Discount: enter a number from 0 to 100."},
+    {"values":{"input":"-1"},"error":"Discount: enter a nonnegative decimal number."},
+    {"values":{"input":"12.5\n7.25\n.5","price":"19.99","tax":"8.875"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (12.5%): 17.49\nAfter discount 2 (7.25%): 16.22\nAfter discount 3 (0.5%): 16.14\nSavings before tax: 3.85\nTax: 1.43\nFinal price: 17.57"]},
+    {"values":{"tax":"101"},"error":"Tax: enter a number from 0 to 100."},
+    {"values":{"tax":"x"},"error":"Tax: enter a nonnegative decimal number."},
+    {"values":{"price":"x"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"price":"0"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (20%): 0.00\nAfter discount 2 (10%): 0.00\nSavings before tax: 0.00\nTax: 0.00\nFinal price: 0.00"]},
+    {"values":{"input":"33.33333"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (33.3333%): 66.67\nSavings before tax: 33.33\nTax: 5.33\nFinal price: 72.00"]},
+    {"values":{"input":"5%"},"error":"Discount: enter a nonnegative decimal number."},
+    {"values":{"price":"1000000","input":"0","tax":"100"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (0%): 1000000.00\nSavings before tax: 0.00\nTax: 1000000.00\nFinal price: 2000000.00"]},
+    {"values":{"input":"10\n\n10\r\n10"},"out":["DISCOUNT CALCULATOR\nAfter discount 1 (10%): 90.00\nAfter discount 2 (10%): 81.00\nAfter discount 3 (10%): 72.90\nSavings before tax: 27.10\nTax: 5.83\nFinal price: 78.73"]},
+    {"values":{"input":"a|b"},"error":"Row 1: use 1 nonempty values separated by |."}
+  ]
+}

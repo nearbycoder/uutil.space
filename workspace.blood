@@ -15,7 +15,9 @@ Workspace {
         "tools/json",
         "tools/math",
         "tools/net",
+        "tools/plan",
         "tools/text",
+        "tools/time",
         "wasm",
     ]
     // The HTTP server uses the clock, certificate files and sockets.

@@ -1,0 +1,241 @@
+/// Prices, budgets and recipe quantities. Money is counted in whole cents.
+namespace plan.settlement
+
+pub fn spec() -> kit.Spec {
+    plan.form("expense-settlement", "a!~input~Amounts paid~Alex | 90\nSam | 30\nJordan | 0~One unique participant | amount paid. Include everyone, even if they paid zero.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let rows = j.rows(i.get("input"), 2)
+    let paid: Vec<i64> = []
+    let total: i64 = 0
+    for r in rows {
+        paid.push(j.cents(r[1]))
+        total += paid[paid.len() - 1]
+    }
+    j.unique(rows)
+    let people = std.num.max(paid.len(), 1).to_i64()
+    j.put("SHARED EXPENSES\nTotal: ")
+    j.money(total)
+    let balance: Vec<i64> = []
+    for n in 0..rows.len() {
+        // Left-over cents go to the first participants.
+        let share = (total + people - 1 - n.to_i64()) / people
+        balance.push(paid[n] - share)
+        j.put("\n")
+        j.put(rows[n][0])
+        j.put(": paid ")
+        j.money(paid[n])
+        j.put(", share ")
+        j.money(share)
+    }
+    j.put("\n\nSuggested transfers\n")
+    let head = j.len()
+    let c: u64 = 0
+    for d in 0..rows.len() {
+        while balance[d] < 0 {
+            while c < rows.len() && balance[c] <= 0 { c += 1 }
+            if c == rows.len() { break }
+            let amount = std.num.min(-balance[d], balance[c])
+            j.put(rows[d][0])
+            j.put(" → ")
+            j.put(rows[c][0])
+            j.put(": ")
+            j.money(amount)
+            j.put("\n")
+            balance[d] += amount
+            balance[c] -= amount
+        }
+    }
+    if j.len() == head { j.put("Everyone is settled.") }
+    j.done()?
+}
+
+namespace plan.savings
+
+pub fn spec() -> kit.Spec {
+    plan.form("savings-goal", "n!:~goal~Savings goal~1500^n!:~saved~Already saved~300^n!:~deposit~Contribution per period~100^n!:~periods~Periods until deadline~10")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let goal = j.cents(i.get("goal"))
+    let saved = j.cents(i.get("saved"))
+    let deposit = j.cents(i.get("deposit"))
+    let periods = j.whole(i.get("periods"), 1, 10000)
+    let left = std.num.max(0, goal - saved)
+    let end = saved + deposit * periods
+    j.put("SAVINGS GOAL\nRemaining: ")
+    j.money(left)
+    j.put("\nRequired per period: ")
+    j.money((left + periods - 1) / periods)
+    j.put("\nProjected balance: ")
+    j.money(end)
+    if end < goal { j.put("\nShortfall: "); j.money(goal - end) } else { j.put("\nGoal covered by the deadline.") }
+    j.put("\nPeriods needed: ")
+    if left > 0 && deposit == 0 { j.put("No progress with a zero contribution") }
+    else { j.int(if left == 0 { 0 } else { (left + deposit - 1) / deposit }) }
+    j.done()?
+}
+
+namespace plan.subscriptions
+
+pub fn spec() -> kit.Spec {
+    plan.form("subscription-costs", "a!~input~Subscriptions~Music | 10.99 | monthly\nStorage | 24 | yearly\nNewsletter | 2 | weekly~One name | cost | weekly, monthly, quarterly or yearly. Use one currency.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let total: i64 = 0
+    let words: [str; 4] = ["weekly", "monthly", "quarterly", "yearly"]
+    let times: [i64; 5] = [52, 12, 4, 1, 0]
+    j.put("SUBSCRIPTION AUDIT\n")
+    let rows = j.rows(i.get("input"), 3)
+    for r in rows {
+        let k = plan.find(words, kit.lower_key(r[2]))
+        if k == 4 { j.bad("Billing cycle must be weekly, monthly, quarterly or yearly.") }
+        let year = j.cents(r[1]) * times[k]
+        total += year
+        j.put(r[0])
+        j.put(": ")
+        j.money(year)
+        j.put(" / year\n")
+    }
+    j.put("\nAnnual total: ")
+    j.money(total)
+    j.put("\nMonthly equivalent: ")
+    j.money((total + 6) / 12)
+    j.done()?
+}
+
+namespace plan.unit_price
+
+pub fn spec() -> kit.Spec {
+    plan.form("unit-price", "a!~input~Products~Small pack | 3.50 | 500\nLarge pack | 6.00 | 1000~One product | price | quantity in the SAME unit for every product.^l!:~unit~Quantity unit~g^n!:~basis~Compare price per this many units~100")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let basis = j.amount(i.get("basis"), "Comparison quantity", 0.0001, 1_000_000.0)
+    let rows = j.rows(i.get("input"), 3)
+    let each: Vec<f64> = []
+    for r in rows {
+        let cost = j.cents(r[1]).to_f64()
+        each.push(cost / j.quantity(r[2]))
+    }
+    j.put("UNIT PRICE COMPARISON")
+    let place: i64 = 0
+    for n in plan.order(each) {
+        place += 1
+        j.put("\n")
+        j.int(place)
+        j.put(". ")
+        j.put(rows[n][0])
+        j.put(": ")
+        j.put(kit.fixed(plan.round(each[n] * basis) / 100.0, 2))
+        j.put(" per ")
+        j.num(basis)
+        j.put(" ")
+        j.put(i.get("unit"))
+        if place == 1 { j.put(" · best value") }
+    }
+    j.done()?
+}
+
+namespace plan.discount
+
+pub fn spec() -> kit.Spec {
+    plan.form("discount-stack", "n!:~price~Original price~100^a!~input~Successive discounts (%)~20\n10~One percentage per line. Discounts apply sequentially, not additively.^n!:~tax~Tax after discounts (%)~8")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let price = j.cents(i.get("price"))
+    let left = price
+    let n: i64 = 0
+    j.put("DISCOUNT CALCULATOR\n")
+    let rows = j.rows(i.get("input"), 1)
+    for r in rows {
+        let rate = j.amount(r[0], "Discount", 0.0, 100.0)
+        left = plan.round(left.to_f64() * (1.0 - rate / 100.0)).to_i64()
+        n += 1
+        j.put("After discount ")
+        j.int(n)
+        j.put(" (")
+        j.num(rate)
+        j.put("%): ")
+        j.money(left)
+        j.put("\n")
+    }
+    let tax = plan.percent(left, j.amount(i.get("tax"), "Tax", 0.0, 100.0))
+    j.put("Savings before tax: ")
+    j.money(price - left)
+    j.put("\nTax: ")
+    j.money(tax)
+    j.put("\nFinal price: ")
+    j.money(left + tax)
+    j.done()?
+}
+
+namespace plan.recipe
+
+pub fn spec() -> kit.Spec {
+    plan.form("recipe-scale", "a!~input~Ingredients~Flour | 200 | g\nMilk | 150 | ml\nEggs | 2 | each~One ingredient | decimal quantity | unit. Convert fractions to decimals first.^n!:~original~Original servings~4^n!:~target~Desired servings~6")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let target = j.amount(i.get("target"), "Desired servings", 0.01, 10000.0)
+    let ratio = target / j.amount(i.get("original"), "Original servings", 0.01, 10000.0)
+    j.put("SCALED RECIPE · ×")
+    j.num(ratio)
+    let rows = j.rows(i.get("input"), 3)
+    for r in rows {
+        j.put("\n")
+        j.put(r[0])
+        j.put(": ")
+        j.num(j.quantity(r[1]) * ratio)
+        j.put(" ")
+        j.put(r[2])
+    }
+    j.done()?
+}
+
+namespace plan.travel
+
+pub fn spec() -> kit.Spec {
+    plan.form("travel-budget", "a!~input~Trip costs~Lodging | 120 | per night\nFood | 35 | per person per day\nTickets | 50 | per person\nTransport | 80 | once~One cost | amount | once, per night, per person or per person per day.^n!:~people~Travelers~2^n!:~days~Days~3^n!:~nights~Nights~2^n!:~buffer~Contingency (%)~10")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let people = j.whole(i.get("people"), 1, 100)
+    let days = j.whole(i.get("days"), 1, 365)
+    let nights = j.whole(i.get("nights"), 0, 365)
+    let total: i64 = 0
+    let words: [str; 4] = ["once", "per night", "per person", "per person per day"]
+    let times: [i64; 5] = [1, nights, people, people * days, 0]
+    j.put("TRAVEL BUDGET\n")
+    let rows = j.rows(i.get("input"), 3)
+    for r in rows {
+        let k = plan.find(words, kit.lower_key(r[2]))
+        if k == 4 { j.bad("Use once, per night, per person or per person per day.") }
+        let cost = j.cents(r[1]) * times[k]
+        total += cost
+        j.put(r[0])
+        j.put(": ")
+        j.money(cost)
+        j.put("\n")
+    }
+    let extra = plan.percent(total, j.amount(i.get("buffer"), "Contingency", 0.0, 100.0))
+    j.put("\nSubtotal: ")
+    j.money(total)
+    j.put("\nContingency: ")
+    j.money(extra)
+    j.put("\nTotal: ")
+    j.money(total + extra)
+    j.put("\nPer traveler: ")
+    j.money(plan.round((total + extra).to_f64() / people.to_f64()).to_i64())
+    j.done()?
+}

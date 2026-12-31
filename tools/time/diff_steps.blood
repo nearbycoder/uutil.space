@@ -1,0 +1,144 @@
+/// The comparison behind the diff: Myers' algorithm with the same choices as the `diff` npm package,
+/// so that equal inputs give equal patches.
+namespace time.diff
+
+priv const SAME: u8 = 0
+priv const ADD: u8 = 1
+priv const DEL: u8 = 2
+
+/// A piece of a text, as byte offsets.
+@derive(Copy)
+pub struct Span { from: u64, to: u64 }
+
+/// Consecutive tokens with the same fate.
+@derive(Copy)
+pub struct Run { kind: u8, count: u64 }
+
+/// Gives equal pieces equal numbers: each piece gets the index of the first one like it.
+@inline(never)
+priv fn number(text: str, pieces: [Span]) -> Vec<u32> {
+    let size: u64 = 16
+    while size < pieces.len() * 2 { size *= 2 }
+    let table: Vec<u32> = Vec.filled(size, 0)
+    let out: Vec<u32> = []
+    for n in 0..pieces.len() {
+        let p = pieces[n]
+        let h: u32 = 0x811C_9DC5
+        for i in p.from..p.to { h = (h ^ text.byte(i).to_u32()).wrapping_mul(0x0100_0193) }
+        let at = (h ^ (h >> 15)).to_u64() & (size - 1)
+        while table[at] > 0 {
+            let q = pieces[table[at].to_u64() - 1]
+            if text[q.from..q.to] == text[p.from..p.to] { break }
+            at = (at + 1) & (size - 1)
+        }
+        if table[at] == 0 { table[at] = n.to_u32() + 1 }
+        out.push(table[at])
+    }
+    out
+}
+
+priv fn push_run(mut out: Vec<Run>, kind: u8, count: u64) {
+    if count == 0 { return }
+    let last = out.len()
+    if last > 0 && out[last - 1].kind == kind { out[last - 1].count += count } else { out.push(Run { kind, count }) }
+}
+
+/// How many tokens are equal from `a[i]` and `b[k]` on.
+priv fn common(a: [u32], b: [u32], i: u64, k: u64) -> u64 {
+    let n: u64 = 0
+    while i + n < a.len() && k + n < b.len() && a[i + n] == b[k + n] { n += 1 }
+    n
+}
+
+/// The shortest way from `a` to `b`. Every step costs `fuel`; without any left, everything
+/// between the common start and the common end counts as replaced.
+@inline(never)
+priv fn steps(a: [u32], b: [u32], mut fuel: i64) -> Vec<Run> {
+    let (al, bl) = (a.len().to_i64(), b.len().to_i64())
+    // For each diagonal the number of tokens of `a` used by the longest path there, or -1.
+    // One bit for each step says whether it removed a token.
+    let best: Vec<i64> = Vec.filled((al + bl + 3).to_u64(), -1)
+    let bits: Vec<u32> = []
+    let count: u64 = 0
+    let rounds: Vec<(i64, u64)> = []
+    let zero = bl + 1
+    let out: Vec<Run> = []
+    let start = common(a, b, 0, 0)
+    push_run(mut out, SAME, start)
+    if start == a.len() && start == b.len() { return out }
+    best[zero.to_u64()] = start.to_i64()
+    let (low, high) = (-bl, al)
+    let end: i64 = 0
+    let found = false
+    let edits: i64 = 1
+    while !found && edits <= al + bl && fuel > 0 {
+        let k = std.num.max(low, -edits)
+        rounds.push((k, count))
+        while k <= std.num.min(high, edits) {
+            let at = (zero + k).to_u64()
+            let (del, add) = (best[at - 1], best[at + 1])
+            if del >= 0 { best[at - 1] = -1 }
+            let can_add = add >= 0 && add - k > 0 && add - k <= bl
+            let can_del = del >= 0 && del < al
+            if count % 32 == 0 { bits.push(0) }
+            count += 1
+            fuel -= 1
+            if !can_add && !can_del {
+                best[at] = -1
+                k += 2
+                continue
+            }
+            let used = add
+            if can_del && !(can_add && del < add) {
+                used = del + 1
+                let bit: u32 = 1 << ((count - 1) % 32).to_u32()
+                bits[bits.len() - 1] = bits[bits.len() - 1] | bit
+            }
+            let n = common(a, b, used.to_u64(), (used - k).to_u64()).to_i64()
+            used += n
+            fuel -= n
+            if used >= al && used - k >= bl {
+                end = k
+                found = true
+                break
+            }
+            best[at] = used
+            if used >= al { high = std.num.min(high, k - 1) }
+            if used - k >= bl { low = std.num.max(low, k + 1) }
+            k += 2
+        }
+        edits += 1
+    }
+    if !found {
+        let tail: u64 = 0
+        while tail < a.len() - start && tail < b.len() - start && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+        push_run(mut out, DEL, a.len() - start - tail)
+        push_run(mut out, ADD, b.len() - start - tail)
+        push_run(mut out, SAME, tail)
+        return out
+    }
+    // Walk back through the decisions, then forward again to find the equal tokens between them.
+    let path: Vec<bool> = []
+    for r in 0..rounds.len() {
+        let (first, from) = rounds[rounds.len() - 1 - r]
+        let bit = from + ((end - first) / 2).to_u64()
+        let del = (bits[bit / 32] >> (bit % 32).to_u32()) & 1 == 1
+        path.push(del)
+        end += if del { -1 } else { 1 }
+    }
+    let (i, k) = (start, start)
+    for r in 0..path.len() {
+        if path[path.len() - 1 - r] {
+            push_run(mut out, DEL, 1)
+            i += 1
+        } else {
+            push_run(mut out, ADD, 1)
+            k += 1
+        }
+        let n = common(a, b, i, k)
+        push_run(mut out, SAME, n)
+        i += n
+        k += n
+    }
+    out
+}

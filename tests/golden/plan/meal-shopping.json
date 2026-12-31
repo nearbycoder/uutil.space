@@ -1,0 +1,12 @@
+{
+  "id": "meal-shopping",
+  "cases": [
+    {"out":["MEAL PLAN\n- Monday pasta\n- Tuesday salad\n\nGROCERY CHECKLIST\n- [ ] Pasta: 200 g\n- [ ] Tomatoes: 5 each"]},
+    {"values":{"input":"Meal | Rice | 1"},"error":"Row 1: use 4 nonempty values separated by |."},
+    {"values":{"input":"Déjeuner | Œufs | 2 | each\ndéjeuner | œufs | 1 | EACH\n夕食 | 米 | 0.5 | kg"},"out":["MEAL PLAN\n- Déjeuner\n- déjeuner\n- 夕食\n\nGROCERY CHECKLIST\n- [ ] Œufs: 3 each\n- [ ] 米: 0.5 kg"]},
+    {"values":{"input":"A | B | 0 | c"},"error":"Quantity: enter a number from 0.0001 to 1000000."},
+    {"values":{"input":"A | B | 0.1 | c\nA | B | 0.2 | c"},"out":["MEAL PLAN\n- A\n\nGROCERY CHECKLIST\n- [ ] B: 0.3 c"]},
+    {"values":{"input":"A | B | 1 | c\r\nC | D | 2 | e"},"out":["MEAL PLAN\n- A\n- C\n\nGROCERY CHECKLIST\n- [ ] B: 1 c\n- [ ] D: 2 e"]},
+    {"values":{"input":"A | B | one | c"},"error":"Quantity: enter a nonnegative decimal number."}
+  ]
+}

@@ -1,0 +1,286 @@
+/// Tasks, hours, appointments, chores and calendar dates.
+namespace plan.capacity
+
+pub fn spec() -> kit.Spec {
+    plan.form("task-capacity", "a!~input~Tasks in priority order~Laundry | 30\nGroceries | 60\nRead | 25~One task | estimated minutes. Your order sets the priority.^n!:~available~Available minutes~90^n!:~buffer~Buffer between tasks (minutes)~5")
+}
+
+/// Lists the accepted (or the deferred) tasks.
+priv fn tasks(mut j: plan.Job, rows: [Vec<str>], minutes: [i64], taken: [bool], want: bool) {
+    let none = true
+    for n in 0..rows.len() {
+        if taken[n] != want { continue }
+        none = false
+        j.put(if want { "- [ ] " } else { "- " })
+        j.put(rows[n][0])
+        j.put(" (")
+        j.int(minutes[n])
+        j.put(" min)\n")
+    }
+    if none { j.put(if want { "No task fits.\n" } else { "(none)\n" }) }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let available = j.whole(i.get("available"), 1, 10080)
+    let buffer = j.whole(i.get("buffer"), 0, 120)
+    let rows = j.rows(i.get("input"), 2)
+    let used: i64 = 0
+    let gap: i64 = 0
+    let minutes: Vec<i64> = []
+    let taken: Vec<bool> = []
+    for r in rows {
+        let m = j.whole(r[1], 1, 10080)
+        let fits = used + m + gap <= available
+        if fits {
+            used += m + gap
+            gap = buffer
+        }
+        minutes.push(m)
+        taken.push(fits)
+    }
+    j.put("TODAY'S PLAN\n")
+    tasks(mut j, rows, minutes, taken, true)
+    j.put("\nUsed: ")
+    j.int(used)
+    j.put(" min\nRemaining: ")
+    j.int(available - used)
+    j.put(" min\n\nDeferred\n")
+    tasks(mut j, rows, minutes, taken, false)
+    j.done()?
+}
+
+namespace plan.week
+
+pub fn spec() -> kit.Spec {
+    plan.form("weekly-time-budget", "a!~input~Weekly activities~Sleep | 56\nWork | 40\nCommute | 5\nMeals | 14\nExercise | 4~One activity | hours per week. Count overlapping activities only once.^n!:~budget~Hours in your planning period~168")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let budget = j.amount(i.get("budget"), "Budget", 0.01, 10000.0)
+    let total = 0.0
+    j.put("TIME BUDGET\n")
+    let rows = j.rows(i.get("input"), 2)
+    for r in rows {
+        let n = j.amount(r[1], "Hours", 0.0, 10000.0)
+        total += n
+        j.put(r[0])
+        j.put(": ")
+        j.num(n)
+        j.put(" h (")
+        j.num(n / budget * 100.0)
+        j.put("%)\n")
+    }
+    j.put("\nCommitted: ")
+    j.num(total)
+    j.put(if total <= budget { " h\nUnallocated: " } else { " h\nOverbooked: " })
+    j.num((budget - total).abs())
+    j.put(" h")
+    j.done()?
+}
+
+namespace plan.overlap
+
+pub fn spec() -> kit.Spec {
+    plan.form("schedule-overlap", "a!~input~Appointments~School run | 08:00 | 08:45\nBreakfast | 08:30 | 09:00\nWork | 09:00 | 17:00~One appointment | start HH:MM | end HH:MM on the same day.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let rows = j.rows(i.get("input"), 3)
+    let from: Vec<i64> = []
+    let to: Vec<i64> = []
+    for r in rows {
+        from.push(j.clock(r[1]))
+        to.push(j.clock(r[2]))
+        if to[to.len() - 1] <= from[to.len() - 1] { j.bad("End time must follow start time on the same day.") }
+    }
+    let hits: Vec<(u64, u64)> = []
+    for a in 0..rows.len() {
+        for b in a + 1..rows.len() {
+            if from[a] < to[b] && from[b] < to[a] { hits.push((a, b)) }
+        }
+    }
+    j.put("SCHEDULE CHECK\n")
+    j.int(rows.len().to_i64())
+    j.put(" appointments · ")
+    j.int(hits.len().to_i64())
+    j.put(" conflicts\n\n")
+    for h in hits {
+        let (a, b) = h
+        let start = std.num.max(from[a], from[b])
+        let end = std.num.min(to[a], to[b])
+        j.put(rows[a][0])
+        j.put(" ↔ ")
+        j.put(rows[b][0])
+        j.put(": ")
+        j.span(start, end)
+        j.put(" (")
+        j.int(end - start)
+        j.put(" min)\n")
+    }
+    if hits.is_empty() { j.put("No overlapping appointments.") }
+    j.done()?
+}
+
+namespace plan.agenda
+
+pub fn spec() -> kit.Spec {
+    plan.form("meeting-agenda", "a!~input~Agenda topics~Check-in | 5\nDiscuss options | 20\nDecisions and next steps | 10~One topic | minutes.^l!:~start~Start time (HH:MM)~10:00^n!:~budget~Meeting budget (minutes)~30")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let start = j.clock(i.get("start"))
+    let budget = j.whole(i.get("budget"), 1, 1440)
+    let at = start
+    j.put("MEETING AGENDA\n")
+    let rows = j.rows(i.get("input"), 2)
+    for r in rows {
+        let begin = at
+        at += j.whole(r[1], 1, 1440)
+        if at >= 1440 { j.bad("Agenda must finish before midnight."); break }
+        j.span(begin, at)
+        j.put("  ")
+        j.put(r[0])
+        j.put("\n")
+    }
+    let spare = budget - (at - start)
+    j.put("\nTotal: ")
+    j.int(at - start)
+    j.put(if spare < 0 { " min\nOver budget: " } else { " min\nSpare time: " })
+    j.int(spare.abs())
+    j.put(" min")
+    j.done()?
+}
+
+namespace plan.chores
+
+pub fn spec() -> kit.Spec {
+    plan.form("chore-rotation", "a!~input~Chores~Dishes\nVacuum\nTrash~One chore per line.^a!~people~Household members~Alex\nSam\nJordan~One unique name per line.^n!:~weeks~Weeks to plan~3^n!:~offset~Starting rotation offset~0")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let chores = j.rows(i.get("input"), 1)
+    let people = j.rows(i.get("people"), 1)
+    j.unique(people)
+    let weeks = j.whole(i.get("weeks"), 1, 52)
+    let next = j.whole(i.get("offset"), 0, 10000).to_u64()
+    if people.is_empty() { return j.done()? }
+    for w in 0..weeks {
+        j.put(if w > 0 { "\nWeek " } else { "Week " })
+        j.int(w + 1)
+        j.put("\n")
+        for c in 0..chores.len() {
+            j.put("- ")
+            j.put(chores[c][0])
+            j.put(": ")
+            j.put(people[(c + next) % people.len()][0])
+            j.put("\n")
+        }
+        next += 1
+    }
+    j.done()?
+}
+
+namespace plan.habit
+
+pub fn spec() -> kit.Spec {
+    plan.form("habit-streak", "a!~input~Completed dates~2026-10-01\n2026-10-02\n2026-10-04~One YYYY-MM-DD per completed day. Duplicate dates count once.^l!:~start~Tracking start~2026-10-01^l!:~asof~As of date~2026-10-05")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let start = j.date(i.get("start"))
+    let days = j.date(i.get("asof")) - start + 1
+    if days < 1 || days > 3660 { j.bad("Tracking range must contain 1–3,660 days."); return j.done()? }
+    let done: Vec<bool> = Vec.filled(days.to_u64(), false)
+    let count: i64 = 0
+    let outside = false
+    let rows = j.rows(i.get("input"), 1)
+    for r in rows {
+        let d = j.date(r[0]) - start
+        if d < 0 || d >= days { outside = true; continue }
+        if !done[d.to_u64()] { count += 1 }
+        done[d.to_u64()] = true
+    }
+    if outside { j.bad("Completed dates must fall inside the tracking range.") }
+    let longest: i64 = 0
+    let streak: i64 = 0
+    let before: i64 = 0
+    for d in done {
+        before = streak
+        streak = if d { streak + 1 } else { 0 }
+        longest = std.num.max(longest, streak)
+    }
+    j.put("HABIT SUMMARY\nCompleted: ")
+    j.int(count)
+    j.put(" / ")
+    j.int(days)
+    j.put(" days\nCompletion: ")
+    j.num(count.to_f64() / days.to_f64() * 100.0)
+    j.put("%\nLongest streak: ")
+    j.int(longest)
+    j.put(" days\nCurrent streak: ")
+    // The current streak may end on the last day or the day before it.
+    j.int(if streak > 0 { streak } else { before })
+    j.put(" days")
+    j.done()?
+}
+
+namespace plan.countdown
+
+pub fn spec() -> kit.Spec {
+    plan.form("date-countdown", "a!~input~Upcoming dates~Trip | 2026-10-20\nBirthday | 2026-11-03\nRenewal | 2026-09-30~One event | YYYY-MM-DD.^l!:~asof~Reference date~2026-10-02")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let today = j.date(i.get("asof"))
+    let rows = j.rows(i.get("input"), 2)
+    let days: Vec<f64> = []
+    for r in rows { days.push((j.date(r[1]) - today).to_f64()) }
+    j.put("DATE COUNTDOWNS\n")
+    for n in plan.order(days) {
+        let d = days[n].to_i64()
+        j.put(rows[n][0])
+        j.put(" · ")
+        j.put(rows[n][1])
+        j.put(if d > 0 { ": in " } else { ": " })
+        if d == 0 { j.put("today\n"); continue }
+        j.int(d.abs())
+        j.put(if d > 0 { " days\n" } else { " days ago\n" })
+    }
+    j.done()?
+}
+
+namespace plan.reading
+
+pub fn spec() -> kit.Spec {
+    plan.form("reading-plan", "n!:~pages~Total pages~320^n!:~read~Pages already read~80^n!:~days~Reading days remaining~12^n!:~speed~Pages per hour~30")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let pages = j.whole(i.get("pages"), 1, 100000)
+    let left = pages - j.whole(i.get("read"), 0, pages)
+    let days = j.whole(i.get("days"), 1, 366)
+    let speed = j.amount(i.get("speed"), "Reading speed", 0.01, 10000.0)
+    j.put("READING PLAN\nRemaining: ")
+    j.int(left)
+    j.put(" pages\nDaily target: ")
+    j.int((left + days - 1) / days)
+    j.put(" pages\nEstimated time: ")
+    j.num(left.to_f64() / speed)
+    j.put(" h\n")
+    for d in 0..days {
+        j.put("\nDay ")
+        j.int(d + 1)
+        j.put(": ")
+        j.int((left + days - 1 - d) / days)
+        j.put(" pages")
+    }
+    j.done()?
+}

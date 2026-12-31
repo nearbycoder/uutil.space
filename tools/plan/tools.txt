@@ -1,0 +1,21 @@
+# tool-id  namespace
+shopping-list                  shopping
+packing-list                   packing
+task-priority                  priority
+task-capacity                  capacity
+weekly-time-budget             week
+schedule-overlap               overlap
+meeting-agenda                 agenda
+chore-rotation                 chores
+habit-streak                   habit
+date-countdown                 countdown
+reading-plan                   reading
+expense-settlement             settlement
+savings-goal                   savings
+subscription-costs             subscriptions
+unit-price                     unit_price
+discount-stack                 discount
+recipe-scale                   recipe
+travel-budget                  travel
+meal-shopping                  meals
+checklist-format               checklist

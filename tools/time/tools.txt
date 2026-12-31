@@ -1,0 +1,11 @@
+# tool-id  namespace
+unix-time-converter            unix
+batch-timestamp-converter      batch
+timezone-meeting-planner       meeting
+duration-calculator            duration
+business-day-calculator        business
+date-difference                difference
+cron-job-parser                cron_parser
+cron-builder                   cron_builder
+regexp-tester                  regex
+text-diff                      diff

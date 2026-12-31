@@ -142,6 +142,19 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:.95em 1.2em
 table{border-collapse:collapse;width:100%}
 th,td{padding:.35em 1.6ch .35em 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere;min-width:7ch}
 th{color:var(--ink3);font-weight:400}
+.diff{table-layout:fixed;font-size:.9em;border:1px solid var(--line);background:var(--panel)}
+.diff td{min-width:0;padding:.05em .8ch;border:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff .n{width:5.5ch;padding-right:1ch;text-align:right;color:var(--ink3);user-select:none}
+.diff [data-k=del]{background:#e62b4526}
+.diff [data-k=add]{background:#3fae5e24}
+.diff :is(del,ins){text-decoration:none}
+.diff del{background:#e62b4566}
+.diff ins{background:#3fae5e59}
+.diff [data-k=note],.diff summary,.diff [data-k=gap]>td{color:var(--ink3)}
+.diff [data-k=gap]>td{padding:0;border-block:1px dashed var(--line)}
+.diff summary{padding:.2em .8ch;cursor:pointer}
+.diff .diff{border:0;font-size:1em}
+@media(max-width:700px){.diff{font-size:.75em}.diff .n{width:4ch}}
 .metrics{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15ch),1fr));gap:1.1em 1.6em}
 dt{color:var(--ink3)}
 dd{font-size:1.3em;overflow-wrap:anywhere}
@@ -170,8 +183,8 @@ dialog input[name=q],dialog textarea[name=x]{display:none}
 dialog:is([data-view=find],[data-view=send]) input[name=q],dialog[data-view=paste] textarea[name=x]{display:block}
 .item{display:flex;flex-wrap:wrap;gap:.2em 1.4em;align-items:baseline;padding:.6em 0;border-bottom:1px solid var(--line)}
 .item p{flex:1 1 16ch;overflow-wrap:anywhere}
-.item small,.item button:not(.link),dialog .bar>button{color:var(--ink3)}
-:is(.item,dialog .bar) button:hover{color:var(--ink)}
+.item small,.item button:not(.link),.head button,.hits>div>button,dialog .bar>button{color:var(--ink3)}
+:is(.item,.head,.hits>div,dialog .bar) button:hover{color:var(--ink)}
 .acts [aria-pressed]{color:var(--ink3)}
 .acts [aria-pressed=true]{color:var(--redtext)}
 .head,.hits>div{display:flex;align-items:baseline;gap:1.5ch}

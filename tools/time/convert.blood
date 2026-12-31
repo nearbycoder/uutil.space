@@ -1,0 +1,166 @@
+/// Single instants: Unix time, lists of timestamps and the distance between two dates.
+namespace time.unix
+
+pub fn spec() -> kit.Spec {
+    let s = time.form("a~input~1700000000 or 2026-02-24T18:25:00Z~1700000000~~Unix time or date string", "Convert", "timestamp.json")
+    s.actions.push(kit.Action { label: "Now", ghost: true })
+    s
+}
+
+/// The parts of a Unix number, a digit string with an optional minus.
+priv fn parse(value: str, env: kit.Env) -> Option<i64> fails { kit.Fail } {
+    let from: u64 = if value.starts_with("-") { 1 } else { 0 }
+    let to = time.digits(value, from)
+    if to < value.len() || to == from { return time.dates.parse(value, env)? }
+    if kit.read_num(value[from..to]) > 1.7976931348623157e308 { fail time.stop("Timestamp is outside the supported range.") }
+    let n = time.whole(value, from, to)
+    // Large numbers are milliseconds already.
+    if n < 100_000_000_000 { n *= 1000 }
+    if n > time.dates.MAX { return .None }
+    .Some(if from == 1 { -n } else { n })
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("input")
+    if i.action == 1 {
+        let c = i.env.now_ms / 1000 - (if i.env.now_ms % 1000 < 0 { 1 } else { 0 })
+        input = "$c"
+    }
+    let value = kit.trim(input)
+    if value.is_empty() { fail time.stop("Enter a Unix timestamp or date string.") }
+    let .Some(ms) = parse(value, i.env)? else { fail time.stop("Could not parse that timestamp or date.") }
+    let c = kit.clock(ms)
+    let utc = time.name3(time.DAYS, c.weekday)
+    kit.put(mut utc, ", ")
+    kit.put(mut utc, kit.pad(c.day, 2))
+    kit.put(mut utc, " ")
+    kit.put(mut utc, time.name3(time.MONTHS, c.month - 1))
+    kit.put(mut utc, if c.year < 0 { " -" } else { " " })
+    kit.put(mut utc, kit.pad(c.year.abs(), 4))
+    kit.put(mut utc, " ")
+    kit.put(mut utc, time.hms(c))
+    kit.put(mut utc, " GMT")
+    let j = time.json()
+    j.open("", "{")
+    j.text("iso", kit.iso(ms))
+    j.text("utc", utc)
+    j.text("locale", i.env.ask("date:$ms:{\"year\":\"numeric\",\"month\":\"numeric\",\"day\":\"numeric\",\"hour\":\"numeric\",\"minute\":\"numeric\",\"second\":\"numeric\"}")?)
+    j.int("unixSeconds", (ms - c.ms) / 1000)
+    j.int("unixMilliseconds", ms)
+    j.close("}")
+    let out = j.done()?
+    // The button also shows the time it used.
+    if i.action == 1 { out.set.push(("input", move input)) }
+    out
+}
+
+namespace time.batch
+
+pub fn spec() -> kit.Spec {
+    time.form("a!~input~Timestamps (one per line)~0\n1700000000\nnot-a-timestamp^s:~unit~Input format~Unix seconds;Unix milliseconds;ISO 8601", "Run tool", "timestamps.json")
+}
+
+priv struct Row { line: i64, text: str, ms: i64, error: str }
+
+priv fn parse(input: str, unit: str) -> i64 fails { kit.Fail } {
+    if unit == "ISO 8601" { return time.dates.instant(input)? }
+    let from: u64 = if input.starts_with("-") { 1 } else { 0 }
+    let to = time.digits(input, from)
+    let end = to
+    if to > from && to < input.len() && input.byte(to) == '.' {
+        end = time.digits(input, to + 1)
+        if end == to + 1 || end > to + 4 { end = 0 }
+    }
+    if to == from || end != input.len() { fail time.stop("Expected a numeric Unix timestamp.") }
+    let x = kit.read_num(input)
+    // `Math.round`
+    if unit == "Unix seconds" {
+        x *= 1000.0
+        let low = x.floor()
+        x = if x - low >= 0.5 { low + 1.0 } else { low }
+    }
+    if !kit.is_whole(x) || x.abs() > 8.64e15 { fail time.stop("Timestamp exceeds the supported range or millisecond precision.") }
+    x.to_i64()
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("input")
+    let unit = i.get("unit")
+    let bad: i64 = 0
+    let rows: Vec<Row> = []
+    let line: i64 = 0
+    let at: u64 = 0
+    while at <= input.len() {
+        let end = kit.until(input, at, '\n')
+        let text = kit.trim(input[at..end])
+        at = end + 1
+        line += 1
+        if line > 1000 { fail time.stop("Use at most 1,000 lines.") }
+        if text.is_empty() { continue }
+        let error = ""
+        let ms = parse(text, unit) catch { e => { if e is .Msg(m) { error = m.clone() }; 0 } }
+        if !error.is_empty() { bad += 1 }
+        rows.push(Row { line, text: move text, ms, error: move error })
+    }
+    let j = time.json()
+    j.open("", "{")
+    j.int("valid", rows.len().to_i64() - bad)
+    j.int("invalid", bad)
+    j.open("results", "[")
+    for r in rows {
+        j.open("", "{")
+        j.int("line", r.line)
+        j.text("input", r.text)
+        if r.error.is_empty() {
+            j.text("iso", kit.iso(r.ms))
+            j.num("unixSeconds", r.ms.to_f64() / 1000.0)
+            j.int("unixMilliseconds", r.ms)
+        } else { j.text("error", r.error) }
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.done()?
+}
+
+namespace time.difference
+
+pub fn spec() -> kit.Spec {
+    time.form("d~start~Start date~2026-01-01T09:00~~Start^d~end~End date~2026-01-03T11:30~~End", "Calculate Difference", "difference.json")
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let start = time.dates.parse(i.get("start"), i.env)?
+    let end = time.dates.parse(i.get("end"), i.env)?
+    if start.is_none() || end.is_none() { fail time.stop("Enter two valid dates or timestamps.") }
+    let ms = (end ?? 0) - (start ?? 0)
+    let sign = ms
+    if ms < 0 { ms = -ms }
+    let parts: [i64; 4] = [ms / 86_400_000, ms / 3_600_000 % 24, ms / 60_000 % 60, ms / 1000 % 60]
+    let names: [str; 4] = ["days", "hours", "minutes", "seconds"]
+    let j = time.json()
+    j.open("", "{")
+    j.text("direction", if sign == 0 { "same" } else if sign > 0 { "after" } else { "before" })
+    j.int("milliseconds", ms)
+    let x = ms.to_f64()
+    j.num("totalSeconds", x / 1000.0)
+    j.num("totalMinutes", x / 60_000.0)
+    j.num("totalHours", x / 3_600_000.0)
+    j.num("totalDays", x / 86_400_000.0)
+    j.open("duration", "{")
+    let human = ""
+    for n in 0..4 {
+        j.int(names[n], parts[n])
+        if parts[n] == 0 && (n < 3 || ms > 0) { continue }
+        if !human.is_empty() { kit.put(mut human, " ") }
+        kit.put(mut human, kit.pad(parts[n], 1))
+        kit.put(mut human, names[n][0..1])
+    }
+    j.close("}")
+    j.text("human", human)
+    j.close("}")
+    j.done()?
+}

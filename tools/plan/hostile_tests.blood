@@ -1,0 +1,54 @@
+/// Every tool must answer hostile input: a result or a readable failure, never a trap.
+namespace plan
+
+/// Inputs that break careless scanners, and long lists at the limits of every column.
+priv fn hostile() -> Vec<str> {
+    let out: Vec<str> = [
+        "", " ", "a", "é", "😀", "\u{301}", "|", "||", "\"", "-", ".", "0", "-1", "1e999", "-1e999", "NaN", "0.00001",
+        "99999999999999999999999999", "-9223372036854775808", "\0", "\u{1}\u{2}\u{1b}", "\r\n", "\r\n\r\n", "[x]", "- [x]", "[", "é|é|é",
+        "\u{a0}\u{2003}\u{feff}", "- ", "[ ]a", "9999-99-99", "0000-00-00", "99:99", "é000-00-00", "𝒳|1|1\n|", "a|b|c|d|e",
+    ]
+    out.push("[".repeat(5000))
+    out.push("({<".repeat(5000))
+    out.push("é".repeat(100_000))
+    out.push("9".repeat(100_000))
+    out.push("\n".repeat(100_000))
+    let tails: [str; 17] = [
+        "", " | 1000000", " | 10000", " | 0", " | 1000000 | yearly", " | 1000000 | weekly", " | 1000000 | per person per day",
+        " | 0.0001 | g", " | 1000000 | 0.0001", " | 0 | 1000000", " | x | 1000000 | g", " | 00:00 | 23:59", " | 0001-01-01", " | 9999-12-31",
+        " | yes | no", " | a | 10000", " | 0.01",
+    ]
+    for t in tails {
+        let rows = ""
+        for n in 0..500 { rows.push("n$n$t\n") }
+        out.push(move rows)
+    }
+    let dates = ""
+    for n in 1..29 { dates.push("2026-02-${kit.pad(n.to_i64(), 2)}\n") }
+    out.push(move dates)
+    out
+}
+
+test "hostile input never traps" {
+    let texts = hostile()
+    let rows = provide { std.sys.Host } { std.sys.Fs.read_text("tools/plan/tools.txt")? }
+    let ran: u64 = 0
+    for line in rows.lines() {
+        let id: view str = line.split(" ")[0]
+        let .Some(spec) = spec(id) else { continue }
+        for text in texts {
+            // Each field alone, then all of them together.
+            for only in 0..spec.fields.len() + 1 {
+                let i = kit.Input { id: id.to_owned() }
+                for n in 0..spec.fields.len() {
+                    let f = spec.fields[n]
+                    i.values.push((f.key.clone(), (if n == only || only == spec.fields.len() { text } else { f.value }).clone()))
+                }
+                let res = run(i)
+                assert res is .Ok(_) || res is .Err(.Msg(_))
+                ran += 1
+            }
+        }
+    }
+    assert ran > 2000
+}

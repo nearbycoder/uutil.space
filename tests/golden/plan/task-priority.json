@@ -1,0 +1,12 @@
+{
+  "id": "task-priority",
+  "cases": [
+    {"out":["Do first\n- [ ] Book appointment\n\nSchedule\n- [ ] Plan weekend\n\nDelegate if possible\n- [ ] Reply to promo\n\nConsider dropping\n- [ ] Browse sale"]},
+    {"values":{"input":"Task | maybe | yes"},"error":"Urgent and important must be yes or no."},
+    {"values":{"input":"Task | YES | No\nB | no | YES"},"out":["Do first\n(none)\n\nSchedule\n- [ ] B\n\nDelegate if possible\n- [ ] Task\n\nConsider dropping\n(none)"]},
+    {"values":{"input":"x | yes | yes"},"out":["Do first\n- [ ] x\n\nSchedule\n(none)\n\nDelegate if possible\n(none)\n\nConsider dropping\n(none)"]},
+    {"values":{"input":"✈️ Réserver | no | no\r\n買い物 | yes | no"},"out":["Do first\n(none)\n\nSchedule\n(none)\n\nDelegate if possible\n- [ ] 買い物\n\nConsider dropping\n- [ ] ✈️ Réserver"]},
+    {"values":{"input":"x | yes"},"error":"Row 1: use 3 nonempty values separated by |."},
+    {"values":{"input":"x | yes | y"},"error":"Urgent and important must be yes or no."}
+  ]
+}

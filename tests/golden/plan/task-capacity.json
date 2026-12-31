@@ -1,0 +1,17 @@
+{
+  "id": "task-capacity",
+  "cases": [
+    {"out":["TODAY'S PLAN\n- [ ] Laundry (30 min)\n- [ ] Read (25 min)\n\nUsed: 60 min\nRemaining: 30 min\n\nDeferred\n- Groceries (60 min)"]},
+    {"values":{"input":"A | 50\nB | 100\nC | 35"},"out":["TODAY'S PLAN\n- [ ] A (50 min)\n- [ ] C (35 min)\n\nUsed: 90 min\nRemaining: 0 min\n\nDeferred\n- B (100 min)"]},
+    {"values":{"input":"A | 90"},"out":["TODAY'S PLAN\n- [ ] A (90 min)\n\nUsed: 90 min\nRemaining: 0 min\n\nDeferred\n(none)"]},
+    {"values":{"input":"A | 91"},"out":["TODAY'S PLAN\nNo task fits.\n\nUsed: 0 min\nRemaining: 90 min\n\nDeferred\n- A (91 min)"]},
+    {"values":{"available":"0"},"error":"Enter a whole number between 1 and 10080."},
+    {"values":{"available":"10080","buffer":"120","input":"A | 5000\nB | 5000\nC | 1"},"out":["TODAY'S PLAN\n- [ ] A (5000 min)\n- [ ] C (1 min)\n\nUsed: 5121 min\nRemaining: 4959 min\n\nDeferred\n- B (5000 min)"]},
+    {"values":{"buffer":"121"},"error":"Enter a whole number between 0 and 120."},
+    {"values":{"buffer":"-1"},"error":"Enter a whole number between 0 and 120."},
+    {"values":{"input":"A | 0"},"error":"Enter a whole number between 1 and 10080."},
+    {"values":{"input":"A | 1.5"},"error":"Enter a whole number between 1 and 10080."},
+    {"values":{"input":"Üben 🎹 | 10\n散歩 | 20","buffer":"0"},"out":["TODAY'S PLAN\n- [ ] Üben 🎹 (10 min)\n- [ ] 散歩 (20 min)\n\nUsed: 30 min\nRemaining: 60 min\n\nDeferred\n(none)"]},
+    {"values":{"input":"A"},"error":"Row 1: use 2 nonempty values separated by |."}
+  ]
+}

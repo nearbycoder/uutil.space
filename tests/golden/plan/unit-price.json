@@ -1,0 +1,19 @@
+{
+  "id": "unit-price",
+  "cases": [
+    {"out":["UNIT PRICE COMPARISON\n1. Large pack: 0.60 per 100 g · best value\n2. Small pack: 0.70 per 100 g"]},
+    {"values":{"input":"Empty | 1 | 0"},"error":"Quantity: enter a number from 0.0001 to 1000000."},
+    {"values":{"basis":"0"},"error":"Comparison quantity: enter a number from 0.0001 to 1000000."},
+    {"values":{"basis":"1","unit":"个"},"out":["UNIT PRICE COMPARISON\n1. Large pack: 0.01 per 1 个 · best value\n2. Small pack: 0.01 per 1 个"]},
+    {"values":{"input":"A | 1 | 3\nB | 2 | 6\nC | 0 | 1","basis":"1"},"out":["UNIT PRICE COMPARISON\n1. C: 0.00 per 1 g · best value\n2. A: 0.33 per 1 g\n3. B: 0.33 per 1 g"]},
+    {"values":{"input":"A | 1000000 | 0.0001","basis":"1000000"},"out":["UNIT PRICE COMPARISON\n1. A: 10000000000000000.00 per 1000000 g · best value"]},
+    {"values":{"unit":" kg "},"out":["UNIT PRICE COMPARISON\n1. Large pack: 0.60 per 100  kg  · best value\n2. Small pack: 0.70 per 100  kg "]},
+    {"values":{"basis":"0.0001"},"out":["UNIT PRICE COMPARISON\n1. Large pack: 0.00 per 0.0001 g · best value\n2. Small pack: 0.00 per 0.0001 g"]},
+    {"values":{"input":"Größe L 🧃 | 4.99 | 1.5\nM | 2.49 | .75","unit":"l","basis":"1"},"out":["UNIT PRICE COMPARISON\n1. M: 3.32 per 1 l · best value\n2. Größe L 🧃: 3.33 per 1 l"]},
+    {"values":{"input":"A | x | 1"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"A | 1 | x"},"error":"Quantity: enter a nonnegative decimal number."},
+    {"values":{"basis":"x"},"error":"Comparison quantity: enter a nonnegative decimal number."},
+    {"values":{"basis":"1.23456"},"out":["UNIT PRICE COMPARISON\n1. Large pack: 0.01 per 1.2346 g · best value\n2. Small pack: 0.01 per 1.2346 g"]},
+    {"values":{"input":"a | 1.05 | 100\nb | 1.15 | 100","basis":"10"},"out":["UNIT PRICE COMPARISON\n1. a: 0.11 per 10 g · best value\n2. b: 0.12 per 10 g"]}
+  ]
+}

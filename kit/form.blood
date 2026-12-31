@@ -1,0 +1,61 @@
+/// Compact form descriptions. A `Spec` literal costs about 300 bytes of code per field; the same
+/// field written as text costs its text.
+namespace kit
+
+/// Fields separated by `^`, cells by `~`: `kind~key~label~value~help~title` (the last two may be
+/// missing). Kinds: `a` text area, `l` line, `n` number, `s` select, `d` date and time. After the
+/// kind, `!` marks a required field and `:` a setting. A select's value cell holds its options
+/// separated by `;`, each `value` or `value=label`; the first is the default.
+pub fn form(desc: str) -> Vec<Field> {
+    let out: Vec<Field> = []
+    let from: u64 = 0
+    while from < desc.len() {
+        let end = until(desc, from, '^')
+        let f = Field { key: "", label: "" }
+        let cell: u64 = 0
+        let at = from
+        while at <= end {
+            let stop = std.num.min(until(desc, at, '~'), end)
+            let text = desc[at..stop].clone()
+            if cell == 0 {
+                f.optional = until(text, 0, '!') == text.len()
+                f.setting = until(text, 0, ':') < text.len()
+                f.kind = match text.byte(0) {
+                    'a' => .Area { rows: 7 },
+                    'n' => .Number,
+                    's' => .Select([]),
+                    'd' => .DateTime,
+                    _ => .Line,
+                }
+            } else if cell == 1 { f.key = move text }
+            else if cell == 2 { f.label = move text }
+            else if cell == 4 { f.help = move text }
+            else if cell == 5 { f.title = move text }
+            else if f.kind is .Select(_) {
+                let opts: Vec<(str, str)> = []
+                let p: u64 = 0
+                while p <= text.len() {
+                    let q = until(text, p, ';')
+                    let eq = std.num.min(until(text, p, '='), q)
+                    opts.push((text[p..eq].clone(), text[(if eq < q { eq + 1 } else { p })..q].clone()))
+                    p = q + 1
+                }
+                f.value = opts[0].0.clone()
+                f.kind = .Select(move opts)
+            } else { f.value = move text }
+            cell += 1
+            at = stop + 1
+        }
+        out.push(move f)
+        from = end + 1
+    }
+    out
+}
+
+/// Byte offset of `b` at or after `from`, or the end of the text.
+@inline(never)
+pub fn until(s: str, from: u64, b: u8) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != b { i += 1 }
+    i
+}

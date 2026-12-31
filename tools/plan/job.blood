@@ -1,0 +1,245 @@
+/// Rows, amounts, dates and output shared by the planning tools.
+///
+/// Reading helpers never fail: they remember the first problem in `Job.err`, answer the smallest
+/// allowed value, and `Job.done` turns the problem into the tool's failure. That keeps the twenty
+/// tools small, because no call needs its own error path.
+namespace plan
+
+pub struct Job { priv out: str = "", priv err: str = "" }
+
+/// An empty result.
+pub fn job() -> Job { Job {} }
+
+/// A tool's form: `fields` is a `kit.form` description.
+pub fn form(id: str, fields: str) -> kit.Spec {
+    kit.Spec { fields: kit.form(fields), actions: [kit.Action { label: "Run tool" }], filename: "$id.txt", limit: 200_000 }
+}
+
+// ── Reading ────────────────────────────────────────────────────────────────
+
+/// Remembers the first problem.
+@inline(never)
+pub fn Job.bad(mut j: Job, msg: str) { if j.err.is_empty() { kit.put(mut j.err, msg) } }
+
+/// Remembers the problem a shared helper reported.
+priv fn Job.caught(mut j: Job, e: kit.Fail) { if e is .Msg(m) { j.bad(m) } }
+
+/// The nonblank lines of a field, each split at `|` into exactly `columns` nonempty cells.
+@inline(never)
+pub fn Job.rows(mut j: Job, input: str, columns: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let at: u64 = 0
+    while at <= input.len() {
+        let end = kit.until(input, at, '\n')
+        let row = kit.trim(input[at..end])
+        at = end + 1
+        if row.is_empty() { continue }
+        let cells: Vec<str> = []
+        let from: u64 = 0
+        while from <= row.len() {
+            let to = kit.until(row, from, '|')
+            cells.push(kit.trim(row[from..to]))
+            from = to + 1
+        }
+        out.push(move cells)
+    }
+    if out.is_empty() || out.len() > 500 { j.bad("Enter between 1 and 500 nonblank rows."); return [] }
+    for i in 0..out.len() {
+        let ok = out[i].len() == columns
+        for c in out[i] { if c.is_empty() { ok = false } }
+        if !ok { j.bad("Row ${i + 1}: use $columns nonempty values separated by |."); return [] }
+    }
+    out
+}
+
+/// A whole number, or `min` when the text is not one.
+@inline(never)
+pub fn Job.whole(mut j: Job, value: str, min: i64, max: i64) -> i64 {
+    kit.integer(value, min, max) catch { e => { j.caught(e); min } }
+}
+
+/// Digits with an optional fraction of at most `places` digits. `bare` also allows ".5".
+priv fn decimal(t: str, places: u64, bare: bool) -> bool {
+    let i: u64 = 0
+    while i < t.len() && std.text.is_ascii_digit(t.byte(i)) { i += 1 }
+    if i == t.len() { return i > 0 }
+    if t.byte(i) != '.' || (i == 0 && !bare) { return false }
+    let from = i + 1
+    i = from
+    while i < t.len() && std.text.is_ascii_digit(t.byte(i)) { i += 1 }
+    i == t.len() && i > from && i - from <= places
+}
+
+/// A nonnegative decimal, or `min` when the text is not one.
+@inline(never)
+pub fn Job.amount(mut j: Job, value: str, label: str, min: f64, max: f64) -> f64 {
+    let t = kit.trim(value)
+    if !decimal(t, 1_000_000, true) { j.bad("$label: enter a nonnegative decimal number."); return min }
+    let n = kit.read_num(t)
+    if n < min || n > max { j.bad("$label: enter a number from ${kit.num(min)} to ${kit.num(max)}."); return min }
+    n
+}
+
+pub fn Job.quantity(mut j: Job, value: str) -> f64 { j.amount(value, "Quantity", 0.0001, 1_000_000.0) }
+
+/// A price in whole cents.
+@inline(never)
+pub fn Job.cents(mut j: Job, value: str) -> i64 {
+    if !decimal(kit.trim(value), 2, false) { j.bad("Amounts must be nonnegative with at most two decimal places."); return 0 }
+    round(j.amount(value, "Amount", 0.0, 1_000_000.0) * 100.0).to_i64()
+}
+
+/// `Math.round(x)` for nonnegative `x`.
+pub fn round(x: f64) -> f64 {
+    let r = x.floor()
+    if x - r >= 0.5 { r + 1.0 } else { r }
+}
+
+/// `part` percent of `cents`, rounded.
+@inline(never)
+pub fn percent(cents: i64, part: f64) -> i64 { round(cents.to_f64() * part / 100.0).to_i64() }
+
+/// Reads `0` as a digit and any other byte of `shape` as itself; answers the number each run of digits makes.
+priv fn shaped(s: str, shape: str) -> Vec<i64> {
+    let out: Vec<i64> = [0]
+    if s.len() != shape.len() { return [] }
+    for i in 0..s.len() {
+        if shape.byte(i) != '0' {
+            if s.byte(i) != shape.byte(i) { return [] }
+            out.push(0)
+        } else {
+            if !std.text.is_ascii_digit(s.byte(i)) { return [] }
+            let k = out.len() - 1
+            out[k] = out[k] * 10 + (s.byte(i) - '0').to_i64()
+        }
+    }
+    out
+}
+
+/// Days since 1970 for a `YYYY-MM-DD` date.
+@inline(never)
+pub fn Job.date(mut j: Job, value: str) -> i64 {
+    let n = shaped(value, "0000-00-00")
+    if n.is_empty() { j.bad("Dates must use YYYY-MM-DD."); return 0 }
+    let days = if n[1] >= 1 && n[1] <= 12 { kit.days_from(n[0], n[1], n[2]) } else { 0 }
+    let (y, m, d) = kit.date_of(days)
+    if y != n[0] || m != n[1] || d != n[2] { j.bad("Enter a valid calendar date."); return 0 }
+    days
+}
+
+/// Minutes after midnight for `HH:MM`.
+@inline(never)
+pub fn Job.clock(mut j: Job, value: str) -> i64 {
+    let n = shaped(value, "00:00")
+    if n.is_empty() || n[0] > 23 || n[1] > 59 { j.bad("Times must use 24-hour HH:MM."); return 0 }
+    n[0] * 60 + n[1]
+}
+
+/// Position of `key` in `xs`, or its length.
+@inline(never)
+pub fn find(xs: [str], key: str) -> u64 {
+    let i: u64 = 0
+    while i < xs.len() && xs[i] != key { i += 1 }
+    i
+}
+
+/// Checks the first cell of every row.
+pub fn Job.unique(mut j: Job, rows: [Vec<str>]) {
+    let seen: Vec<str> = []
+    for r in rows {
+        let k = kit.lower_key(r[0])
+        if find(seen, k) < seen.len() { j.bad("Names must be unique (ignoring case).") }
+        seen.push(move k)
+    }
+}
+
+/// Row numbers ordered by their key, ties in input order.
+@inline(never)
+pub fn order(keys: [f64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in 0..keys.len() {
+        out.push(n)
+        let i = n
+        while i > 0 && keys[out[i - 1]] > keys[n] {
+            out[i] = out[i - 1]
+            i -= 1
+        }
+        out[i] = n
+    }
+    out
+}
+
+// ── Writing ────────────────────────────────────────────────────────────────
+
+@inline(never)
+pub fn Job.put(mut j: Job, s: str) {
+    // Two million UTF-16 units never take more than six million bytes.
+    if j.out.len() > 6_000_000 { j.bad(TOO_LONG); return }
+    kit.put(mut j.out, s)
+}
+
+pub fn Job.len(j: Job) -> u64 { j.out.len() }
+
+priv const TOO_LONG: str = "Result exceeds 2 MB. Reduce the input or output size."
+
+@inline(never)
+pub fn Job.int(mut j: Job, n: i64) { j.put("$n") }
+
+@inline(never)
+pub fn Job.money(mut j: Job, cents: i64) {
+    j.int(cents / 100)
+    j.put(".")
+    j.put(kit.pad(cents % 100, 2))
+}
+
+/// `HH:MM–HH:MM`.
+pub fn Job.span(mut j: Job, from: i64, to: i64) {
+    j.put(kit.pad(from / 60, 2))
+    j.put(":")
+    j.put(kit.pad(from % 60, 2))
+    j.put("–")
+    j.put(kit.pad(to / 60, 2))
+    j.put(":")
+    j.put(kit.pad(to % 60, 2))
+}
+
+/// At most four decimals, without trailing zeros.
+@inline(never)
+pub fn Job.num(mut j: Job, x: f64) { j.put(kit.num(kit.read_num(kit.fixed(x, 4)))) }
+
+/// The finished text without the last line's newline, or the first problem.
+@inline(never)
+pub fn Job.done(mut j: Job) -> kit.Out fails { kit.Fail } {
+    if kit.js_len(j.out) > 2_000_001 { j.bad(TOO_LONG) }
+    if !j.err.is_empty() { fail .Msg(j.err.clone()) }
+    let end = if j.out.ends_with("\n") { j.out.len() - 1 } else { j.out.len() }
+    kit.text(j.out[0..end].clone())
+}
+
+/// Adds a checklist with equal names and units combined. `at` is the column of the name; the
+/// quantity and the unit follow it.
+pub fn Job.shopping(mut j: Job, rows: [Vec<str>], at: u64) {
+    let keys: Vec<str> = []
+    let sums: Vec<f64> = []
+    let first: Vec<u64> = []
+    for i in 0..rows.len() {
+        let key = kit.lower_key(rows[i][at])
+        kit.put(mut key, "|")
+        kit.put(mut key, kit.lower_key(rows[i][at + 2]))
+        let n = j.quantity(rows[i][at + 1])
+        let k = find(keys, key)
+        if k < keys.len() { sums[k] += n; continue }
+        keys.push(move key)
+        sums.push(n)
+        first.push(i)
+    }
+    for k in 0..first.len() {
+        j.put("- [ ] ")
+        j.put(rows[first[k]][at])
+        j.put(": ")
+        j.num(sums[k])
+        j.put(" ")
+        j.put(rows[first[k]][at + 2])
+        j.put("\n")
+    }
+}

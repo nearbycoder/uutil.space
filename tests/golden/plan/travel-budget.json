@@ -1,0 +1,19 @@
+{
+  "id": "travel-budget",
+  "cases": [
+    {"out":["TRAVEL BUDGET\nLodging: 240.00\nFood: 210.00\nTickets: 100.00\nTransport: 80.00\n\nSubtotal: 630.00\nContingency: 63.00\nTotal: 693.00\nPer traveler: 346.50"]},
+    {"values":{"nights":"0","buffer":"0"},"out":["TRAVEL BUDGET\nLodging: 0.00\nFood: 210.00\nTickets: 100.00\nTransport: 80.00\n\nSubtotal: 390.00\nContingency: 0.00\nTotal: 390.00\nPer traveler: 195.00"]},
+    {"values":{"input":"Cost | 10 | daily"},"error":"Use once, per night, per person or per person per day."},
+    {"values":{"people":"0"},"error":"Enter a whole number between 1 and 100."},
+    {"values":{"people":"3","input":"Tickets | 10 | Per Person\nZug 🚆 | 33.33 | ONCE"},"out":["TRAVEL BUDGET\nTickets: 30.00\nZug 🚆: 33.33\n\nSubtotal: 63.33\nContingency: 6.33\nTotal: 69.66\nPer traveler: 23.22"]},
+    {"values":{"buffer":"101"},"error":"Contingency: enter a number from 0 to 100."},
+    {"values":{"buffer":"12.5"},"out":["TRAVEL BUDGET\nLodging: 240.00\nFood: 210.00\nTickets: 100.00\nTransport: 80.00\n\nSubtotal: 630.00\nContingency: 78.75\nTotal: 708.75\nPer traveler: 354.38"]},
+    {"values":{"days":"366"},"error":"Enter a whole number between 1 and 365."},
+    {"values":{"nights":"-1"},"error":"Enter a whole number between 0 and 365."},
+    {"values":{"nights":"366"},"error":"Enter a whole number between 0 and 365."},
+    {"values":{"input":"A | 1000000 | per person per day","people":"100","days":"365","buffer":"100"},"out":["TRAVEL BUDGET\nA: 36500000000.00\n\nSubtotal: 36500000000.00\nContingency: 36500000000.00\nTotal: 73000000000.00\nPer traveler: 730000000.00"]},
+    {"values":{"input":"A | 1.234 | once"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"A | 0.01 | once","people":"7"},"out":["TRAVEL BUDGET\nA: 0.01\n\nSubtotal: 0.01\nContingency: 0.00\nTotal: 0.01\nPer traveler: 0.00"]},
+    {"values":{"input":"ホテル | 99.99 | per night","people":"7","nights":"3"},"out":["TRAVEL BUDGET\nホテル: 299.97\n\nSubtotal: 299.97\nContingency: 30.00\nTotal: 329.97\nPer traveler: 47.14"]}
+  ]
+}

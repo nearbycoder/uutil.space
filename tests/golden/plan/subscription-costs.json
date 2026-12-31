@@ -1,0 +1,16 @@
+{
+  "id": "subscription-costs",
+  "cases": [
+    {"out":["SUBSCRIPTION AUDIT\nMusic: 131.88 / year\nStorage: 24.00 / year\nNewsletter: 104.00 / year\n\nAnnual total: 259.88\nMonthly equivalent: 21.66"]},
+    {"values":{"input":"Plan | 12.50 | quarterly"},"out":["SUBSCRIPTION AUDIT\nPlan: 50.00 / year\n\nAnnual total: 50.00\nMonthly equivalent: 4.17"]},
+    {"values":{"input":"Plan | 1 | constructor"},"error":"Billing cycle must be weekly, monthly, quarterly or yearly."},
+    {"values":{"input":"Plan | 1 | daily"},"error":"Billing cycle must be weekly, monthly, quarterly or yearly."},
+    {"values":{"input":"Plan | 0.05 | YEARLY"},"out":["SUBSCRIPTION AUDIT\nPlan: 0.05 / year\n\nAnnual total: 0.05\nMonthly equivalent: 0.00"]},
+    {"values":{"input":"Café ☕ | 3.33 | Weekly\r\n新聞 | 0 | monthly"},"out":["SUBSCRIPTION AUDIT\nCafé ☕: 173.16 / year\n新聞: 0.00 / year\n\nAnnual total: 173.16\nMonthly equivalent: 14.43"]},
+    {"values":{"input":"P | 1000000 | weekly\nQ | 999999.99 | weekly"},"out":["SUBSCRIPTION AUDIT\nP: 52000000.00 / year\nQ: 51999999.48 / year\n\nAnnual total: 103999999.48\nMonthly equivalent: 8666666.62"]},
+    {"values":{"input":"P | 1.999 | weekly"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"P | weekly"},"error":"Row 1: use 3 nonempty values separated by |."},
+    {"values":{"input":"P | 0.06 | yearly"},"out":["SUBSCRIPTION AUDIT\nP: 0.06 / year\n\nAnnual total: 0.06\nMonthly equivalent: 0.01"]},
+    {"values":{"input":"P | 0.07 | yearly"},"out":["SUBSCRIPTION AUDIT\nP: 0.07 / year\n\nAnnual total: 0.07\nMonthly equivalent: 0.01"]}
+  ]
+}

@@ -1,0 +1,37 @@
+/// White space as JavaScript's `trim` and `\s` define it: `str.trim` only knows the ASCII ones.
+namespace kit
+
+/// Width of the JavaScript white space character that starts at `i`, or 0.
+pub fn space_at(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 0xC2 { return 0 }
+    let c: u32 = std.text.decode_char(s, i).c
+    if c == 0xA0 { return 2 }
+    if (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F
+        || c == 0x3000 || c == 0x1680 || c == 0xFEFF { 3 } else { 0 }
+}
+
+/// First byte at or after `from` that is not white space.
+pub fn skip(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let w = space_at(s, i)
+        if w == 0 { break }
+        i += w
+    }
+    i
+}
+
+/// `text.trim()`.
+@inline(never)
+pub fn trim(s: str) -> str {
+    let from = skip(s, 0)
+    let end = s.len()
+    while end > from {
+        let at = s.floor_char_boundary(end - 1)
+        if space_at(s, at) == 0 { break }
+        end = at
+    }
+    s[from..end].clone()
+}

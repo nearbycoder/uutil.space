@@ -321,6 +321,12 @@ function open(view, extra = "") {
 
 const clicks = {
 	copy: (b, block) => copy($("pre", block).textContent, b),
+	/** Copies fields: `data-from` holds `key:Name`, or several of them. */
+	grab(b) {
+		const from = b.dataset.from.split(" ").map((x) => x.split(":"));
+		const text = from.map(([key]) => tool.elements[key].value);
+		copy(from.length > 1 ? from.map(([, name], i) => `--- ${name} ---\n${text[i]}`).join("\n\n") : text[0], b);
+	},
 	save: (_b, block) => ($("img", block) ? saveImage($("img", block), block.dataset.file) : saveText($("pre", block).textContent, block.dataset.file)),
 	send: (_b, block) => open("send", $("pre", block).textContent),
 	open: (b) => open(b.dataset.view),
@@ -508,4 +514,6 @@ function start() {
 	else (window.requestIdleCallback || setTimeout)(() => ready(tool));
 }
 start();
+// Its preview lists the next runs from now on.
+if (toolId === "cron-builder") setInterval(() => { if (!document.hidden && getSelection().isCollapsed) run(tool); }, 6e4);
 if (navigator.serviceWorker?.controller) navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});

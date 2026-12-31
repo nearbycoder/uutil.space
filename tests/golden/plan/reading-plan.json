@@ -1,0 +1,18 @@
+{
+  "id": "reading-plan",
+  "cases": [
+    {"out":["READING PLAN\nRemaining: 240 pages\nDaily target: 20 pages\nEstimated time: 8 h\n\nDay 1: 20 pages\nDay 2: 20 pages\nDay 3: 20 pages\nDay 4: 20 pages\nDay 5: 20 pages\nDay 6: 20 pages\nDay 7: 20 pages\nDay 8: 20 pages\nDay 9: 20 pages\nDay 10: 20 pages\nDay 11: 20 pages\nDay 12: 20 pages"]},
+    {"values":{"pages":"10","read":"0","days":"3"},"out":["READING PLAN\nRemaining: 10 pages\nDaily target: 4 pages\nEstimated time: 0.3333 h\n\nDay 1: 4 pages\nDay 2: 3 pages\nDay 3: 3 pages"]},
+    {"values":{"read":"320"},"out":["READING PLAN\nRemaining: 0 pages\nDaily target: 0 pages\nEstimated time: 0 h\n\nDay 1: 0 pages\nDay 2: 0 pages\nDay 3: 0 pages\nDay 4: 0 pages\nDay 5: 0 pages\nDay 6: 0 pages\nDay 7: 0 pages\nDay 8: 0 pages\nDay 9: 0 pages\nDay 10: 0 pages\nDay 11: 0 pages\nDay 12: 0 pages"]},
+    {"values":{"read":"321"},"error":"Enter a whole number between 0 and 320."},
+    {"values":{"speed":"0"},"error":"Reading speed: enter a number from 0.01 to 10000."},
+    {"values":{"speed":"0.01","pages":"100000","read":"0","days":"1"},"out":["READING PLAN\nRemaining: 100000 pages\nDaily target: 100000 pages\nEstimated time: 10000000 h\n\nDay 1: 100000 pages"]},
+    {"values":{"speed":"abc"},"error":"Reading speed: enter a nonnegative decimal number."},
+    {"values":{"days":"367"},"error":"Enter a whole number between 1 and 366."},
+    {"values":{"days":"2","speed":"33.3"},"out":["READING PLAN\nRemaining: 240 pages\nDaily target: 120 pages\nEstimated time: 7.2072 h\n\nDay 1: 120 pages\nDay 2: 120 pages"]},
+    {"values":{"pages":"1","read":"0","days":"4"},"out":["READING PLAN\nRemaining: 1 pages\nDaily target: 1 pages\nEstimated time: 0.0333 h\n\nDay 1: 1 pages\nDay 2: 0 pages\nDay 3: 0 pages\nDay 4: 0 pages"]},
+    {"values":{"pages":"0"},"error":"Enter a whole number between 1 and 100000."},
+    {"values":{"pages":"100001"},"error":"Enter a whole number between 1 and 100000."},
+    {"values":{"speed":"7","days":"1"},"out":["READING PLAN\nRemaining: 240 pages\nDaily target: 240 pages\nEstimated time: 34.2857 h\n\nDay 1: 240 pages"]}
+  ]
+}
