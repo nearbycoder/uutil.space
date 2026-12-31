@@ -1,0 +1,16 @@
+# tool-id  namespace  bundle
+base64-string  base64  encode
+base64-image  image  encode
+base64url-codec  base64url  encode
+base32-codec  base32  encode
+hex-to-ascii  hex_text  encode
+ascii-to-hex  text_hex  encode
+byte-hexdump  hexdump  encode
+password-strength  password  crypto
+hash-generator  hash  crypto
+hmac-generator  hmac  crypto
+random-string  random  crypto
+uuid-ulid  uuid  crypto
+jwt-debugger  jwt  crypto
+certificate-decoder  certificate  crypto
+qr-reader-generator  qr  qr

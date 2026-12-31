@@ -1,0 +1,27 @@
+namespace encode.base32
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "Enter UTF-8 text or RFC 4648 Base32",
+                placeholder: "Enter UTF-8 text or RFC 4648 Base32", value: "Ship it 🚀", kind: .Area { rows: 10 },
+            },
+        ],
+        actions: [kit.Action { label: "Encode Base32" }, kit.Action { label: "Decode Base32", ghost: true }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    if i.action == 0 { return kit.text(encode.codec.pack(s, encode.codec.B32, 5, 8)) }
+    let digits = encode.codec.squeeze(s, "=-")
+    for k in 0..digits.len() { if digits[k] >= 'a' && digits[k] <= 'z' { digits[k] -= 32 } }
+    let .Some(bytes) = encode.codec.unpack(digits, encode.codec.B32, 5) else {
+        fail .Msg("Base32 input contains unsupported characters.")
+    }
+    let .Some(text) = encode.codec.strict_text(bytes, false) else {
+        fail .Msg("Decoded Base32 bytes are not valid UTF-8 text.")
+    }
+    kit.text(move text)
+}

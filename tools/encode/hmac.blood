@@ -1,0 +1,29 @@
+namespace encode.hmac
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "Message to authenticate", title: "Message", placeholder: "Message to authenticate",
+                value: "The quick brown fox jumps over the lazy dog", kind: .Area { rows: 8 },
+            },
+            kit.Field { key: "key", label: "HMAC secret key", title: "Secret key", placeholder: "Secret key", value: "key", kind: .Secret },
+            kit.Field {
+                key: "alg", label: "HMAC algorithm", title: "Algorithm", value: "SHA256",
+                kind: kit.choices(["SHA256", "SHA512", "SHA1", "MD5"]), setting: true,
+            },
+        ],
+        actions: [kit.Action { label: "Generate HMAC" }],
+        filename: "hmac.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let key = i.get("key")
+    if key.is_empty() { fail .Msg("A secret key is required.") }
+    let mac = encode.digest.Hasher.new(i.get("alg"))?.hmac(key, i.get("in"))
+    let out = ""
+    encode.codec.text_member(mut out, "hex", encode.codec.hex(mac, "", 'a'))
+    encode.codec.text_member(mut out, "base64", encode.codec.pack(mac, encode.codec.B64, 6, 4))
+    encode.codec.object(move out)
+}

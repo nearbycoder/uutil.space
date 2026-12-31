@@ -1,0 +1,91 @@
+namespace encode.qr
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "Text for QR code", placeholder: "Text for QR code", value: "https://uutil.space",
+                kind: .Area { rows: 8 },
+            },
+            kit.Field { key: "file", label: "Upload QR image", kind: .File { accept: "image/*", read: "luma" }, setting: true },
+        ],
+        actions: [kit.Action { label: "Generate QR" }],
+        filename: "qr-text.txt",
+        limit: 6_000_000,
+    }
+}
+
+/// The symbol as an SVG data URL with a one-module margin, close to 360 pixels wide.
+priv fn picture(g: encode.qr_grid.Grid) -> str {
+    let side = g.size + 2
+    let px = (360 + side - 1) / side * side
+    let out = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='$px' height='$px' viewBox='0 0 $side $side' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M0 0h${side}v${side}H0z'/%3E%3Cpath stroke='%23000' d='"
+    for y in 0..g.size {
+        let x: u64 = 0
+        while x < g.size {
+            let from = x
+            while x < g.size && g.dark[y * g.size + x] == 1 { x += 1 }
+            if x > from { kit.put(mut out, "M${from + 1} ${y + 1}.5h${x - from}") }
+            x += 1
+        }
+    }
+    kit.put(mut out, "'/%3E%3C/svg%3E")
+    out
+}
+
+/// The page hands a picture over as `WIDTH HEIGHT BASE64`, one grey byte for each pixel.
+priv fn scan(file: str) -> Vec<encode.qr_read.Part> fails { kit.Fail } {
+    let parts = encode.codec.split(file, ' ')
+    if parts.len() == 3 && parts[0].len() < 5 && parts[1].len() < 5 {
+        let w = std.num.parse_u64(parts[0]) ?? 0
+        let h = std.num.parse_u64(parts[1]) ?? 0
+        if encode.codec.atob(parts[2]) is .Some(luma) && w * h > 0 && luma.len() == w * h {
+            if encode.qr_find.find(luma, w, h) is .Some(found) { return found.clone() }
+            fail .Msg("No QR code detected in the image.")
+        }
+    }
+    fail .Msg("Could not decode uploaded image.")
+}
+
+/// Text of a message. Kanji goes to the page, whose `TextDecoder` has the table for it: the
+/// question is `sjis:` and the bytes in hex, one line of text for each segment.
+priv fn words(parts: [encode.qr_read.Part], env: kit.Env) -> str fails { kit.Fail } {
+    let kanji: Vec<u8> = []
+    for p in parts {
+        if p.charset == encode.qr_read.SHIFT_JIS {
+            if !kanji.is_empty() { kanji.push('\n') }
+            kanji.push_bytes(p.bytes)
+        }
+    }
+    let answers: Vec<str> = []
+    if !kanji.is_empty() { answers = encode.codec.split(env.ask("sjis:${encode.codec.hex(kanji, "", 'a')}")?, '\n') }
+    let next: u64 = 0
+    let out = ""
+    for p in parts {
+        if p.charset == encode.qr_read.SHIFT_JIS {
+            if next < answers.len() { kit.put(mut out, answers[next]) }
+            next += 1
+        } else if encode.codec.strict_text(p.bytes, true) is .Some(s) {
+            kit.put(mut out, s)
+        } else {
+            // Without UTF-8 the standard's own default is Latin-1.
+            for i in 0..p.bytes.len() { std.text.push_scalar(mut out, p.bytes[i].to_u32()) }
+        }
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let file = i.get("file")
+    if !file.is_empty() {
+        let out = kit.text(words(scan(file)?, i.env)?)
+        out.set.push(("file", ""))
+        return out
+    }
+    let text = i.get("in")
+    if text.is_empty() { fail .Msg("Enter some text for the QR code.") }
+    let .Some(g) = encode.qr_write.symbol(text) else {
+        fail .Msg("This text is too long for a QR code. Keep it below 2,332 bytes, or 5,597 digits.")
+    }
+    kit.blocks([.Image { src: picture(g), alt: "QR Code", filename: "qr-code.svg" }])
+}

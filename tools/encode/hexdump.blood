@@ -1,0 +1,89 @@
+namespace encode.hexdump
+
+priv fn pick(key: str, label: str, value: str, options: [str]) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: value.clone(), kind: kit.choices(options), optional: false, setting: true }
+}
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "input", label: "Text or hex bytes", value: "Hello, developer!\nBytes tell the whole story.", optional: false },
+            pick("format", "Input format", "UTF-8 text", ["UTF-8 text", "Hex bytes"]),
+            pick("columns", "Bytes per row", "16", ["8", "16", "32"]),
+            kit.Field { key: "offset", label: "Starting byte offset (decimal or 0x hex)", value: "0", kind: .Line, optional: false, setting: true },
+            pick("radix", "Offset display", "Hexadecimal", ["Hexadecimal", "Decimal"]),
+            pick("case", "Hex letter case", "Lowercase", ["Lowercase", "Uppercase"]),
+            pick("ascii", "ASCII gutter", "Include", ["Include", "Omit"]),
+        ],
+        actions: [kit.Action { label: "Run tool" }],
+        filename: "hexdump.txt",
+        limit: 200_000,
+    }
+}
+
+priv const MAX_OFFSET: u64 = 0xFFFF_FFFF
+
+/// Decimal or `0x` hexadecimal digits, held just past the limit when there are too many.
+priv fn offset(text: str) -> u64 fails { kit.Fail } {
+    let t = encode.codec.trim(text)
+    let b: [u8] = t
+    let hex = b.len() > 2 && b[0] == '0' && b[1] | 32 == 'x'
+    let base: u64 = if hex { 16 } else { 10 }
+    let i: u64 = if hex { 2 } else { 0 }
+    let n: u64 = 0
+    let bad = b.is_empty()
+    while i < b.len() {
+        let d = encode.codec.nibble(b[i]).to_u64()
+        if d >= base { bad = true }
+        n = n * base + d
+        if n > MAX_OFFSET { n = MAX_OFFSET + 1 }
+        i += 1
+    }
+    if bad { fail .Msg("Use a decimal or 0x hexadecimal starting offset.") }
+    if n > MAX_OFFSET { fail .Msg("Enter a whole number between 0 and 4294967295.") }
+    n
+}
+
+priv fn address(n: u64, base: u64, ten: u8, width: u64) -> str {
+    let digits: Vec<u8> = []
+    let rest = n
+    while rest > 0 || digits.len() < width {
+        let d = (rest % base).to_u8()
+        digits.push(if d < 10 { '0' + d } else { ten + (d - 10) })
+        rest = rest / base
+    }
+    digits.reverse()
+    encode.codec.ascii(digits)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let bytes = encode.codec.input_bytes(i.get("input"), i.get("format"))?
+    if bytes.len() > 100_000 { fail .Msg("Limit input to 100,000 bytes.") }
+    let start = offset(i.get("offset"))?
+    let columns: u64 = match i.get("columns") { "8" => 8, "32" => 32, _ => 16 }
+    let base: u64 = if i.get("radix") == "Decimal" { 10 } else { 16 }
+    let ten: u8 = if i.get("case") == "Uppercase" { 'A' } else { 'a' }
+    let gutter = i.get("ascii") == "Include"
+    let width = address(start + bytes.len(), base, ten, 8).len()
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + columns, bytes.len())
+        let row = bytes.view_of()[at..end]
+        kit.put(mut out, address(start + at, base, ten, width))
+        kit.put(mut out, "  ")
+        kit.put(mut out, encode.codec.hex(row, " ", ten))
+        if gutter {
+            for _k in 0..(columns - row.len()) * 3 { kit.put(mut out, " ") }
+            let seen: Vec<u8> = []
+            for k in 0..row.len() { seen.push(if row[k] >= 32 && row[k] <= 126 { row[k] } else { '.' }) }
+            kit.put(mut out, "  |")
+            kit.put(mut out, encode.codec.ascii(seen))
+            kit.put(mut out, "|")
+        }
+        kit.put(mut out, "\n")
+        at = end
+    }
+    kit.put(mut out, address(start + bytes.len(), base, ten, width))
+    kit.text(move out)
+}

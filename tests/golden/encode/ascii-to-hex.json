@@ -1,0 +1,19 @@
+{"id":"ascii-to-hex","cases":[
+{"action":0,"values":{},"out":["48 65 6c 6c 6f"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":" "},"out":["20"]},
+{"action":0,"values":{"in":"a"},"out":["61"]},
+{"action":0,"values":{"in":"ab"},"out":["61 62"]},
+{"action":0,"values":{"in":"abc"},"out":["61 62 63"]},
+{"action":0,"values":{"in":"Hello from uutil.space"},"out":["48 65 6c 6c 6f 20 66 72 6f 6d 20 75 75 74 69 6c 2e 73 70 61 63 65"]},
+{"action":0,"values":{"in":"café 💡"},"out":["63 61 66 c3 a9 20 f0 9f 92 a1"]},
+{"action":0,"values":{"in":"日本語テキスト"},"out":["e6 97 a5 e6 9c ac e8 aa 9e e3 83 86 e3 82 ad e3 82 b9 e3 83 88"]},
+{"action":0,"values":{"in":"é ä"},"out":["65 cc 81 20 61 cc 88"]},
+{"action":0,"values":{"in":"﻿data"},"out":["ef bb bf 64 61 74 61"]},
+{"action":0,"values":{"in":"line1\r\nline2\r\n"},"out":["6c 69 6e 65 31 0d 0a 6c 69 6e 65 32 0d 0a"]},
+{"action":0,"values":{"in":"\r\n"},"out":["0d 0a"]},
+{"action":0,"values":{"in":"\u0000\u0001"},"out":["00 01 7f"]},
+{"action":0,"values":{"in":"👩‍👩‍👧‍👦🇫🇷"},"out":["f0 9f 91 a9 e2 80 8d f0 9f 91 a9 e2 80 8d f0 9f 91 a7 e2 80 8d f0 9f 91 a6 f0 9f 87 ab f0 9f 87 b7"]},
+{"action":0,"values":{"in":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},"out":["78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78 78"]},
+{"action":0,"values":{"in":"{\"a\": [1, 2]}"},"out":["7b 22 61 22 3a 20 5b 31 2c 20 32 5d 7d"]}
+]}

@@ -1,0 +1,89 @@
+namespace encode.image
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "file", label: "Upload image", kind: .File { accept: "image/*", read: "dataurl" }, setting: true },
+            kit.Field { key: "mime", label: "MIME type", value: "image/png", kind: .Line },
+            kit.Field {
+                key: "in", label: "Paste a base64 string or data URL",
+                placeholder: "Paste a base64 string or data URL", kind: .Area { rows: 10 },
+            },
+        ],
+        actions: [kit.Action { label: "Decode to Preview" }],
+        filename: "image",
+        limit: 30_000_000,
+    }
+}
+
+priv const MAX_BYTES: u64 = 10_485_760
+
+/// End of `image/…` at the start of `s`, or 0. Letter case does not matter.
+priv fn mime_end(s: [u8]) -> u64 {
+    let want: [u8] = "image/"
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i] | 32
+        if i < want.len() {
+            if c != want[i] { return 0 }
+        } else if !((c >= 'a' && c <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '.' || s[i] == '+' || s[i] == '-') {
+            break
+        }
+        i += 1
+    }
+    if i > want.len() { i } else { 0 }
+}
+
+priv fn starts_folded(s: [u8], low: [u8]) -> bool {
+    if s.len() < low.len() { return false }
+    for i in 0..low.len() { if s[i] | 32 != low[i] | 32 { return false } }
+    true
+}
+
+/// Offset of the payload in `data:image/…;base64,…`, or 0.
+priv fn payload_at(url: str) -> u64 {
+    if !url.starts_with("data:") { return 0 }
+    let b: [u8] = url
+    let end = 5 + mime_end(b[5..b.len()])
+    if end > 5 && starts_folded(b[end..b.len()], ";base64,") { end + 8 } else { 0 }
+}
+
+priv fn check(payload: [u8]) -> u64 fails { kit.Fail } {
+    let .Some(bytes) = encode.codec.atob(payload) else {
+        fail .Msg("The image data is not valid Base64.")
+    }
+    bytes.len()
+}
+
+priv fn show(move url: str, move set: Vec<(str, str)>) -> kit.Out {
+    kit.Out { blocks: [.Image { src: move url, alt: "Decoded preview" }], set: move set }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let file = i.get("file")
+    if !file.is_empty() {
+        let at = payload_at(file)
+        if at == 0 { fail .Msg("Choose a recognized image file.") }
+        let payload = file[at..file.len()]
+        if check(payload)? > MAX_BYTES { fail .Msg("Images must be 10 MB or smaller.") }
+        let set: Vec<(str, str)> = [("file", ""), ("mime", file[5..at - 8].clone()), ("in", payload.clone())]
+        return show(move file, move set)
+    }
+    let content = encode.codec.trim(i.get("in"))
+    if content.is_empty() { fail .Msg("Provide a base64 payload.") }
+    if content.starts_with("data:") {
+        let at = payload_at(content)
+        if at == 0 { fail .Msg("Data URL must contain a base64-encoded image.") }
+        let _n = check(encode.codec.squeeze(content[at..content.len()], ""))?
+        return show(move content, [])
+    }
+    let mime = encode.codec.trim(i.get("mime"))
+    if mime.is_empty() || mime_end(mime) != mime.len() {
+        fail .Msg("MIME type must be an image type such as image/png.")
+    }
+    let payload = encode.codec.squeeze(content, "")
+    let _n = check(payload)?
+    let url = "data:$mime;base64,"
+    kit.put(mut url, encode.codec.ascii(payload))
+    show(move url, [])
+}

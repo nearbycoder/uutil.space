@@ -1,0 +1,62 @@
+namespace encode.base64url
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "input", label: "Text, hex bytes, or Base64URL", value: "Hello, developer!", optional: false },
+            kit.Field { key: "mode", label: "Operation", value: "Encode", kind: kit.choices(["Encode", "Decode"]), optional: false, setting: true },
+            kit.Field {
+                key: "format", label: "Plain data format (input for encode, output for decode)", value: "UTF-8 text",
+                kind: kit.choices(["UTF-8 text", "Hex bytes"]), optional: false, setting: true,
+            },
+            kit.Field { key: "padding", label: "Encoded padding", value: "Omit", kind: kit.choices(["Omit", "Include"]), optional: false, setting: true },
+        ],
+        actions: [kit.Action { label: "Run tool" }],
+        filename: "base64url.json",
+        limit: 200_000,
+    }
+}
+
+priv const MAX_BYTES: u64 = 100_000
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("input")
+    let mode = i.get("mode")
+    let format = i.get("format")
+    let bytes: Vec<u8> = []
+    let result = ""
+    if mode == "Encode" {
+        bytes = encode.codec.input_bytes(input, format)?
+        result = encode.codec.pack(bytes, encode.codec.B64_URL, 6, if i.get("padding") == "Omit" { 1 } else { 4 })
+    } else {
+        let value = encode.codec.trim(input)
+        let base = value.len()
+        while base > 0 && value.byte(base - 1) == '=' { base -= 1 }
+        let pad = value.len() - base
+        let digits: Option<Vec<u8>> = if base == 0 || pad > 2 || base % 4 == 1 || (pad > 0 && value.len() % 4 != 0) {
+            .None
+        } else {
+            encode.codec.unpack(value[0..base], encode.codec.B64_URL, 6)
+        }
+        let .Some(got) = move digits else { fail .Msg("Invalid Base64URL alphabet, length, or padding.") }
+        bytes = move got
+        if encode.codec.pack(bytes, encode.codec.B64_URL, 6, 1) != value[0..base] {
+            fail .Msg("Non-canonical Base64URL padding bits.")
+        }
+        if format == "Hex bytes" {
+            result = encode.codec.hex(bytes, "", 'a')
+        } else {
+            let .Some(text) = encode.codec.strict_text(bytes, true) else {
+                fail .Msg("The decoded bytes are not valid UTF-8 text. Choose Hex bytes to see them.")
+            }
+            result = move text
+        }
+    }
+    if bytes.len() > MAX_BYTES { fail .Msg("Limit data to 100,000 bytes.") }
+    let out = ""
+    encode.codec.text_member(mut out, "operation", mode)
+    encode.codec.text_member(mut out, "format", format)
+    encode.codec.member(mut out, "bytes", "${bytes.len()}")
+    encode.codec.text_member(mut out, "result", result)
+    encode.codec.object(move out)
+}

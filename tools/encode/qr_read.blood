@@ -1,0 +1,204 @@
+/// A sampled QR symbol to its message: format, blocks, error correction and modes.
+namespace encode.qr_read
+
+@derive(Copy)
+pub enum Unread {
+    /// Not a QR symbol, or one too damaged to correct.
+    Damaged
+}
+
+/// Part of a message. `charset` is the ECI number in force, 0 when none was given.
+pub struct Part {
+    pub charset: u64
+    pub bytes: Vec<u8>
+}
+
+pub const SHIFT_JIS: u64 = 20
+
+priv struct Bits { bytes: Vec<u8>, at: u64 }
+
+priv fn Bits.take(mut b: Bits, n: u64) -> u64 fails { Unread } {
+    if b.at + n > b.bytes.len() * 8 { fail .Damaged }
+    let v: u64 = 0
+    for _i in 0..n {
+        v = v << 1 | (b.bytes[b.at / 8] >> (7 - b.at % 8).to_u8() & 1).to_u64()
+        b.at += 1
+    }
+    v
+}
+
+priv fn add(mut parts: Vec<Part>, charset: u64, byte: u8) {
+    let n = parts.len()
+    if n == 0 || parts[n - 1].charset != charset { parts.push(Part { charset, bytes: [byte] }) }
+    else { parts[n - 1].bytes.push(byte) }
+}
+
+/// Splits corrected data into its segments.
+priv fn message(move bytes: Vec<u8>, version: u64) -> Vec<Part> fails { Unread } {
+    let b = Bits { bytes: move bytes, at: 0 }
+    let out: Vec<Part> = []
+    let charset: u64 = 0
+    while b.at + 4 <= b.bytes.len() * 8 {
+        let mode = b.take(4)?
+        if mode == 0 { break }
+        if mode == 7 {
+            let v = b.take(8)?
+            charset = if v < 128 { v } else if v < 192 { (v & 63) << 8 | b.take(8)? } else { (v & 31) << 16 | b.take(16)? }
+            continue
+        }
+        // Structured append and the two FNC1 marks carry nothing to show.
+        if mode == 3 { let _skipped = b.take(16)?; continue }
+        if mode == 5 { continue }
+        if mode == 9 { let _skipped = b.take(8)?; continue }
+        let kind: u64 = match mode { 1 => 0, 2 => 1, 4 => 2, 8 => 3, _ => fail .Damaged }
+        // Kanji counts are two bits narrower than numeric ones.
+        let left = b.take(if kind == 3 { encode.qr_write.count_bits(0, version) - 2 } else { encode.qr_write.count_bits(kind, version) })?
+        while left > 0 {
+            if kind == 0 {
+                let n: u64 = if left < 3 { left } else { 3 }
+                let v = b.take(n * 3 + 1)?
+                let unit: u64 = if n == 3 { 100 } else if n == 2 { 10 } else { 1 }
+                if v >= unit * 10 { fail .Damaged }
+                while unit > 0 {
+                    add(mut out, charset, '0' + (v / unit % 10).to_u8())
+                    unit /= 10
+                }
+                left -= n
+            } else if kind == 1 {
+                let n: u64 = if left < 2 { 1 } else { 2 }
+                let v = b.take(n * 5 + 1)?
+                if v >= (if n == 2 { 2025 } else { 45 }) { fail .Damaged }
+                if n == 2 { add(mut out, charset, encode.qr_write.alnum_char(v / 45)) }
+                add(mut out, charset, encode.qr_write.alnum_char(v % 45))
+                left -= n
+            } else if kind == 2 {
+                add(mut out, charset, b.take(8)?.to_u8())
+                left -= 1
+            } else {
+                let v = b.take(13)?
+                let c = (v / 0xC0) << 8 | v % 0xC0
+                c += if c < 0x1F00 { 0x8140 } else { 0xC140 }
+                add(mut out, SHIFT_JIS, (c >> 8 & 255).to_u8())
+                add(mut out, SHIFT_JIS, (c & 255).to_u8())
+                left -= 1
+            }
+        }
+    }
+    if out.is_empty() { fail .Damaged }
+    out
+}
+
+/// Value of a polynomial at 2^`power`. `falling` means its first coefficient is the highest.
+priv fn value(f: encode.qr_grid.Field, poly: [u8], power: u64, falling: bool) -> u8 {
+    let v: u8 = 0
+    for i in 0..poly.len() {
+        v = f.mul(v, f.exp[power]) ^ poly[if falling { i } else { poly.len() - 1 - i }]
+    }
+    v
+}
+
+priv fn syndromes(f: encode.qr_grid.Field, word: [u8], n: u64) -> (Vec<u8>, bool) {
+    let clean = true
+    let out: Vec<u8> = []
+    for i in 0..n {
+        let v = value(f, word, i, true)
+        if v != 0 { clean = false }
+        out.push(v)
+    }
+    (move out, clean)
+}
+
+/// Corrects up to half as many bytes as there are checks (Berlekamp-Massey, then Forney).
+pub fn correct(f: encode.qr_grid.Field, mut word: Vec<u8>, n: u64) fails { Unread } {
+    let (syn, clean) = syndromes(f, word, n)
+    if clean { return }
+    let locator: Vec<u8> = Vec.filled(n + 1, 0)
+    locator[0] = 1
+    let before = locator.clone()
+    let errors: u64 = 0
+    let gap: u64 = 1
+    let scale: u8 = 1
+    for i in 0..n {
+        let off: u8 = 0
+        for k in 0..errors + 1 { off = off ^ f.mul(locator[k], syn[i - k]) }
+        if off == 0 { gap += 1; continue }
+        let kept = locator.clone()
+        let ratio = f.mul(off, f.exp[255 - f.log[scale.to_u64()]])
+        for k in gap..n + 1 { locator[k] = locator[k] ^ f.mul(ratio, before[k - gap]) }
+        if errors * 2 <= i {
+            errors = i + 1 - errors
+            before = move kept
+            scale = off
+            gap = 1
+        } else {
+            gap += 1
+        }
+    }
+    if errors * 2 > n { fail .Damaged }
+    let slope: Vec<u8> = Vec.filled(n, 0)
+    let top: Vec<u8> = Vec.filled(errors, 0)
+    for i in 0..errors {
+        for k in 0..i + 1 { top[i] = top[i] ^ f.mul(syn[k], locator[i - k]) }
+        if i % 2 == 0 { slope[i] = locator[i + 1] }
+    }
+    for i in 0..word.len() {
+        let power = (word.len() - 1 - i) % 255
+        let back = (255 - power) % 255
+        if value(f, locator, back, false) != 0 { continue }
+        let below = value(f, slope, back, false)
+        if below == 0 { fail .Damaged }
+        let up = f.mul(value(f, top, back, false), f.exp[power])
+        word[i] = word[i] ^ f.mul(up, f.exp[255 - f.log[below.to_u64()]])
+    }
+    let (_, fixed) = syndromes(f, word, n)
+    if !fixed { fail .Damaged }
+}
+
+priv fn differing(a: u32, b: u32) -> u64 {
+    let v = a ^ b
+    let n: u64 = 0
+    while v != 0 { v = v & (v - 1); n += 1 }
+    n
+}
+
+/// Reads the modules of a whole symbol. `size` must be a real symbol size.
+pub fn symbol(dark: [u8], size: u64) -> Vec<Part> fails { Unread } {
+    let version = (size - 17) / 4
+    let least: u64 = 4
+    let level: u64 = 0
+    let mask: u64 = 0
+    for copy in 0..2 {
+        let seen: u32 = 0
+        for i in 0..15 {
+            let (x, y) = encode.qr_grid.format_at(size, copy, i)
+            seen = seen | dark[y * size + x].to_u32() << i.to_u32()
+        }
+        for k in 0..32 {
+            let d = differing(seen, encode.qr_grid.format_bits(k / 8, k % 8))
+            if d < least { least = d; level = k / 8; mask = k % 8 }
+        }
+    }
+    if least > 3 { fail .Damaged }
+    let plan = encode.qr_grid.plan(version, level)
+    let path = encode.qr_grid.path(encode.qr_grid.blank(version))
+    let width = plan.long + plan.checks
+    let all: Vec<u8> = Vec.filled(plan.blocks * width, 0)
+    for i in 0..plan.order.len() {
+        let v: u8 = 0
+        for k in 0..8 {
+            let at = path[i * 8 + k]
+            v = v << 1 | dark[at] ^ (if encode.qr_grid.flips(mask, at % size, at / size) { 1 } else { 0 })
+        }
+        all[plan.order[i]] = v
+    }
+    let f = encode.qr_grid.field()
+    let data: Vec<u8> = []
+    for b in 0..plan.blocks {
+        let n = plan.long - (if b < plan.first_long { 1 } else { 0 })
+        let word = all.view_of()[b * width..b * width + n].to_vec()
+        for k in 0..plan.checks { word.push(all[b * width + plan.long + k]) }
+        correct(f, mut word, plan.checks)?
+        for k in 0..n { data.push(word[k]) }
+    }
+    message(move data, version)?
+}

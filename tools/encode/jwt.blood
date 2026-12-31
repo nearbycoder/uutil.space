@@ -1,0 +1,63 @@
+namespace encode.jwt
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "eyJhbGciOi...", title: "JWT", placeholder: "eyJhbGciOi...", kind: .Area { rows: 5 },
+                help: "Decoding does not verify the signature. Treat claims as untrusted until a trusted server validates the token.",
+            },
+        ],
+        actions: [kit.Action { label: "Decode JWT" }],
+        filename: "jwt.json",
+    }
+}
+
+priv fn part(segment: str, name: str) -> kit.Json fails { kit.Fail } {
+    let std_form: Vec<u8> = std.bytes.of_str(segment)
+    for i in 0..std_form.len() {
+        if std_form[i] == '-' { std_form[i] = '+' } else if std_form[i] == '_' { std_form[i] = '/' }
+    }
+    while std_form.len() % 4 != 0 { std_form.push('=') }
+    let .Some(bytes) = encode.codec.atob(std_form) else { fail .Msg("The token's $name is not valid Base64URL.") }
+    try { kit.parse_json(encode.codec.text(bytes))? } catch {
+        kit.Fail.Msg(m) => fail .Msg("The token's $name is not valid JSON: $m"),
+        kit.Fail.Need(_) => fail .Msg("The token's $name is not valid JSON."),
+    }
+}
+
+/// `new Date(payload[name] * 1000)`, or `.None` when the claim is not a number.
+priv fn time(payload: kit.Json, name: str) -> Option<i64> fails { kit.Fail } {
+    let ms = 0.0
+    match payload {
+        .Null => fail .Msg("The token's payload is null, so it has no claims."),
+        .Obj(o) => {
+            let .Some(i) = o.find(name) else { return .None }
+            if o.items[i].1 is .Num(x) { ms = x * 1000.0 } else { return .None }
+        },
+        _ => return .None,
+    }
+    if ms.abs() > 8.64e15 { fail .Msg("The token's $name time is outside the range of dates.") }
+    .Some(ms.to_i64())
+}
+
+priv fn shown(t: Option<i64>) -> str { if t is .Some(ms) { kit.iso(ms) } else { "not present" } }
+
+priv fn block(label: str, move text: str) -> kit.Block { .Text { text: move text, label: label.clone(), filename: "" } }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let token = encode.codec.trim(i.get("in"))
+    let parts = encode.codec.split(token, '.')
+    if parts.len() < 2 { fail .Msg("Token must include at least header and payload.") }
+    let header = part(parts[0], "header")?
+    let payload = part(parts[1], "payload")?
+    let exp = time(payload, "exp")?
+    let iat = time(payload, "iat")?
+    let meta = ""
+    encode.codec.text_member(mut meta, "signature", if parts.len() > 2 { parts[2] } else { "(none)" })
+    encode.codec.text_member(mut meta, "expiresAt", shown(exp))
+    encode.codec.text_member(mut meta, "issuedAt", shown(iat))
+    encode.codec.member(mut meta, "expired", if exp is .Some(ms) { if i.env.now_ms > ms { "true" } else { "false" } } else { "null" })
+    kit.put(mut meta, "\n}")
+    kit.blocks([block("Header", kit.print(header)), block("Payload", kit.print(payload)), block("Token Metadata", move meta)])
+}

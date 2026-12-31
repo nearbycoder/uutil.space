@@ -1,0 +1,22 @@
+{"id":"base64-image","cases":[
+{"action":0,"values":{},"error":"Provide a base64 payload."},
+{"action":0,"values":{"in":"  \n "},"error":"Provide a base64 payload."},
+{"action":0,"values":{"in":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z7dsAAAAASUVORK5CYII="},"out":[]},
+{"action":0,"values":{"in":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z7dsAAAAASUVORK5CYII="},"out":[]},
+{"action":0,"values":{"in":" iVBORw0KGgoAAAANSUhE\r\nUgAAAAEAAAABCAQAAAC1\r\nHAwCAAAAC0lEQVR42mP8\r\n/x8AAusB9Y9Z7dsAAAAA\r\nSUVORK5CYII= ","mime":" image/svg+xml "},"out":[]},
+{"action":0,"values":{"in":"data:text/plain;base64,aGk="},"error":"Data URL must contain a base64-encoded image."},
+{"action":0,"values":{"in":"data:image/png,abc"},"error":"Data URL must contain a base64-encoded image."},
+{"action":0,"values":{"in":"data:image/png;base64,a"},"error":true},
+{"action":0,"values":{"in":"data:image/png;base64,not base64!"},"error":true},
+{"action":0,"values":{"in":"DATA:image/png;base64,aGk="},"error":true},
+{"action":0,"values":{"in":"data:IMAGE/PNG;BASE64,aGk="},"out":[]},
+{"action":0,"values":{"in":"data:image/;base64,aGk="},"error":"Data URL must contain a base64-encoded image."},
+{"action":0,"values":{"in":"data:image/png;charset=utf-8;base64,aGk="},"error":"Data URL must contain a base64-encoded image."},
+{"action":0,"values":{"in":"aGk=","mime":"text/html"},"error":"MIME type must be an image type such as image/png."},
+{"action":0,"values":{"in":"aGk=","mime":""},"error":"MIME type must be an image type such as image/png."},
+{"action":0,"values":{"in":"aGk=","mime":"image/"},"error":"MIME type must be an image type such as image/png."},
+{"action":0,"values":{"in":"aGk=","mime":"image/png; x"},"error":"MIME type must be an image type such as image/png."},
+{"action":0,"values":{"in":"aGk=","mime":"IMAGE/X.y+z-1"},"out":[]},
+{"action":0,"values":{"in":"aG*k="},"error":true},
+{"action":0,"values":{"in":"日本"},"error":true}
+]}

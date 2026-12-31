@@ -1,0 +1,99 @@
+namespace encode.uuid
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "Paste UUID or ULID", placeholder: "Paste UUID or ULID", kind: .Area { rows: 8 } },
+        ],
+        actions: [
+            kit.Action { label: "UUID v4" },
+            kit.Action { label: "UUID v7", ghost: true },
+            kit.Action { label: "ULID", ghost: true },
+            kit.Action { label: "Decode" },
+        ],
+        filename: "id.txt",
+    }
+}
+
+/// Crockford's alphabet: no I, L, O or U.
+priv const CROCKFORD: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+/// Puts the dashes into 32 hex digits.
+priv fn dashed(hex: str) -> str {
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+priv fn generate(action: u64, env: kit.Env) -> str fails { kit.Fail } {
+    let source = encode.digest.Random.new(env)?
+    let now = (if env.now_ms > 0 { env.now_ms } else { 0 }).to_u64() & 0xFFFF_FFFF_FFFF
+    if action == 2 {
+        let out: Vec<u8> = []
+        for i in 0..10 { out.push(CROCKFORD.byte(now >> (45 - i * 5) & 31)) }
+        for _i in 0..16 { out.push(CROCKFORD.byte(source.below(32))) }
+        return encode.codec.ascii(out)
+    }
+    let bytes = [source.byte() for _i in 0..16]
+    if action == 1 { for i in 0..6 { bytes[i] = (now >> (40 - i * 8)).to_u8() } }
+    bytes[6] = bytes[6] & 15 | (if action == 1 { 0x70 } else { 0x40 })
+    bytes[8] = bytes[8] & 63 | 0x80
+    dashed(encode.codec.hex(bytes, "", 'a'))
+}
+
+/// The bytes of a well-formed UUID: versions 1 to 8 with the RFC variant, all zeros, or all ones.
+priv fn parse(value: [u8]) -> Option<Vec<u8>> {
+    if value.len() != 36 { return .None }
+    let digits: Vec<u8> = []
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if value[i] != '-' { return .None }
+        } else {
+            digits.push(value[i])
+        }
+    }
+    let .Some(b) = encode.codec.unhex(digits) else { return .None }
+    let same = true
+    for i in 1..16 { if b[i] != b[0] { same = false } }
+    let version = b[6] >> 4
+    if (same && (b[0] == 0 || b[0] == 255)) || (version > 0 && version < 9 && b[8] >> 6 == 2) { .Some(b.clone()) } else { .None }
+}
+
+priv fn number(digits: [u8]) -> u64 {
+    let n: u64 = 0
+    for i in 0..digits.len() { n = n << 8 | digits[i].to_u64() }
+    n
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    if i.action < 3 { return kit.text(generate(i.action, i.env)?) }
+    let value = encode.codec.trim(i.get("in"))
+    if value.is_empty() { fail .Msg("Enter a UUID or ULID to decode.") }
+    let out = ""
+    if parse(value) is .Some(bytes) {
+        let version = bytes[6] >> 4
+        encode.codec.text_member(mut out, "type", "UUID")
+        encode.codec.text_member(mut out, "value", value)
+        encode.codec.member(mut out, "version", "$version")
+        encode.codec.text_member(mut out, "bytes", encode.codec.hex(bytes, " ", 'a'))
+        if version == 7 {
+            encode.codec.text_member(mut out, "timestamp", kit.iso(number(bytes.view_of()[0..6]).to_i64()))
+        }
+        return encode.codec.object(move out)
+    }
+    let ms: u64 = 0
+    let good = value.len() == 26
+    for k in 0..value.len() {
+        let c = value.byte(k)
+        if c >= 'a' && c <= 'z' { c -= 32 }
+        let d: u64 = 32
+        for j in 0..32 { if CROCKFORD.byte(j) == c { d = j } }
+        if d == 32 { good = false; break }
+        if k < 10 { ms = ms << 5 | d }
+    }
+    if !good { fail .Msg("Value is not a valid UUID or ULID.") }
+    if ms > 0xFFFF_FFFF_FFFF { fail .Msg("This ULID's timestamp is too large. A ULID starts with a digit from 0 to 7.") }
+    encode.codec.text_member(mut out, "type", "ULID")
+    encode.codec.text_member(mut out, "value", value)
+    encode.codec.text_member(mut out, "timestamp", kit.iso(ms.to_i64()))
+    encode.codec.member(mut out, "unixMs", "$ms")
+    encode.codec.object(move out)
+}

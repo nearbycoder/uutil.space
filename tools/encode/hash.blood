@@ -1,0 +1,15 @@
+namespace encode.hash
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "Text to hash", placeholder: "Text to hash", value: "uutil.space", kind: .Area { rows: 10 } },
+            kit.Field { key: "alg", label: "Algorithm", value: "SHA256", kind: kit.choices(["MD5", "SHA1", "SHA256", "SHA512"]), setting: true },
+        ],
+        actions: [kit.Action { label: "Generate Hash" }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    kit.text(encode.codec.hex(encode.digest.Hasher.new(i.get("alg"))?.digest(i.get("in")), "", 'a'))
+}

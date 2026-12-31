@@ -1,0 +1,14 @@
+namespace encode.text_hex
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "Hello", title: "UTF-8 text", placeholder: "Hello", value: "Hello", kind: .Area { rows: 10 } },
+        ],
+        actions: [kit.Action { label: "Convert" }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    kit.text(encode.codec.hex(encode.codec.input_bytes(i.get("in"), "")?, " ", 'a'))
+}

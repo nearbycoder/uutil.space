@@ -1,0 +1,200 @@
+/// Text to QR symbol: the shortest mix of modes, error correction and the least noisy mask.
+namespace encode.qr_write
+
+priv const ALNUM: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+
+/// Value of `c` in alphanumeric mode, or 45.
+priv fn alnum(c: u8) -> u64 {
+    let set: [u8] = ALNUM
+    for i in 0..set.len() { if set[i] == c { return i } }
+    45
+}
+
+/// The character with this alphanumeric value (below 45).
+pub fn alnum_char(v: u64) -> u8 { ALNUM.byte(v) }
+
+/// Modes 0, 1 and 2 are numeric, alphanumeric and bytes.
+pub fn count_bits(mode: u64, version: u64) -> u64 {
+    let wide: u64 = if version < 10 { 0 } else if version < 27 { 1 } else { 2 }
+    match mode { 0 => 10 + 2 * wide, 1 => 9 + 2 * wide, _ => if wide > 0 { 16 } else { 8 } }
+}
+
+/// The cheapest mode for each byte when counts are as wide as in `version`. Works in sixths of a
+/// bit because three digits share ten bits and two characters eleven.
+priv fn modes(text: [u8], version: u64) -> Vec<u64> {
+    let n = text.len()
+    let cost: [u64; 3] = [0, 0, 0]
+    for m in 0..3 { cost[m] = (4 + count_bits(m, version)) * 6 }
+    let from: Vec<u64> = Vec.with_capacity(n * 3)
+    for i in 0..n {
+        let c = text[i]
+        let step: [u64; 3] = [if c >= '0' && c <= '9' { 20 } else { 1 << 40 }, if alnum(c) < 45 { 33 } else { 1 << 40 }, 48]
+        for m in 0..3 { cost[m] += step[m] }
+        let now = cost
+        for m in 0..3 {
+            let best = m
+            for k in 0..3 {
+                // Leaving mode `k` here rounds its bits up and opens a new segment.
+                let switched = (now[k] + 5) / 6 * 6 + (4 + count_bits(m, version)) * 6
+                if switched < cost[m] { cost[m] = switched; best = k }
+            }
+            from.push(best)
+        }
+    }
+    let mode: u64 = 0
+    for m in 1..3 { if (cost[m] + 5) / 6 < (cost[mode] + 5) / 6 { mode = m } }
+    let out: Vec<u64> = Vec.filled(n, 0)
+    for back in 0..n {
+        let i = n - 1 - back
+        // `from[i]` says which mode byte `i` had if `mode` was the one wanted after it.
+        if back > 0 { mode = from[i * 3 + mode] }
+        out[i] = mode
+    }
+    out
+}
+
+/// Bits, one per byte.
+struct Bits { on: Vec<u8> }
+
+priv fn Bits.put(mut b: Bits, value: u64, width: u64) {
+    for i in 0..width { b.on.push((value >> (width - 1 - i) & 1).to_u8()) }
+}
+
+priv fn segments(text: [u8], version: u64) -> Bits {
+    let mode = modes(text, version)
+    let out = Bits { on: [] }
+    let i: u64 = 0
+    while i < text.len() {
+        let m = mode[i]
+        let end = i
+        while end < text.len() && mode[end] == m { end += 1 }
+        out.put(1 << m, 4)
+        out.put(end - i, count_bits(m, version))
+        // Digits go in threes, alphanumeric characters in pairs, bytes alone.
+        let group = 3 - m
+        while i < end {
+            let value: u64 = 0
+            let k: u64 = 0
+            while k < group && i < end {
+                value = if m == 2 { text[i].to_u64() } else { value * (if m == 0 { 10 } else { 45 }) + alnum(text[i]) }
+                k += 1
+                i += 1
+            }
+            out.put(value, if m == 2 { 8 } else if m == 0 { k * 3 + 1 } else { k * 5 + 1 })
+        }
+    }
+    out
+}
+
+/// The symbol's data bytes and version at level M, or `.None` when nothing is large enough.
+priv fn encode(text: [u8]) -> Option<(u64, Vec<u8>)> {
+    if text.len() > 5596 { return .None }
+    let bits = Bits { on: [] }
+    for version in 1..41 {
+        // Counts grow at versions 10 and 27, which can change the best mix.
+        if version == 1 || version == 10 || version == 27 { bits = segments(text, version) }
+        let room = encode.qr_grid.plan(version, encode.qr_grid.M).data * 8
+        if bits.on.len() > room { continue }
+        let end = room - bits.on.len()
+        bits.put(0, if end < 4 { end } else { 4 })
+        while bits.on.len() % 8 != 0 { bits.on.push(0) }
+        let out: Vec<u8> = []
+        for i in 0..bits.on.len() / 8 {
+            let v: u8 = 0
+            for k in 0..8 { v = v << 1 | bits.on[i * 8 + k] }
+            out.push(v)
+        }
+        let pad: u8 = 0xEC
+        while out.len() < room / 8 { out.push(pad); pad = pad ^ 0xFD }
+        return .Some((version, move out))
+    }
+    .None
+}
+
+/// Data and error correction in the order they are placed.
+priv fn protect(data: [u8], plan: encode.qr_grid.Plan) -> Vec<u8> {
+    let f = encode.qr_grid.field()
+    let n = plan.checks
+    // The generator's coefficients after the leading 1, highest first.
+    let gen: Vec<u8> = Vec.filled(n, 0)
+    gen[n - 1] = 1
+    for i in 0..n {
+        for j in 0..n {
+            gen[j] = f.mul(gen[j], f.exp[i]) ^ (if j + 1 < n { gen[j + 1] } else { 0 })
+        }
+    }
+    let width = plan.long + n
+    let all: Vec<u8> = Vec.filled(plan.blocks * width, 0)
+    let at: u64 = 0
+    for b in 0..plan.blocks {
+        let rem: Vec<u8> = Vec.filled(n, 0)
+        for i in 0..plan.long - (if b < plan.first_long { 1 } else { 0 }) {
+            all[b * width + i] = data[at]
+            let lead = data[at] ^ rem[0]
+            at += 1
+            for j in 0..n { rem[j] = f.mul(gen[j], lead) ^ (if j + 1 < n { rem[j + 1] } else { 0 }) }
+        }
+        for j in 0..n { all[b * width + plan.long + j] = rem[j] }
+    }
+    [all[plan.order[i]] for i in 0..plan.order.len()]
+}
+
+/// The standard's four penalties, counted the way the `qrcode` package counts them.
+priv fn penalty(g: encode.qr_grid.Grid) -> u64 {
+    let n = g.size
+    let score: u64 = 0
+    let dark: u64 = 0
+    for turned in 0..2 {
+        for a in 0..n {
+            let run: u64 = 0
+            let last: u8 = 2
+            let window: u32 = 0
+            for b in 0..n {
+                let v = g.dark[if turned == 1 { b * n + a } else { a * n + b }]
+                run = if v == last { run + 1 } else { 1 }
+                last = v
+                if run == 5 { score += 3 } else if run > 5 { score += 1 }
+                window = (window << 1 | v.to_u32()) & 0x7FF
+                if b >= 10 && (window == 0x5D0 || window == 0x05D) { score += 40 }
+                if turned == 1 { continue }
+                dark += v.to_u64()
+                if a > 0 && b > 0 {
+                    let at = a * n + b
+                    let sum = v + g.dark[at - 1] + g.dark[at - n] + g.dark[at - n - 1]
+                    if sum == 0 || sum == 4 { score += 3 }
+                }
+            }
+        }
+    }
+    let twentieths = (dark * 20 + n * n - 1) / (n * n)
+    score + (if twentieths > 10 { twentieths - 10 } else { 10 - twentieths }) * 10
+}
+
+/// The symbol for `text` at level M, or `.None` when it does not fit.
+pub fn symbol(text: [u8]) -> Option<encode.qr_grid.Grid> {
+    let .Some(found) = encode(text) else { return .None }
+    let (version, data) = move found
+    let bytes = protect(data, encode.qr_grid.plan(version, encode.qr_grid.M))
+    let plain = encode.qr_grid.blank(version)
+    let path = encode.qr_grid.path(plain)
+    for i in 0..bytes.len() * 8 { plain.dark[path[i]] = bytes[i / 8] >> (7 - i % 8).to_u8() & 1 }
+    let n = plain.size
+    let best = plain.clone()
+    let least = std.u64.MAX
+    for mask in 0..8 {
+        let g = plain.clone()
+        for i in 0..path.len() {
+            if encode.qr_grid.flips(mask, path[i] % n, path[i] / n) { g.dark[path[i]] = g.dark[path[i]] ^ 1 }
+        }
+        let bits = encode.qr_grid.format_bits(encode.qr_grid.M, mask)
+        for copy in 0..2 {
+            for i in 0..15 {
+                let (x, y) = encode.qr_grid.format_at(n, copy, i)
+                g.set(x, y, bits >> i.to_u32() & 1 == 1)
+            }
+        }
+        let score = penalty(g)
+        if score < least { least = score; best = move g }
+    }
+    .Some(move best)
+}
