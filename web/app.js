@@ -275,6 +275,10 @@ const clicks = {
 	send: (_b, block) => open("send", $("pre", block).textContent),
 	open: (b) => open(b.dataset.view),
 	close: () => shell.close(),
+	set(b) {
+		write(tool.elements[b.dataset.field], b.dataset.value);
+		run(tool);
+	},
 	star() {
 		const s = load();
 		const f = list(s.favorites);
