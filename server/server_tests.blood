@@ -1,0 +1,52 @@
+namespace server
+
+test "addresses of built files" {
+    assert url_of("index.html") == "/"
+    assert url_of("tools/x/index.html") == "/tools/x"
+    assert url_of("assets/a.js") == "/assets/a.js"
+}
+
+test "compression is used only when asked for" {
+    assert accepts("gzip, br", "br")
+    assert accepts("br;q=0.5", "br")
+    assert !accepts("br;q=0, gzip", "br")
+    assert !accepts("brotli", "br")
+    assert !accepts("", "gzip")
+}
+
+priv fn sample() -> std.Map<str, File> {
+    let m: std.Map<str, File> = std.Map.new()
+    m.insert("/", File { kind: "text/html; charset=utf-8", etag: "\"a\"", cache: "public, max-age=0, must-revalidate", raw: [1, 2, 3], br: [4], gz: [5] })
+    m.insert("/404.html", File { kind: "text/html; charset=utf-8", etag: "\"b\"", cache: "x", raw: [6], br: [], gz: [] })
+    m.insert("/tools/x", File { kind: "text/html; charset=utf-8", etag: "\"c\"", cache: "x", raw: [7], br: [], gz: [] })
+    m
+}
+
+test "each request gets the right status and headers" {
+    let files = sample()
+    let r = answer(files, .Get, "/", "gzip, br", "")
+    assert r.status == 200 && r.header("Content-Encoding") == .Some("br") && r.header("ETag") == .Some("\"a\"")
+    assert answer(files, .Get, "/", "gzip", "").header("Content-Encoding") == .Some("gzip")
+    assert answer(files, .Get, "/", "", "").header("Content-Encoding") == .None
+    assert answer(files, .Get, "/", "br", "\"a\"").status == 304
+    assert answer(files, .Get, "/", "br", "W/\"a\"").status == 304
+    assert answer(files, .Get, "/", "br", "\"other\"").status == 200
+    assert answer(files, .Post, "/", "", "").header("Allow") == .Some("GET, HEAD")
+    let moved = answer(files, .Get, "/tools/x/", "", "")
+    assert moved.status == 308 && moved.header("Location") == .Some("/tools/x")
+    // Only known addresses redirect, so `//evil.example/` cannot send anyone away.
+    assert answer(files, .Get, "//evil.example/", "", "").status == 404
+    let lost = answer(files, .Get, "/../secret", "", "")
+    assert lost.status == 404 && lost.header("Cache-Control") == .Some("no-store")
+    assert answer(files, .Get, "/healthz", "", "").status == 200
+}
+
+test "every page carries the security headers" {
+    let files = sample()
+    for path in ["/", "/nope", "/tools/x/"] {
+        let r = answer(files, .Get, path, "", "")
+        for name in ["Content-Security-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"] {
+            assert r.header(name).is_some()
+        }
+    }
+}
