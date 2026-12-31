@@ -35,3 +35,13 @@ jobs:
           for path in / /tools/json-format-validate /sw.js; do
             curl -fsS --compressed -o /dev/null -w "$path %{http_code} %{size_download} bytes\n" "http://127.0.0.1:3000$path"
           done
+      - run: |
+          # Links typed by hand hold characters that strict servers refuse.
+          curl -fsSg -o /dev/null 'http://127.0.0.1:3000/tools/json-format-validate?input={%22a%22:1}|50%'
+          # Offline mode must cache everything a page loads.
+          curl -fsS http://127.0.0.1:3000/tools/json-format-validate | grep -o '/assets/[a-z0-9.-]*' | sort -u > assets
+          curl -fsS http://127.0.0.1:3000/sw.js > sw
+          while read -r f; do grep -q "$f" sw || { echo "not cached offline: $f"; exit 1; }; done < assets
+      - run: |
+          # A deploy stops the old container: it must end by itself, not wait to be killed.
+          docker stop -t 20 uutil && test "$(docker inspect -f '{{.State.ExitCode}}' uutil)" = 0

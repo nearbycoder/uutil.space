@@ -20,6 +20,7 @@ pub fn spec() -> kit.Spec {
         ],
         actions: [kit.Action { label: "Validate schema" }],
         filename: "validation.json",
+        limit: 1_000_000,
     }
 }
 

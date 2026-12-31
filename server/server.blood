@@ -76,11 +76,9 @@ priv fn secure(move r: http.Response) -> http.Response {
 pub fn answer(files: std.Map<str, File>, method: http.Method, path: str, encodings: str, known: str) -> http.Response {
     if method != .Get && method != .Head { return secure(http.Response.status(405).with_header("Allow", "GET, HEAD")) }
     if path == "/healthz" { return http.Response.ok("ok").with_header("Cache-Control", "no-store") }
-    if path.len() > 1 && path.ends_with("/") && files.contains_str(path[0..path.len() - 1]) {
-        return secure(http.Response.status(308).with_header("Location", path[0..path.len() - 1].clone()))
-    }
     let status: u16 = 200
-    let found = files.get_view_str(path)
+    // A trailing slash is the same page; its canonical link names the one address.
+    let found = files.get_view_str(if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1] } else { path })
     if found.is_none() {
         found = files.get_view_str("/404.html")
         status = 404
@@ -101,6 +99,41 @@ pub fn answer(files: std.Map<str, File>, method: http.Method, path: str, encodin
     secure(move r)
 }
 
+priv fn is_hex(c: u8) -> bool { (c >= '0' && c <= '9') || (c | 32 >= 'a' && c | 32 <= 'f') }
+
+/// Browsers send `{ } | ^ \` and a stray `%` in a query as typed, for example `?input={"a":1}`.
+/// The HTTP package refuses such requests before anyone sees them, although this server never
+/// reads a query (the page does). So those bytes become `_` on arrival. No header we use has them.
+pub fn tidy(mut b: std.bytes.Bytes, from: u64) {
+    let dash: [u8; 1] = ['_']
+    let n = b.len()
+    // An escape may have been cut by the previous read.
+    let at = if from > 2 { from - 2 } else { 0 }
+    while at < n {
+        let c = b.view_of()[at]
+        let bad = c == '{' || c == '}' || c == '|' || c == '^' || c == '\\' || c == '`' || c == '<' || c == '>' || c > 126
+        if c == '%' && at + 2 < n { bad = !is_hex(b.view_of()[at + 1]) || !is_hex(b.view_of()[at + 2]) }
+        // `%` right before the space that ends the target.
+        if c == '%' && at + 1 < n && b.view_of()[at + 1] == ' ' { bad = true }
+        if bad { b.copy_from_slice(at, dash, 0, 1) }
+        at += 1
+    }
+}
+
+/// The live network, with arriving bytes passed through `tidy`.
+priv layer Net.Tidy: std.sys.Net needs { std.sys.Net } {
+    /// No raw descriptor, so that every read comes through `recv_upto`.
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, spare: u64) -> u64 fails { std.sys.IoError } {
+        let from = into.len()
+        let n = std.sys.Net.recv_upto(fd, mut into, spare)?
+        tidy(mut into, from)
+        n
+    }
+    ..
+}
+
 priv layer Site(files: std.Map<str, File>): http.Exchange {
     /// No routes: every request, matched or not, reaches `handle`.
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
@@ -118,12 +151,18 @@ pub fn main() -> u8 needs { std.sys.Host } {
     try {
         load("dist", "", mut files)?
         let count = files.len()
-        provide { Site(files), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        // As the first process of a container nothing stops us by default, so a deploy would wait
+        // for its timeout. A signal lets open answers finish and then ends the server.
+        let watcher = std.sys.Signals.open([.Term, .Int])?
+        defer { watcher.close() ?? () }
+        provide { Net.Tidy, Site(files), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+            // Long `?input=` links and the headers of several proxies need room.
+            let config = http.Config { max_head: 65536, max_headers: 128 }
             // 0 is every interface: the container's proxy connects from outside.
-            let (srv, handle) = http.BoundServer.bind(.{ addr: 0, port })?
+            let (srv, handle) = http.BoundServer.bind(.{ addr: 0, port, config })?
             defer handle.release()
             std.sys.Stdio.eprintln("uutil.space: $count files on port ${srv.port()}")
-            srv.run()?
+            srv.run_on_signals(watcher)?
         }
         0
     } catch {

@@ -32,13 +32,27 @@ test "each request gets the right status and headers" {
     assert answer(files, .Get, "/", "br", "W/\"a\"").status == 304
     assert answer(files, .Get, "/", "br", "\"other\"").status == 200
     assert answer(files, .Post, "/", "", "").header("Allow") == .Some("GET, HEAD")
-    let moved = answer(files, .Get, "/tools/x/", "", "")
-    assert moved.status == 308 && moved.header("Location") == .Some("/tools/x")
-    // Only known addresses redirect, so `//evil.example/` cannot send anyone away.
+    assert answer(files, .Get, "/tools/x/", "", "").status == 200
+    assert answer(files, .Get, "/tools/x//", "", "").status == 404
     assert answer(files, .Get, "//evil.example/", "", "").status == 404
     let lost = answer(files, .Get, "/../secret", "", "")
     assert lost.status == 404 && lost.header("Cache-Control") == .Some("no-store")
     assert answer(files, .Get, "/healthz", "", "").status == 200
+}
+
+priv fn tidied(s: str, from: u64) -> str {
+    let b = std.bytes.Bytes.from_vec(std.bytes.of_str(s))
+    tidy(mut b, from)
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+test "queries typed by hand reach the page" {
+    assert tidied("GET /x?input={%22a%22:1} HTTP/1.1\r\n", 0) == "GET /x?input=_%22a%22:1_ HTTP/1.1\r\n"
+    assert tidied("GET /x?q=100% HTTP/1.1\r\n", 0) == "GET /x?q=100_ HTTP/1.1\r\n"
+    assert tidied("GET /x?q=a|b^c`d\\e%zz%4", 0) == "GET /x?q=a_b_c_d_e_zz%4"
+    // Bytes seen before stay as they are, apart from an escape that a read cut in two.
+    assert tidied("{}%2", 4) == "{}%2" && tidied("ab%G1 ", 4) == "ab_G1 "
+    assert tidied("If-None-Match: W/\"ab\"\r\nAccept-Encoding: gzip;q=0.5, br\r\n", 0) == "If-None-Match: W/\"ab\"\r\nAccept-Encoding: gzip;q=0.5, br\r\n"
 }
 
 test "every page carries the security headers" {

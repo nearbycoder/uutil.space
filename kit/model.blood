@@ -59,7 +59,7 @@ pub struct Spec {
     /// Suggested download name for the first text output.
     pub filename: str = "output.txt"
     /// Largest combined input in UTF-16 units.
-    pub limit: u64 = 1_000_000
+    pub limit: u64 = 10_000_000
 }
 
 /// What the browser knows and a pure function cannot: time, zone, locale and randomness.

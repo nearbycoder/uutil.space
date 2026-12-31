@@ -162,7 +162,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     let all = tools()
     let opts = web.build.PageOptions { runtime: .Some(.SlotsPure) }
 
-    let wasm: Vec<str> = []
+
 
     let base = fill(template, [
         ("css", move css), ("font-text", text.clone()), ("font-head", head.clone()), ("font-stamp", stamp.clone()),
@@ -179,22 +179,28 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
         let t = all[n]
         let .Some(spec) = registry.spec(t.id) else { missing += 1; continue }
         let src = s.add_asset("${t.id}.wasm", "target/wasm/${std.text.replace(t.id, "-", "_")}.wasm")?
-        wasm.push(src.clone())
+
         let route = "/tools/${t.id}"
         let html = page(base, route, "${t.name} | uutil.space", t.summary, "at-tool", "", tool_main(all, n, spec, src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n")
         state.push(html)
         routes.push(route.clone())
         s.add_html(route, move html, opts)
     }
-    // The service worker's version changes whenever any page or file changes.
-    let sheets: Vec<str> = [text, head, stamp, app, offline, extra, shell]
-    for w in wasm { sheets.push(w.clone()) }
+    let rep = s.build()?
+    for w in rep.warnings { std.sys.Stdio.eprintln(w) }
+    // Offline mode needs every file the build wrote, the runtime included. Its version changes
+    // whenever any page or file does.
+    let sheets: Vec<str> = []
+    for f in std.sys.Fs.list("dist/assets")? {
+        if f.name.ends_with(".br") || f.name.ends_with(".gz") { continue }
+        sheets.push("/assets/${f.name}")
+    }
+    sheets.sort()
+    for name in sheets { state.push(name) }
     for name in ["/icon.svg", "/manifest.json", "/app-icon-192.png"] { sheets.push(name.clone()) }
     let sw = fill(std.sys.Fs.read_text("web/sw.js")?, [
         ("hash", std.text.to_hex(tag_of(state))[0..12].clone()), ("files", quoted(sheets)), ("routes", quoted(routes)),
     ])
-    s.add_raw("sw.js", compact(sw))
-    let rep = s.build()?
-    for w in rep.warnings { std.sys.Stdio.eprintln(w) }
+    std.sys.write_text("dist/sw.js", compact(sw))?
     std.sys.Stdio.write_out("${all.len()} tools, $missing without a Blood port\n")?
 }

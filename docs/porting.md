@@ -31,7 +31,7 @@ See `tools/json/format.blood`. Each namespace has
   downloaded are provided by the page; leave them out, unless a swap did real work.
 - Tools whose result followed the input without a button set `live: true`.
 - `run` is called with every field present. `ui` already checks `optional: false`, closed `Select` lists and
-  `limit` (200_000 for local-tools and productivity tools, otherwise 1_000_000).
+  `limit` (200_000 for local-tools and productivity tools, otherwise 10_000_000).
 - Write to `kit.Out.set` only when the original changed an input field.
 - `i.env.ask("prop:<name>")` returns the code points, in decimal and separated by commas, where membership of
   the Unicode property `\p{<name>}` changes, or `""` when the browser does not know the property.

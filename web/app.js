@@ -68,7 +68,7 @@ const saveText = (text, name) => save(new Blob([text], { type: "text/plain;chars
 /** Saves an <img>. SVG results become a crisp PNG when the file name asks for one. */
 async function saveImage(img, name) {
 	if (!/\.(png|svg)$/.test(name)) name = `image.${/^data:image\/([a-z]+)/.exec(img.src)?.[1] || "png"}`;
-	if (!name.endsWith(".png") || !img.src.startsWith("data:image/svg")) return save(await (await fetch(img.src)).blob(), name);
+	if (!name.endsWith(".png") || !img.src.startsWith("data:image/svg")) return Object.assign(document.createElement("a"), { href: img.src, download: name }).click();
 	const c = document.createElement("canvas");
 	const size = img.naturalWidth * 3;
 	c.width = c.height = size;
@@ -92,7 +92,11 @@ function count(f) {
 	const o = document.getElementById(`c-${f.name}`);
 	if (o) o.textContent = f.type === "range" ? f.value : f.value ? `${f.value.length.toLocaleString()} characters` : "";
 	const picker = f.previousElementSibling;
-	if (picker?.dataset.mirror && /^#[\da-f]{6}$/i.test(f.value)) picker.value = f.value;
+	if (!picker?.dataset.mirror || !CSS.supports("color", f.value)) return;
+	// A canvas turns any CSS color into #rrggbb, the only form a picker takes.
+	const x = document.createElement("canvas").getContext("2d");
+	x.fillStyle = f.value;
+	if (x.fillStyle[0] === "#") picker.value = x.fillStyle;
 }
 /** What presets, history and links hold: never a password or key. */
 const snapshot = () => fields().filter((f) => f.dataset.secret === undefined).map((f) => ({ label: f.dataset.label, kind: f.dataset.kind, value: read(f) }));
@@ -127,11 +131,12 @@ function send(id, what) {
 
 /* ---------- Runs ---------- */
 
+const NO_LOAD = "This tool could not load. Check your connection and try again.";
 /** Resolves once the form's WASM island is attached. */
 async function ready(form) {
 	const root = form.parentNode;
 	while (!window.__bwBoot) await new Promise((r) => setTimeout(r, 10));
-	if (!root.dataset.bwHydrated && !(await window.__bwBoot(root))) toast("This tool could not load. Check your connection and try again.");
+	if (!root.dataset.bwHydrated && !(await window.__bwBoot(root))) toast(NO_LOAD);
 	return !!root.dataset.bwHydrated;
 }
 const press = (form, button) => (button ? form.requestSubmit(button) : form.requestSubmit());
@@ -214,7 +219,11 @@ const effects = {
 		if (top > innerHeight - 180 || top < 0) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 	},
 	async need(form, button, what) {
-		if (!answers.has(what)) answers.set(what, (await extra()).answer(what));
+		if (!answers.has(what)) {
+			const m = await extra().catch(() => {});
+			if (!m) return toast(NO_LOAD);
+			answers.set(what, m.answer(what));
+		}
 		hidden(form, `_?${what}`, answers.get(what));
 		again = true;
 		press(form, button);
@@ -231,7 +240,7 @@ const effects = {
 	text: (_f, _b, id, text) => send(id, { text }),
 	close: () => shell.close(),
 	focus: (_f, _b, selector) => $(selector)?.focus(),
-	offline: async () => (await import(shell.dataset.offline)).paint($("#offline")),
+	offline: () => import(shell.dataset.offline).then((m) => m.paint($("#offline")), () => toast(NO_LOAD)),
 };
 
 /* ---------- Files ---------- */
@@ -313,6 +322,8 @@ const clicks = {
 	set(b) {
 		write(tool.elements[b.dataset.field], b.dataset.value);
 		run(tool);
+		// The result was redrawn; keep the keyboard where it was.
+		$$("[data-do=set]", tool).find((x) => x.dataset.value === b.dataset.value)?.focus();
 	},
 	example() {
 		tool.reset();
