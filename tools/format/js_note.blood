@@ -56,7 +56,7 @@ fn Js.blank_next(p: Js, n: u32) -> bool { p.blank_after(p.n[n].b) || (p.n[n].end
 /// The first position after `i` that is not whitespace or a comment.
 fn Js.after(mut p: Js, i: u32) -> u32 {
     let nl = false
-    p.gap(i, false, mut nl)
+    p.gap(i, .Skip, mut nl)
 }
 
 /// The position after the last character before comment `c` that is not whitespace or a comment.

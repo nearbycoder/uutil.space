@@ -113,10 +113,12 @@ pub fn unix(s: str) -> str {
 }
 
 /// The form every beautifier shares. `label` is the storage key of saved items.
-pub fn spec(label: str, title: str, value: str, filename: str) -> kit.Spec {
+pub struct Form { label: str, title: str, value: str, filename: str }
+
+pub fn spec(f: Form) -> kit.Spec {
     kit.Spec {
-        fields: [kit.Field { key: "in", label: label.clone(), title: title.clone(), placeholder: label.clone(), value: value.clone() }],
+        fields: [kit.Field { key: "in", label: f.label.clone(), title: f.title.clone(), placeholder: f.label.clone(), value: f.value.clone() }],
         actions: [kit.Action { label: "Beautify" }, kit.Action { label: "Minify", ghost: true }],
-        filename: filename.clone(),
+        filename: f.filename.clone(),
     }
 }

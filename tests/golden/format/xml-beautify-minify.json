@@ -1,0 +1,21 @@
+{"id":"xml-beautify-minify","cases":[
+{"action":0,"values":{},"out":["<root>\r\n    <item id=\"1\">Value</item>\r\n</root>"]},
+{"action":1,"values":{},"out":["<root><item id='1'>Value</item></root>"]},
+{"action":0,"values":{"in":""},"error":true},
+{"action":1,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":"  "},"error":true},
+{"action":0,"values":{"in":"<a>"},"error":"<a> has no closing tag at line 1, column 4.","was":"<a></a>","why":"malformed markup gives an error instead of altered text"},
+{"action":0,"values":{"in":"text"},"error":true},
+{"action":0,"values":{"in":"<a><b></a>"},"error":"Expected </b> at line 1, column 7.","was":"<a>\r\n    <b></b>\r\n</a>","why":"malformed markup gives an error instead of altered text"},
+{"action":0,"values":{"in":"<?xml version=\"1.0\" encoding=\"UTF-8\"?><a><b x=\"1\"/><c>t</c></a>"},"out":["<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<a>\r\n    <b x=\"1\"/>\r\n    <c>t</c>\r\n</a>"]},
+{"action":0,"values":{"in":"<a><!-- c --><![CDATA[ x < y ]]></a>"},"out":["<a><!-- c --><![CDATA[ x < y ]]></a>"]},
+{"action":0,"values":{"in":"<a>mixed <b>bold</b> text</a>"},"out":["<a>mixed <b>bold</b> text</a>"]},
+{"action":0,"values":{"in":"<!DOCTYPE note SYSTEM \"n.dtd\"><note><to>é 日本 😀</to></note>"},"out":["<!DOCTYPE note SYSTEM \"n.dtd\">\r\n<note>\r\n    <to>é 日本 😀</to>\r\n</note>"]},
+{"action":0,"values":{"in":"<a xml:space=\"preserve\"> <b> x </b> </a>"},"out":["<a xml:space=\"preserve\"> <b> x </b> </a>"]},
+{"action":0,"values":{"in":"<a>\r\n  <b>\r\n    t\r\n  </b>\r\n</a>\r\n"},"out":["<a>\r\n    <b>t</b>\r\n</a>"]},
+{"action":0,"values":{"in":"<a b='x > y'>&lt;&#x1F600;</a>"},"out":["<a b=\"x > y\">&lt;&#x1F600;</a>"]},
+{"action":1,"values":{"in":"<a>\n  <b>x  y</b>\n  <!-- c -->\n  <c />\n</a>"},"out":["<a><b>x  y</b><c /></a>"]},
+{"action":1,"values":{"in":"<a xmlns:x=\"u\"\n   x:b=\"1\">\n</a>"},"out":["<a xmlns:x=\"u\"\n   x:b=\"1\"></a>"]},
+{"action":1,"values":{"in":"<a><![CDATA[ >  < ]]></a>"},"out":["<a><![CDATA[ >  < ]]></a>"],"was":"<a><![CDATA[ >< ]]></a>","why":"keeps CDATA sections and the internal DTD as written"},
+{"action":0,"values":{"in":"<ns:a ns:b=\"c\"><ns:d/></ns:a>"},"out":["<ns:a ns:b=\"c\">\r\n    <ns:d/>\r\n</ns:a>"]}
+]}

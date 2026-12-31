@@ -1,0 +1,19 @@
+{"id":"scss-beautify-minify","cases":[
+{"action":0,"values":{},"out":["$primary: #0af;\n.card {\n  color: $primary;\n  padding: 16px;\n}\n"]},
+{"action":1,"values":{},"out":["$primary:#0af;.card{color:$primary;padding:16px}"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":".a{"},"error":true},
+{"action":1,"values":{"in":"$a : 1px ;\n.b { width : $a }"},"out":["$a:1px;.b{width:$a}"]},
+{"action":0,"values":{"in":"@mixin m($a,$b:2){width:$a*$b}\n.c{@include m(1,2);&:hover{color:darken($c,10%)}&-x{a:b}}"},"out":["@mixin m($a, $b: 2) {\n  width: $a * $b;\n}\n.c {\n  @include m(1, 2);\n  &:hover {\n    color: darken($c, 10%);\n  }\n  &-x {\n    a: b;\n  }\n}\n"]},
+{"action":0,"values":{"in":"// line\n@use \"sass:math\";\n@function f($x){@return math.div($x,2);}"},"out":["// line\n@use \"sass:math\";\n@function f($x) {\n  @return math.div($x, 2);\n}\n"]},
+{"action":0,"values":{"in":"$map:(key1:value1,key2:value2,key3:value3);"},"out":["$map: (\n  key1: value1,\n  key2: value2,\n  key3: value3\n);\n"]},
+{"action":0,"values":{"in":"@each $n,$g in (a:1,b:2){.i-#{$n}{content:\"#{$g}\"}}"},"out":["@each $n, $g in (a: 1, b: 2) {\n  .i-#{$n} {\n    content: \"#{$g}\";\n  }\n}\n"]},
+{"action":0,"values":{"in":"@if $a==1{a{b:c}}@else if $a!=2{d{e:f}}@else{g{h:i}}"},"out":["@if $a==1 {\n  a {\n    b: c;\n  }\n} @else if $a!=2 {\n  d {\n    e: f;\n  }\n} @else {\n  g {\n    h: i;\n  }\n}\n"]},
+{"action":0,"values":{"in":"%ph{color:red}.a{@extend %ph;margin:{top:1px;bottom:2px}}"},"out":["%ph {\n  color: red;\n}\n.a {\n  @extend %ph;\n  margin: {\n    top: 1px;\n    bottom: 2px;\n  }\n}\n"]},
+{"action":0,"values":{"in":"@while $i>0{.item-#{$i}{width:2em*$i}$i:$i - 2}"},"out":["@while $i>0 {\n  .item-#{$i} {\n    width: 2em * $i;\n  }\n  $i: $i - 2;\n}\n"]},
+{"action":1,"values":{"in":"// note\n.a { &:hover { x: y } }"},"out":[".a{&:hover{x:y}}"],"was":"// note .a{&:hover{x:y}}","why":"drops // comments safely; keeps /*! */ comments, strings, urls and the spaces that calc() and descendant selectors need"},
+{"action":1,"values":{"in":".a { width: calc(1px + #{$b}); }"},"out":[".a{width:calc(1px + #{$b})}"]},
+{"action":0,"values":{"in":".é{content:\"日本 😀\"}\r\n"},"out":[".é {\n  content: \"日本 😀\";\n}\n"]},
+{"action":0,"values":{"in":"@include breakpoint($md){.a{b:c}}\n@include foo;"},"out":["@include breakpoint($md) {\n  .a {\n    b: c;\n  }\n}\n@include foo;\n"]},
+{"action":0,"values":{"in":"$z:1!default;$b:map-get($map,\"k\")!global;"},"out":["$z: 1 !default;\n$b: map-get($map, \"k\") !global;\n"]}
+]}

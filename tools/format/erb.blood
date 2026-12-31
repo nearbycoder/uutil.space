@@ -1,7 +1,7 @@
 namespace format.erb
 
 pub fn spec() -> kit.Spec {
-    format.chars.spec("<% if condition %>...", "ERB", "<% if user %>\n<div><%= user.name %></div>\n<% end %>", "output.erb")
+    format.chars.spec(format.chars.Form { label: "<% if condition %>...", title: "ERB", value: "<% if user %>\n<div><%= user.name %></div>\n<% end %>", filename: "output.erb" })
 }
 
 /// The keyword right after `<%` at the start of `line` is one of `words` (a prefix is enough).

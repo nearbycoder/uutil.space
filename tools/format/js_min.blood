@@ -40,7 +40,7 @@ fn Js.shrink(mut p: Js) -> str fails { kit.Fail } {
             c += 1
             let s = p.cut(x.a, x.b)
             if !kept(s) && !s.starts_with("#!") { continue }
-            if p.at(last.b - 1) == '/' && !clear { out.push(" ") }
+            if !out.is_empty() && p.at(last.b - 1) == '/' && !clear { out.push(" ") }
             kit.put(mut out, s)
             clear = true
             if !x.block { out.push("\n") }

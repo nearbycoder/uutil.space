@@ -287,7 +287,7 @@ fn operator(op: u32) -> str {
     let k: u32 = 24
     loop {
         let b = (op >> k & 255).to_u8()
-        if b != 0 { out.push_byte(b) }
+        if b != 0 { out.push_byte(b & 127) }
         if k == 0 { return move out }
         k -= 8
     }
@@ -358,7 +358,7 @@ fn Js.regex_doc(mut p: Js, e: Node) -> u32 {
     while p.at(k - 1) != '/' { k -= 1 }
     let s = p.cut(e.a, k)
     let from: u8 = 'a'
-    for c in from..'z' { for i in k..e.b { if p.at(i) == c { s.push_byte(c) } } }
+    for c in from..'z' { for i in k..e.b { if p.at(i) == c { s.push_byte(c & 127) } } }
     p.d.text(s)
 }
 

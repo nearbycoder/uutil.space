@@ -691,7 +691,7 @@ fn Js.element(mut p: Js, outer: bool) -> u32 fails { kit.Fail } {
         let y: u32 = 0
         if p.is(EQ) {
             let nl = false
-            let k = p.gap(p.cur.b, true, mut nl)
+            let k = p.gap(p.cur.b, .Record, mut nl)
             let c = p.at(k)
             p.toks.push(p.cur)
             if c == '"' || c == '\'' {

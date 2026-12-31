@@ -1,7 +1,7 @@
 /// JavaScript beautify and minify.
 namespace format.js
 
-pub fn spec() -> kit.Spec { format.chars.spec("const value = 1;", "JavaScript", "const sum=(a,b)=>a+b;", "formatted.js") }
+pub fn spec() -> kit.Spec { format.chars.spec(format.chars.Form { label: "const value = 1;", title: "JavaScript", value: "const sum=(a,b)=>a+b;", filename: "formatted.js" }) }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let s = format.chars.unix(i.get("in"))

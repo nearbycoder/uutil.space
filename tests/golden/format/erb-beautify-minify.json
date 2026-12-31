@@ -1,0 +1,19 @@
+{"id":"erb-beautify-minify","cases":[
+{"action":0,"values":{},"out":["<% if user %>\n  <div><%= user.name %></div>\n<% end %>"]},
+{"action":1,"values":{},"out":["<% if user %> <div><%= user.name %></div> <% end %>"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":1,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":"  \n\n "},"out":["\n\n"]},
+{"action":1,"values":{"in":" \r\n\t "},"out":[""]},
+{"action":0,"values":{"in":"<% if a %>\n<p>1</p>\n<% elsif b %>\n<p>2</p>\n<% else %>\n<p>3</p>\n<% end %>"},"out":["<% if a %>\n  <p>1</p>\n<% elsif b %>\n  <p>2</p>\n<% else %>\n  <p>3</p>\n<% end %>"]},
+{"action":0,"values":{"in":"<% items.each do |i| %>\n<%= i %>\n<% end %>"},"out":["<% items.each do |i| %>\n<%= i %>\n<% end %>"]},
+{"action":0,"values":{"in":"<% form do %>\n<%= x %>\n<% end %>\n"},"out":["<% form do %>\n  <%= x %>\n<% end %>\n"]},
+{"action":0,"values":{"in":"<% end %>\n<% end %>\nx"},"out":["<% end %>\n<% end %>\nx"]},
+{"action":0,"values":{"in":"<% case x %>\n<% when 1 %>\na\n<% when 2 %>\nb\n<% end %>"},"out":["<% case x %>\n<% when 1 %>\n  a\n<% when 2 %>\n  b\n<% end %>"]},
+{"action":0,"values":{"in":"<% begin %>\r\nx\r\n<% rescue %>\r\ny\r\n<% ensure %>\r\nz\r\n<% end %>"},"out":["<% begin %>\n  x\n<% rescue %>\n  y\n<% ensure %>\n  z\n<% end %>"]},
+{"action":0,"values":{"in":"<%unless é%>\n  日本 😀\n<%end%>"},"out":["<%unless é%>\n  日本 😀\n<%end%>"]},
+{"action":1,"values":{"in":"<div>\n  <%= user.name %>\n</div>\n"},"out":["<div> <%= user.name %> </div>"]},
+{"action":1,"values":{"in":"<ul>\n\n\n<li>é   😀</li></ul>"},"out":["<ul> <li>é 😀</li></ul>"]},
+{"action":1,"values":{"in":"<% # note\n x %>\n<a title=\"a  b\">"},"out":["<% # note\n x %> <a title=\"a  b\">"],"was":"<% # note x %> <a title=\"a b\">","why":"keeps the inside of tags, quoted values and raw elements; a newline in Ruby code is not a space"},
+{"action":0,"values":{"in":"<pre>\n   a\n     b\n</pre>"},"out":["<pre>\n   a\n     b\n</pre>"],"was":"<pre>\na\nb\n</pre>","why":"keeps lines inside pre and textarea, where indentation shows"}
+]}

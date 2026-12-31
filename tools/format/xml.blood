@@ -1,7 +1,7 @@
 namespace format.xml
 
 pub fn spec() -> kit.Spec {
-    format.chars.spec("<root><item /></root>", "XML", "<root><item id='1'>Value</item></root>", "formatted.xml")
+    format.chars.spec(format.chars.Form { label: "<root><item /></root>", title: "XML", value: "<root><item id='1'>Value</item></root>", filename: "formatted.xml" })
 }
 
 @derive(Copy, Eq)

@@ -1,0 +1,123 @@
+/// Every formatter on input meant to break it. A trap fails the test; an error message does not.
+namespace format
+
+priv fn feed(s: str) -> bool {
+    let tools: Vec<str> = [
+        "html-beautify-minify", "erb-beautify-minify", "xml-beautify-minify", "svg-to-css", "css-beautify-minify",
+        "less-beautify-minify", "scss-beautify-minify", "js-beautify-minify", "sql-formatter",
+    ]
+    let ran: u64 = 0
+    for id in tools {
+        for action in 0..2 {
+            let i = kit.Input { id: id.clone(), action }
+            i.values.push(("in", s.clone()))
+            i.values.push(("dialect", "postgresql"))
+            match format.run(i) {
+                .Ok(_) => { ran += 1 },
+                .Err(_) => { ran += 1 },
+            }
+        }
+    }
+    ran == 18
+}
+
+priv fn times(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(s) }
+    move out
+}
+
+test "one character" {
+    for b in 0..128 { assert feed(std.text.from_scalar(b.to_u32())) }
+    let wide: Vec<str> = ["é", "日", "😀", "\u{301}", "\u{feff}", "\u{2028}", "\u{a0}", "\u{200d}", "\u{10ffff}"]
+    for s in wide {
+        assert feed(s)
+        assert feed(" $s ")
+        assert feed("a$s")
+        assert feed("${s}a")
+    }
+}
+
+test "pairs of punctuation" {
+    let marks: Vec<str> = ["<", ">", "/", "'", "\"", "`", "$$", "{", "}", "(", ")", "[", "]", "#", "@", "%", "&", "*", "-", "!", "?", ":", ";", ",", ".", "\\", "=", "+", "|", "~", "\n", " ", "a", "1", "é"]
+    for a in marks { for b in marks { assert feed("$a$b") } }
+}
+
+test "unfinished syntax" {
+    let parts: Vec<str> = [
+        "<!--", "<!DOCTYPE", "<![CDATA[", "<?xml", "<%", "<%=", "<a b=", "<a b='", "</", "<script>", "<style>a{", "<textarea>", "<pre>", "<a/", "&#x", "&#99999999999;",
+        "/*", "//", "/*!", "a{b:url(", "a{b:'", "@media", "@import url(", "a{b:c", "#{", "@{", "$$a:(", "@if", "@else", "a{--b:{", "a[", "a:not(", "~'", "@a:{", "\\",
+        "`$${", "/[", "/(", "a?.", "a??", "=>", "()=>", "async", "async (", "class", "class A{", "class A{#", "import", "import {", "export", "export {", "export default", "for(", "for(;;", "if(", "do", "try{", "switch(a){case",
+        "new.", "0x", "1e", "1_", "\\u", "\\u{", "<a>{", "<a.b", "<a:b", "@", "@a class", "label:", "return", "yield", "await", "`\\", "'\\",
+        "select", "select '", "select \"", "case", "case when", "between", "from (", "$$$$", "$$a$$", "E'\\", "{{", "::", "/* /*", "--", "with a as (",
+    ]
+    for s in parts { assert feed(s) }
+}
+
+test "thousands of openers" {
+    let parts: Vec<str> = [
+        "(", "[", "{", "<", "<a>", "</a>", "<%", "<!--", "/*", "'", "\"", "`", "`$${", "$${", "#{", "@{", "{{", "a(", "a[", "a{", "a:(", "url(", "a?", "a?b:", "a=>", "()=>{", "function(){", "if(a)", "if(a){}else ", "for(;;)", "a:",
+        "!", "- ", "a=", "new ", "await ", "typeof ", "a.b", "a.b()", "()", "a,", "a+", "a&&", "a||b&&", "a**", "...", "@media{", "&:not(", ".a ", ">", "@a", "@if a{", "case when ", "select (", "not ", "with a as (", "begin ", "class{a=",
+        "<a b={", "<p>", "<b>", "<div>", "<table><tr><td>", "<ul><li>", "<select><option>", "<svg>",
+    ]
+    for s in parts {
+        assert feed(times(s, 5000))
+        assert feed("a{b:${times(s, 5000)}")
+        assert feed("select ${times(s, 700)}")
+        let counts: Vec<u64> = [60, 140, 149, 179, 198, 201, 399]
+        for n in counts { assert feed(times(s, n)) }
+    }
+}
+
+test "balanced depth near the limits" {
+    let pairs: Vec<(str, str)> = [
+        ("(", ")"), ("[", "]"), ("{", "}"), ("{a:", "}"), ("<a>", "</a>"), ("<div>", "</div>"), ("a{", "}"), ("a(", ")"), ("(a,", ")"), ("f(()=>{", "})"), ("function f(){", "}"), ("`$${", "}`"),
+        ("(select ", ")"), ("case when a then ", " end"), ("@media a{", "}"), ("$$a:(b:", ")"), ("if(a){", "}"), ("[a,", ",b]"), ("(a&&(b||", "))"), ("<a b={", "}/>"), ("a?(", "):b"),
+    ]
+    let depths: Vec<u64> = [1, 30, 59, 61, 95, 99, 101, 149, 151, 179, 181, 199, 201, 1000, 5000]
+    for pair in pairs {
+        for n in depths {
+            let a = times(pair.0, n)
+            let b = times(pair.1, n)
+            assert feed("${a}x$b")
+            assert feed("x=${a}1$b;")
+            assert feed("a{b:${a}1$b}")
+        }
+    }
+}
+
+test "huge numbers" {
+    let nines = times("9", 5000)
+    let fs = times("f", 400)
+    let parts: Vec<str> = ["999999999999999999999999999999999999999", "-999999999999999999999999999999999999999", "1e999999999", "-1e-999999999", "0.000000000000000000000000000000000001", "0x$fs", nines.clone(), "-$nines", "1.${times("0", 5000)}", "&#$nines;", "\\$fs"]
+    for s in parts {
+        assert feed(s)
+        assert feed("a{b:${s}px}")
+        assert feed("x=$s;")
+        assert feed("select $s")
+    }
+}
+
+test "control characters" {
+    let parts: Vec<str> = ["\u{0}", "\u{0}\u{0}\u{0}", "\u{1}\u{2}\u{7f}\u{85}", "\r\n", "\r", "\n\r\n\r", "\t\u{b}\u{c}"]
+    for s in parts {
+        assert feed(s)
+        assert feed(times(s, 2000))
+        assert feed("<a>$s</a>")
+        assert feed("a{b$s:c$s}")
+        assert feed("a$s=b$s")
+        assert feed("'$s' `$s` \"$s\"")
+    }
+}
+
+test "very long lines" {
+    let parts: Vec<str> = ["a", " ", "é", "😀", "a ", "a,", "1,", "a;", "a+", "'b',", "<b>a</b>", "<b> a </b> ", "a:b;", ".a,", "-", "\\", "a\n", "\n", "//a\n", "x y\n"]
+    for s in parts {
+        let long = times(s, 4000)
+        assert feed(long)
+        assert feed("a{b:$long}")
+        assert feed("[$long]")
+        assert feed("<p title=\"$long\">$long</p>")
+        assert feed("select '$long', $long from t")
+    }
+}

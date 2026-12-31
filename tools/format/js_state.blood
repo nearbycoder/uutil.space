@@ -176,7 +176,7 @@ fn Js.statement_deep(mut p: Js) -> u32 fails { kit.Fail } {
 fn Js.awaits_using(mut p: Js, t: Tok) -> bool {
     if t.nl || t.k != .Name || !p.same(t.a, t.b, "using") { return false }
     let nl = false
-    let k = p.gap(t.b, false, mut nl)
+    let k = p.gap(t.b, .Skip, mut nl)
     !nl && p.name_end(k) > k && !p.same(k, p.name_end(k), "in")
 }
 

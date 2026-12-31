@@ -136,8 +136,12 @@ fn Js.nl(p: Js, a: u32, b: u32) -> bool {
     false
 }
 
+/// Whether comments passed over are recorded.
+@derive(Copy, Eq)
+enum Pass { Record, Skip }
+
 /// The position after whitespace and comments from `i`; whether a newline came by goes to `nl`.
-fn Js.gap(mut p: Js, i: u32, keep: bool, mut nl: bool) -> u32 {
+fn Js.gap(mut p: Js, i: u32, pass: Pass, mut nl: bool) -> u32 {
     let k = i
     loop {
         let c = p.at(k)
@@ -156,7 +160,7 @@ fn Js.gap(mut p: Js, i: u32, keep: bool, mut nl: bool) -> u32 {
             e += 2
             if p.nl(k, e) { nl = true }
         }
-        if keep { p.notes.push(Note { a: k, b: e, block: !line }) }
+        if pass == .Record { p.notes.push(Note { a: k, b: e, block: !line }) }
         k = e
     }
 }
@@ -256,7 +260,7 @@ fn Js.lex(p: Js, i: u32) -> Tok fails { kit.Fail } {
 /// Reads the token after `i` into `cur`.
 fn Js.next_from(mut p: Js, i: u32) fails { kit.Fail } {
     let nl = false
-    let k = p.gap(i, true, mut nl)
+    let k = p.gap(i, .Record, mut nl)
     p.cur = p.lex(k)?
     p.cur.nl = nl
 }
@@ -271,7 +275,7 @@ fn Js.step(mut p: Js) fails { kit.Fail } {
 /// The token after `cur`, which stays.
 fn Js.peek(mut p: Js) -> Tok {
     let nl = false
-    let k = p.gap(p.cur.b, false, mut nl)
+    let k = p.gap(p.cur.b, .Skip, mut nl)
     let t = try { p.lex(k)? }
     match t {
         .Ok(x) => Tok { nl, ..x },

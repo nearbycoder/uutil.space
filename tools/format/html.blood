@@ -1,7 +1,7 @@
 /// HTML in the style of Prettier: whitespace that shows is never added or removed.
 namespace format.html
 
-pub fn spec() -> kit.Spec { format.chars.spec("<section>...</section>", "HTML", "<div><h1>Hello</h1><p>World</p></div>", "formatted.html") }
+pub fn spec() -> kit.Spec { format.chars.spec(format.chars.Form { label: "<section>...</section>", title: "HTML", value: "<div><h1>Hello</h1><p>World</p></div>", filename: "formatted.html" }) }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let src = i.get("in")

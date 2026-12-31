@@ -1,0 +1,17 @@
+{"id":"less-beautify-minify","cases":[
+{"action":0,"values":{},"out":["@color: #08f;\n.btn {\n  color: @color;\n  padding: 8px 12px;\n}\n"]},
+{"action":1,"values":{},"out":["@color:#08f;.btn{color:@color;padding:8px 12px}"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":"a{"},"error":true},
+{"action":1,"values":{"in":"@a : 1px ;\n.b { width : @a }"},"out":["@a:1px;.b{width:@a}"]},
+{"action":0,"values":{"in":".m(@a;@b:2){width:(@a*@b)}\n.c{.m(1;2);&:hover{color:darken(@c,10%)}}"},"out":[".m(@a;@b:2) {\n  width: (@a* @b);\n}\n.c {\n  .m(1;2);\n  &:hover {\n    color: darken(@c, 10%);\n  }\n}\n"]},
+{"action":0,"values":{"in":"// line\n@import (reference) \"foo\";\n.a when (@mode=huge){width:100%}"},"out":["// line\n@import (reference) \"foo\";\n.a when (@mode=huge) {\n  width: 100%;\n}\n"]},
+{"action":0,"values":{"in":"@r:{a:b};.x{@r();}"},"out":["@r: {\n  a: b;\n};\n.x {\n  @r();\n}\n"]},
+{"action":0,"values":{"in":".a:extend(.b all){color:~\"red\"}"},"out":[".a:extend(.b all) {\n  color: ~\"red\";\n}\n"]},
+{"action":0,"values":{"in":"@media @phone{.x{color:@@name}}"},"out":["@media @phone {\n  .x {\n    color: @@name;\n  }\n}\n"]},
+{"action":0,"values":{"in":".@{name}-x{prop-@{p}:e(\"x\")}"},"out":[".@{name}-x {\n  prop-@{p}: e(\"x\");\n}\n"]},
+{"action":1,"values":{"in":"// note\n.a { .b; }"},"out":[".a{.b;}"],"was":"// note .a{.b}","why":"drops // comments safely; keeps /*! */ comments, strings, urls and the spaces that calc() and descendant selectors need"},
+{"action":1,"values":{"in":".a { width: ~\"calc(100% - @{w})\"; }"},"out":[".a{width:~\"calc(100% - @{w})\"}"]},
+{"action":0,"values":{"in":".é{color:@日本}\r\n"},"out":[".é {\n  color: @日本;\n}\n"]},
+{"action":0,"values":{"in":"@plugin \"plugin\";@detached:{background:red;};.call{@detached();}"},"out":["@plugin \"plugin\";\n@detached: {\n  background: red;\n};\n.call {\n  @detached();\n}\n"]}
+]}

@@ -135,7 +135,7 @@ pub fn scan(s: str, i: u64, lang: Lang) -> Stop {
         } else if c == ';' || c == '{' || c == '}' { return Stop { at: if c == '}' { last } else { p }, by: c, colon } } else if c == ':' && colon == NONE { colon = p }
         let from = p
         p = unit(s, p, lang, 0)
-        if c > ' ' && !(c == '/' && p > from + 1) { last = p }
+        if !spacing(c) && !(c == '/' && p > from + 1) { last = p }
     }
     Stop { at: if depth > 0 || p > s.len() { NONE } else { last }, by: 0, colon }
 }
@@ -150,10 +150,13 @@ pub fn nested(s: str, i: u64, stop: Stop, lang: Lang) -> bool {
     true
 }
 
+/// ASCII whitespace. Other control characters are part of words.
+priv fn spacing(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
 /// The end of the name of the at-rule at `i`.
 pub fn at_name(s: str, i: u64, less: bool) -> u64 {
     let e = i + 1
-    while e < s.len() && !(s.byte(e) <= ' ' || has("\"#'()/;[\\]{}", s.byte(e)) || (less && s.byte(e) == ':')) { e += 1 }
+    while e < s.len() && !(spacing(s.byte(e)) || has("\"#'()/;[\\]{}", s.byte(e)) || (less && s.byte(e) == ':')) { e += 1 }
     e
 }
 

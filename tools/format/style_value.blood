@@ -20,7 +20,7 @@ priv fn number(s: str) -> str {
     let out = ""
     let k: u64 = 0
     if s.starts_with("+") || s.starts_with("-") {
-        out.push_byte(s.byte(0))
+        out.push_byte(s.byte(0) & 127)
         k = 1
     }
     if format.chars.at(s, k) == '.' { out.push("0") }
@@ -178,7 +178,6 @@ pub fn Style.value(mut p: Style, a: u64, b: u64, prop: str, variable: bool) -> u
 
 /// Groups up to the closing parenthesis or the end, with the brackets when there are some.
 priv fn Style.list(mut p: Style, mut v: Val, c: Ctx) -> u32 {
-    let from = p.i
     let close = !c.top
     if close { p.i += 1 }
     v.depth += 1
@@ -435,7 +434,6 @@ priv fn Style.spaced(mut p: Style, v: Val, ps: [Part], c: Ctx, top: bool) -> u32
             if n.op == '+' || g.op == '+' { cur.push(format.doc.SPACE) }
             continue
         }
-        let gb = p.s.byte(g.a)
         let nb = p.s.byte(n.a)
         if (p.near == "forward" || p.near == "utility") && n.op == '*' && g.k == .Word { continue }
         if g.k == .Colon || n.k == .Colon || (g.k == .At && (g.b == g.a + 1 || p.s.byte(g.b - 1) == '[')) || (n.k == .Word && nb == ']') || p.is_word(g, "~") || p.is_word(g, "\\") { continue }
