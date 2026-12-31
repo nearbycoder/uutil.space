@@ -147,7 +147,7 @@ priv fn quote_at(s: str, i: u64, d: Dialect) -> (u64, u8) {
 
 priv fn digits(s: str, i: u64, more: str) -> u64 {
     let e = i
-    while e < s.len() && (std.text.is_ascii_digit(s.byte(e)) || more.contains(std.text.from_scalar(s.byte(e).to_u32()))) { e += 1 }
+    while e < s.len() && (std.text.is_ascii_digit(s.byte(e)) || format.chars.has(more, std.text.from_scalar(s.byte(e).to_u32()))) { e += 1 }
     e
 }
 
@@ -258,7 +258,7 @@ priv fn phrase(s: str, i: u64, first: u64, d: Dialect, words: std.Map<str, u8>) 
     let end = i
     let kind: u8 = 'i'
     let best: u64 = 99
-    let text = std.text.ascii_lower_str(s[i..first].clone())
+    let text = format.chars.lower(s[i..first].clone())
     let e = first
     for _n in 0..10 {
         if words.lookup(text) is .Some(k) {
@@ -272,7 +272,7 @@ priv fn phrase(s: str, i: u64, first: u64, d: Dialect, words: std.Map<str, u8>) 
         let q = word_end(s, p)
         if p == e || q == p { break }
         kit.put(mut text, " ")
-        kit.put(mut text, std.text.ascii_lower_str(s[p..q].clone()))
+        kit.put(mut text, format.chars.lower(s[p..q].clone()))
         e = q
     }
     (end, kind)
@@ -307,7 +307,7 @@ priv fn token(s: str, i: u64, d: Dialect, words: std.Map<str, u8>) -> (u64, u8) 
         while e < s.len() && (word_end(s, e) > e || (d.dollar && s.byte(e) == '$')) { e = std.num.max(word_end(s, e), e + 1) }
         return (e, 'i')
     }
-    if ";,()".contains(std.text.from_scalar(c.to_u32())) || (d.brackets && (c == '[' || c == ']')) || (d.braces && (c == '{' || c == '}')) { return (i + 1, c) }
+    if format.chars.has(";,()", std.text.from_scalar(c.to_u32())) || (d.brackets && (c == '[' || c == ']')) || (d.braces && (c == '{' || c == '}')) { return (i + 1, c) }
     let e = std.num.max(operator(s, i, d.operators), operator(s, i, "<> <= >= != + - / > < ="))
     if e > i { return (e, 'x') }
     if c == '*' { (i + 1, 'x') } else if c == '.' { (i + 1, c) } else { (i, c) }
@@ -327,7 +327,7 @@ pub fn scan(s: str, d: Dialect) -> Vec<Token> fails { kit.Fail } {
             while n < s.len() && !s.is_char_boundary(n) { n += 1 }
             fail .Msg("Unexpected \"${s[i..n]}\" at ${kit.position(s, i)}. Check the text there, or choose another dialect.")
         }
-        out.push(Token { k, a: i, b: e, fresh: s[from..i].contains("\n") })
+        out.push(Token { k, a: i, b: e, fresh: format.chars.has(s[from..i], "\n") })
         i = e
     }
     out.push(Token { k: '$', a: s.len(), b: s.len() })
@@ -340,7 +340,7 @@ priv fn settle(s: str, d: Dialect, mut t: Vec<Token>) {
     let raw = t.clone()
     for i in 0..t.len() {
         let k = t[i].k
-        if !(std.text.is_ascii_alpha(k) && !"nxqdP".contains(std.text.from_scalar(k.to_u32()))) { continue }
+        if !(std.text.is_ascii_alpha(k) && !format.chars.has("nxqdP", std.text.from_scalar(k.to_u32()))) { continue }
         let n = i + 1
         while n < t.len() && (t[n].k == '-' || t[n].k == '/') { n += 1 }
         let next: u8 = if n < t.len() { t[n].k } else { '$' }
@@ -348,7 +348,7 @@ priv fn settle(s: str, d: Dialect, mut t: Vec<Token>) {
         while p > 0 && (t[p - 1].k == '-' || t[p - 1].k == '/') { p -= 1 }
         let prev: u8 = if p > 0 { t[p - 1].k } else { '$' }
         let near: u8 = if i > 0 { raw[i - 1].k } else { '$' }
-        let is = std.text.ascii_lower_str(s[t[i].a..t[i].b].clone())
+        let is = format.chars.lower(s[t[i].a..t[i].b].clone())
         if d.index == 0 && k == 's' && (raw[i + 1].k == ',' || near == 'c' || near == 'o' || near == ',') { k = 'f' }
         if (d.index == 0 || d.index == 2) && is == "set" && raw[i + 1].k == '(' { k = 'f' }
         if d.index == 2 && is == "values" && i > 0 && s[t[i - 1].a..t[i - 1].b] == "=" { k = 'f' }

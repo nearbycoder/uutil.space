@@ -75,7 +75,7 @@ priv fn columns(c: u32, s: str, end: u32) -> u32 {
     if c < 0x1100 { return 1 }
     if c >= 0x2300 && c < 0x2b56 {
         let mark = format.chars.cut(s, (end - 3).to_u64(), end.to_u64())
-        return if PICTURES.contains(mark) { 2 } else { 1 }
+        return if format.chars.has(PICTURES, mark) { 2 } else { 1 }
     }
     let wide = c < 0x1160 || (c >= 0x2e80 && c < 0xa4c7) || (c >= 0xac00 && c < 0xd7a4) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe10 && c < 0xfe6c) || (c >= 0xff01 && c < 0xff61) || (c >= 0xffe0 && c < 0xffe7) || (c >= 0x16fe0 && c < 0x1b300) || (c >= 0x1f300 && c < 0x1f650) || (c >= 0x1f680 && c < 0x1f700) || (c >= 0x1f7e0 && c < 0x1fb00) || c >= 0x20000
     if wide { 2 } else { 1 }

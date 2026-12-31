@@ -16,9 +16,9 @@ fn Js.inked(p: Js, n: u32) -> bool {
 }
 
 /// Whether `n` is the string container of a single space.
-priv fn Js.spacer(p: Js, n: u32) -> bool { p.n[n].k == .Box && p.n[p.n[n].x].k == .Str && p.n[p.n[n].x].b - p.n[p.n[n].x].a == 3 && p.at(p.n[p.n[n].x].a + 1) == ' ' && !p.has_note(p.n[n].x) }
+priv fn Js.spacer(p: Js, n: u32) -> bool { p.kind(n) == .Box && p.kind(p.n[n].x) == .Str && p.n[p.n[n].x].b - p.n[p.n[n].x].a == 3 && p.at(p.n[p.n[n].x].a + 1) == ' ' && !p.has_note(p.n[n].x) }
 
-priv fn Js.lone(p: Js, n: u32) -> bool { p.n[n].k == .Elem && p.n[n].y == 0 }
+priv fn Js.lone(p: Js, n: u32) -> bool { p.kind(n) == .Elem && p.n[n].y == 0 }
 
 /// Children as alternating contents and separators.
 priv struct Row { xs: Vec<u32>, blank: u32, wide: bool = false }
@@ -45,7 +45,7 @@ priv fn Js.row(mut p: Js, n: u32, blank: u32) -> Row {
     for i in e.from..e.to {
         let c = p.items[i]
         let next = if i + 1 < e.to { p.items[i + 1] } else { 0 }
-        let inked = next != 0 && (p.spacer(next) || (p.n[next].k == .Text && p.inked(next)))
+        let inked = next != 0 && (p.spacer(next) || (p.kind(next) == .Text && p.inked(next)))
         if p.spacer(c) {
             row_sep(mut r, blank)
             continue
@@ -62,7 +62,7 @@ priv fn Js.row(mut p: Js, n: u32, blank: u32) -> Row {
             while p.jsx_blank(k) && k < p.n[next].b { k += 1 }
             let w = k
             while w < p.n[next].b && !p.jsx_blank(w) { w += 1 }
-            row_sep(mut r, p.touch(if p.n[next].k == .Text { format.doc.width(p.s, k, w) } else { 0 }, c, next))
+            row_sep(mut r, p.touch(if p.kind(next) == .Text { format.doc.width(p.s, k, w) } else { 0 }, c, next))
             continue
         }
         if !p.inked(c) {
@@ -125,14 +125,15 @@ priv fn tidy(mut xs: Vec<u32>, blank: u32, text: bool) {
 
 priv fn empty(x: u32) -> bool { x == EMPTY || x == format.doc.LINE || x == format.doc.HARD || x == format.doc.SOFT }
 
+@inline(never)
 priv fn Js.element_parts(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let open = p.show(e.x)
     let close = p.show(e.y)
     let count = e.to - e.from
     let c = p.items[e.from]
-    if count == 0 || (count == 1 && p.n[c].k == .Text && !p.inked(c)) { return p.cat([open, close]) }
-    if count == 1 && p.n[c].k == .Box && (p.n[p.n[c].x].k == .Template || p.n[p.n[c].x].k == .Tagged) { return p.cat([open, p.show(c), close]) }
+    if count == 0 || (count == 1 && p.kind(c) == .Text && !p.inked(c)) { return p.cat([open, close]) }
+    if count == 1 && p.kind(c) == .Box && (p.kind(p.n[c].x) == .Template || p.kind(p.n[c].x) == .Tagged) { return p.cat([open, p.show(c), close]) }
     let raw = p.d.text("{\" \"}")
     let blank = p.d.if_break(p.cat([raw, format.doc.SOFT]), format.doc.SPACE, format.doc.NIL)
     let r = p.row(n, blank)
@@ -141,8 +142,8 @@ priv fn Js.element_parts(mut p: Js, n: u32) -> u32 {
     let wide = p.d.breaks(open) || p.n[e.x].to - p.n[e.x].from > 1
     for i in e.from..e.to {
         let c = p.items[i]
-        if p.spacer(c) || (p.n[c].k == .Text && p.inked(c)) { text = true } else if p.n[c].k == .Box { boxes += 1 }
-        if p.n[c].k == .Elem { wide = true }
+        if p.spacer(c) || (p.kind(c) == .Text && p.inked(c)) { text = true } else if p.kind(c) == .Box { boxes += 1 }
+        if p.kind(c) == .Elem { wide = true }
     }
     if boxes > 1 { wide = true }
     tidy(mut r.xs, blank, text)
@@ -181,6 +182,7 @@ priv fn Js.element_parts(mut p: Js, n: u32) -> u32 {
     p.d.choose([flat, tall])
 }
 
+@inline(never)
 fn Js.element_doc(mut p: Js, n: u32) -> u32 {
     let y = p.element_parts(n)
     let x = p.with_notes(n, y)
@@ -190,7 +192,7 @@ fn Js.element_doc(mut p: Js, n: u32) -> u32 {
         _ => {},
     }
     let v = p.n[u.up]
-    let hard = u.k == .Arrow && u.y == n && v.k == .Call && v.x != u.up && p.n[n].up != 0 && p.n[v.up].k == .Box
+    let hard = u.k == .Arrow && u.y == n && v.k == .Call && v.x != u.up && p.n[n].up != 0 && p.kind(v.up) == .Box
     let z = if p.parens(n) { p.soft(x) } else { p.bracket(x) }
     p.d.group_if(z, hard)
 }
@@ -202,7 +204,7 @@ fn Js.attribute(mut p: Js, n: u32) -> u32 {
     let v = p.n[e.y]
     let eq = p.d.text("=")
     if v.k != .Str { return p.cat([name, eq, p.show(e.y)]) }
-    let s = p.cut(v.a + 1, v.b - 1).replace("&apos;", "'").replace("&quot;", "\"")
+    let s = format.chars.swap(format.chars.swap(p.cut(v.a + 1, v.b - 1), "&apos;", "'"), "&quot;", "\"")
     let one: u32 = 0
     let two: u32 = 0
     for i in 0..s.len() {
@@ -210,7 +212,7 @@ fn Js.attribute(mut p: Js, n: u32) -> u32 {
         if s.byte(i) == '"' { two += 1 }
     }
     let q = if two > one { "'" } else { "\"" }
-    let t = if two > one { s.replace("'", "&apos;") } else { s.replace("\"", "&quot;") }
+    let t = if two > one { format.chars.swap(s, "'", "&apos;") } else { format.chars.swap(s, "\"", "&quot;") }
     let from = p.d.pool.len().to_u32()
     kit.put(mut p.d.pool, "$q$t$q")
     let to = p.d.pool.len().to_u32()
@@ -225,12 +227,13 @@ priv fn Js.hugs_box(p: Js, n: u32, inside: bool) -> bool {
     if e.note != 0 { return false }
     match e.k {
         .Array | .Object | .Arrow | .Call | .Func | .Template | .Tagged => true,
-        .Await => p.hugs_box(e.x, false) || p.n[e.x].k == .Elem,
+        .Await => p.hugs_box(e.x, false) || p.kind(e.x) == .Elem,
         .Cond | .Binary | .Logical => inside,
         _ => false,
     }
 }
 
+@inline(never)
 fn Js.box_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let open = p.d.text("{")
@@ -246,6 +249,7 @@ fn Js.box_doc(mut p: Js, n: u32) -> u32 {
     p.d.group(z)
 }
 
+@inline(never)
 fn Js.open_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let lone = e.f & LONE != 0
@@ -257,10 +261,10 @@ fn Js.open_doc(mut p: Js, n: u32) -> u32 {
     let hard = false
     for i in e.from..e.to {
         let v = p.n[p.n[p.items[i]].y]
-        if p.n[p.items[i]].k == .Attr && v.k == .Str && p.nl(v.a, v.b) { hard = true }
+        if p.kind(p.items[i]) == .Attr && v.k == .Str && p.nl(v.a, v.b) { hard = true }
     }
     let c = p.items[e.from]
-    if count == 1 && !noted && !hard && p.n[c].k == .Attr && p.n[p.n[c].y].k == .Str && !p.has_note(c) {
+    if count == 1 && !noted && !hard && p.kind(c) == .Attr && p.kind(p.n[c].y) == .Str && !p.has_note(c) {
         let x = p.cat([less, name, format.doc.SPACE, p.show(c), p.d.text(if lone { " />" } else { ">" })])
         return p.d.group(x)
     }

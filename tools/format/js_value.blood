@@ -28,14 +28,14 @@ priv fn Js.breaks_after(mut p: Js, n: u32, key: bool) -> bool {
     if binary(e.k) && !p.inlined(e) { return true }
     match e.k {
         .Seq => return true,
-        .Cond => { if binary(p.n[e.x].k) && !p.inlined(p.n[e.x]) { return true } },
+        .Cond => { if binary(p.kind(e.x)) && !p.inlined(p.n[e.x]) { return true } },
         .Class => { if e.w != 0 { return true } },
         _ => {},
     }
     if key { return false }
     let a = n
-    while p.n[a].k == .Unary || p.n[a].k == .Await || (p.n[a].k == .Yield && p.n[a].x != 0) { a = p.n[a].x }
-    p.n[a].k == .Str || p.unbreakable(a)
+    while p.kind(a) == .Unary || p.kind(a) == .Await || (p.kind(a) == .Yield && p.n[a].x != 0) { a = p.n[a].x }
+    p.kind(a) == .Str || p.unbreakable(a)
 }
 
 priv fn Js.layout(mut p: Js, n: u32, left: u32, v: u32) -> Layout {
@@ -44,10 +44,10 @@ priv fn Js.layout(mut p: Js, n: u32, left: u32, v: u32) -> Layout {
     let r = p.n[v]
     let more = r.k == .Assign
     if e.k == .Assign && (u.k == .Assign || u.k == .Decl) && u.y == n {
-        let g = p.n[u.up].k
-        if more || (g != .Expr && g != .Var) { return if more { .Chain } else if r.k == .Arrow && p.n[r.y].k == .Arrow { .ChainArrow } else { .ChainEnd } }
+        let g = p.kind(u.up)
+        if more || (g != .Expr && g != .Var) { return if more { .Chain } else if r.k == .Arrow && p.kind(r.y) == .Arrow { .ChainArrow } else { .ChainEnd } }
     }
-    if (more && p.n[r.y].k == .Assign) || p.lead_breaks(v, false) { return .After }
+    if (more && p.kind(r.y) == .Assign) || p.lead_breaks(v, false) { return .After }
     let c = r.note
     while c != 0 {
         if p.notes[c].side == .Lead && p.starry(c) { return .After }
@@ -58,23 +58,24 @@ priv fn Js.layout(mut p: Js, n: u32, left: u32, v: u32) -> Layout {
     if (e.k == .Assign || e.k == .Decl) && l.k == .ObjPat && l.to - l.from > 2 {
         for i in l.from..l.to {
             let c = p.n[p.items[i]]
-            if c.k == .Prop && (c.f & SHORT == 0 || p.n[c.y].k == .Default) { return .Left }
+            if c.k == .Prop && (c.f & SHORT == 0 || p.kind(c.y) == .Default) { return .Left }
         }
     }
     let open = p.d.has_line(left)
     if e.k == .Decl && r.k == .Arrow && open { return .Left }
-    let short = e.k == .Prop && e.f & COMPUTED == 0 && !p.has_note(e.x) && p.width(e.x) - (if p.n[e.x].k == .Str && p.plain_key(p.n[e.x], true) { 2 } else { 0 }) < 5
+    let short = e.k == .Prop && e.f & COMPUTED == 0 && !p.has_note(e.x) && p.width(e.x) - (if p.kind(e.x) == .Str && p.plain_key(p.n[e.x], true) { 2 } else { 0 }) < 5
     if p.breaks_after(v, short) { return .After }
     if !open && (short || r.k == .Template || r.k == .Tagged || r.k == .Num || r.k == .Class || (r.k == .Word && p.at(r.a) != 'n')) { return .Never }
     .Fluid
 }
 
 /// `left op value`, broken where it reads best.
+@inline(never)
 fn Js.assigned(mut p: Js, n: u32, left: u32, op: str, v: u32) -> u32 {
     if v == 0 { return left }
     let how = p.layout(n, left, v)
     let mode: How = if how == .ChainArrow { .Tail } else { .Value }
-    let x = if p.n[v].k == .Arrow { p.show_as(v, mode) } else { p.show(v) }
+    let x = if p.kind(v) == .Arrow { p.show_as(v, mode) } else { p.show(v) }
     let o = p.d.text(op)
     let l = p.d.group(left)
     match how {
@@ -110,10 +111,11 @@ fn Js.inlined(p: Js, e: Node) -> bool {
 }
 
 /// The operands and operators of a flat chain.
+@inline(never)
 priv fn Js.operands(mut p: Js, n: u32, inside: bool) -> Vec<u32> {
     let spine: Vec<u32> = [n]
     let a = n
-    while binary(p.n[p.n[a].x].k) && flattens(p.n[a].op, p.n[p.n[a].x].op) {
+    while binary(p.kind(p.n[a].x)) && flattens(p.n[a].op, p.n[p.n[a].x].op) {
         a = p.n[a].x
         spine.push(a)
     }
@@ -127,7 +129,7 @@ priv fn Js.operands(mut p: Js, n: u32, inside: bool) -> Vec<u32> {
         let r = p.show(e.y)
         let x = if p.inlined(e) { p.cat([op, if p.lead_breaks(e.y, false) { p.next_line(format.doc.LINE, r) } else { p.cat([format.doc.SPACE, r]) }]) } else { p.cat([op, format.doc.LINE, r]) }
         let hard = p.noted(e.x, .Trail, true)
-        if hard || (!(inside && e.k == .Logical) && p.up(a).k != e.k && p.n[e.x].k != e.k && p.n[e.y].k != e.k) { x = p.d.group_if(x, hard) }
+        if hard || (!(inside && e.k == .Logical) && p.up(a).k != e.k && p.kind(e.x) != e.k && p.kind(e.y) != e.k) { x = p.d.group_if(x, hard) }
         out.push(format.doc.SPACE)
         out.push(x)
         if a != n && p.has_note(a) {
@@ -140,6 +142,7 @@ priv fn Js.operands(mut p: Js, n: u32, inside: bool) -> Vec<u32> {
     move out
 }
 
+@inline(never)
 fn Js.binary_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let u = p.up(n)
@@ -152,10 +155,10 @@ fn Js.binary_doc(mut p: Js, n: u32) -> u32 {
     let ret = v.k == .Return || v.k == .Throw
     let alone = u.k == .Return || u.k == .Throw || (u.k == .Box && v.k == .Attr) || (u.k == .Arrow && u.y == n) || (u.k == .For && u.w != n) || (u.k == .Cond && !ret && v.k != .Call && v.k != .New) || u.k == .Template || u.k == .Unary || (u.k == .Call && u.to - u.from == 1 && u.f & OPTIONAL == 0 && p.named(u.x, "Boolean"))
     let assigned = u.k == .Assign || u.k == .Decl || u.k == .Field || (u.k == .Prop && u.f & METHOD == 0)
-    let chained = binary(p.n[e.x].k) && flattens(e.op, p.n[e.x].op)
+    let chained = binary(p.kind(e.x)) && flattens(e.op, p.n[e.x].op)
     let inline = p.inlined(e)
     if alone || (inline && !chained) || (!inline && assigned) { return p.d.group(all) }
-    let jsx = p.n[e.y].k == .Elem
+    let jsx = p.kind(e.y) == .Elem
     let k: u64 = 0
     while k < xs.len() && !p.d.is_group(xs[k]) { k += 1 }
     let split = if k == xs.len() { 1 } else { k + 1 }
@@ -171,11 +174,11 @@ fn Js.binary_doc(mut p: Js, n: u32) -> u32 {
     p.d.group(z)
 }
 
-priv fn Js.empty_value(p: Js, n: u32) -> bool { (p.n[n].k == .Word && p.at(p.n[n].a) == 'n') || p.named(n, "undefined") }
+priv fn Js.empty_value(p: Js, n: u32) -> bool { (p.kind(n) == .Word && p.at(p.n[n].a) == 'n') || p.named(n, "undefined") }
 
 priv fn Js.has_elem(p: Js, n: u32) -> bool {
     let e = p.n[n]
-    for c in [e.x, e.y, e.z] { if p.n[c].k == .Elem || (p.n[c].k == .Cond && p.has_elem(c)) { return true } }
+    for c in [e.x, e.y, e.z] { if p.kind(c) == .Elem || (p.kind(c) == .Cond && p.has_elem(c)) { return true } }
     false
 }
 
@@ -200,6 +203,7 @@ priv fn Js.breaks_closing(p: Js, n: u32) -> bool {
     }
 }
 
+@inline(never)
 fn Js.cond_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let u = p.up(n)
@@ -208,7 +212,7 @@ fn Js.cond_doc(mut p: Js, n: u32) -> u32 {
     let top = n
     while p.up(top).k == .Cond && p.up(top).x != top { top = p.n[top].up }
     let jsx = p.has_elem(top)
-    let yes = p.n[e.y].k == .Cond
+    let yes = p.kind(e.y) == .Cond
     let flat = nested
     let out: Vec<u32> = []
     if jsx {
@@ -216,7 +220,7 @@ fn Js.cond_doc(mut p: Js, n: u32) -> u32 {
         out.push(p.d.text(" ? "))
         out.push(if p.empty_value(e.y) { p.show(e.y) } else { p.bracket(p.show(e.y)) })
         out.push(p.d.text(" : "))
-        out.push(if p.n[e.z].k == .Cond || p.empty_value(e.z) { p.show(e.z) } else { p.bracket(p.show(e.z)) })
+        out.push(if p.kind(e.z) == .Cond || p.empty_value(e.z) { p.show(e.z) } else { p.bracket(p.show(e.z)) })
     } else {
         let y = p.show(e.y)
         let z = p.show(e.z)
@@ -248,6 +252,7 @@ fn Js.cond_doc(mut p: Js, n: u32) -> u32 {
     if tests || closing { p.group_soft(x) } else { x }
 }
 
+@inline(never)
 fn Js.object_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let u = p.up(n)
@@ -260,7 +265,7 @@ fn Js.object_doc(mut p: Js, n: u32) -> u32 {
     if pattern && !func(u) && u.k != .Default && u.k != .Catch {
         for i in e.from..e.to {
             let c = p.n[p.items[i]]
-            let k = p.n[c.y].k
+            let k = p.kind(c.y)
             if c.k == .Prop && (k == .ObjPat || k == .ArrPat) { hard = true }
         }
     }
@@ -274,7 +279,7 @@ fn Js.object_doc(mut p: Js, n: u32) -> u32 {
         if p.blank_next(c) { out.push(format.doc.HARD) }
     }
     let inner = p.d.cat(out)
-    let rest = p.n[p.items[e.to - 1]].k == .Rest
+    let rest = p.kind(p.items[e.to - 1]) == .Rest
     let x = p.cat([p.d.text("{"), p.d.indent(inner), if rest { format.doc.NIL } else { p.comma() }, format.doc.LINE, p.d.text("}")])
     if pattern && ((func(u) && u.y != n && p.hugs(u)) || (!hard && (u.k == .Assign || u.k == .Decl))) { return x }
     p.d.group_if(x, hard)
@@ -287,13 +292,14 @@ priv fn Js.blank_element(mut p: Js, n: u32) -> bool {
     p.blank_after(k)
 }
 
+@inline(never)
 fn Js.array_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     if e.from == e.to {
         let x = p.cat([p.d.text("["), p.hollow(n), p.d.text("]")])
         return p.d.group(x)
     }
-    let kind = p.n[p.items[e.from]].k
+    let kind = p.kind(p.items[e.from])
     let hard = e.to - e.from > 1 && (kind == .Array || kind == .Object)
     for i in e.from..e.to {
         let c = p.n[p.items[i]]
@@ -302,7 +308,7 @@ fn Js.array_doc(mut p: Js, n: u32) -> u32 {
     let numbers = p.numeric(n)
     let g = p.d.slot()
     let last = p.items[e.to - 1]
-    let tail = if p.n[last].k == .Rest { format.doc.NIL } else if last == 0 { p.d.text(",") } else if numbers {
+    let tail = if p.kind(last) == .Rest { format.doc.NIL } else if last == 0 { p.d.text(",") } else if numbers {
         let c = p.d.text(",")
         p.d.if_break(c, format.doc.NIL, g)
     } else { p.comma() }
@@ -342,6 +348,7 @@ priv fn Js.indentation(p: Js, a: u32, b: u32, old: u32) -> u32 {
     n
 }
 
+@inline(never)
 fn Js.template_doc(mut p: Js, n: u32) -> u32 {
     let e = p.n[n]
     let out: Vec<u32> = [format.doc.BOUNDARY]

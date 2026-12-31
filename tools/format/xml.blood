@@ -27,7 +27,7 @@ priv fn Scan.until(mut p: Scan, end: str, what: str) -> str fails { kit.Fail } {
 
 priv fn name_end(s: str, from: u64) -> u64 {
     let e = from
-    while e < s.len() && format.chars.blank(s, e) == 0 && !"<>/=\"'?!".contains(std.text.from_scalar((s.byte(e) & 127).to_u32())) {
+    while e < s.len() && format.chars.blank(s, e) == 0 && !format.chars.has("<>/=\"'?!", std.text.from_scalar((s.byte(e) & 127).to_u32())) {
         e += 1
         while e < s.len() && !s.is_char_boundary(e) { e += 1 }
     }
@@ -84,7 +84,7 @@ priv fn Scan.element(mut p: Scan) -> Node fails { kit.Fail } {
         } else {
             while p.at < p.s.len() && p.s.byte(p.at) != '>' && format.chars.blank(p.s, p.at) == 0 { p.at += 1 }
         }
-        let value = format.chars.cut(p.s, v, if v < p.at && (q == '"' || q == '\'') { p.at - 1 } else { p.at }).replace("\"", "&quot;")
+        let value = format.chars.swap(format.chars.cut(p.s, v, if v < p.at && (q == '"' || q == '\'') { p.at - 1 } else { p.at }), "\"", "&quot;")
         let old = attrs.find_index({ x => x.0 == key })
         if old is .Some(n) { attrs[n].1 = move value } else { attrs.push((move key, move value)) }
         p.at = format.chars.skip(p.s, p.at)
@@ -148,7 +148,7 @@ priv fn draw(mut out: str, n: Node, depth: u64, keep: bool) {
     for i in 0..n.kids.len() {
         let c = n.kids[i]
         if c.k == .Text {
-            if c.text.contains("\n") { split = true }
+            if format.chars.has(c.text, "\n") { split = true }
             if !format.chars.trimmed(c.text).is_empty() || n.kids.len() == 1 { texts = true }
         } else if c.k == .Data { texts = true } else { others = true }
     }
@@ -158,7 +158,7 @@ priv fn draw(mut out: str, n: Node, depth: u64, keep: bool) {
         if flow && c.k == .Text {
             let (a, b) = format.chars.trim(c.text, 0, c.text.len())
             let edge = i == 0 || i + 1 == n.kids.len()
-            if c.text.contains("\n") || (a == b && edge) {
+            if format.chars.has(c.text, "\n") || (a == b && edge) {
                 kit.put(mut out, c.text[a..b])
                 continue
             }
@@ -194,7 +194,7 @@ priv fn beautify(src: str) -> str fails { kit.Fail } {
         draw(mut out, n, 0, false)
     }
     if !root { fail .Msg("Add a root element, such as <root>…</root>.") }
-    out.replace("\n", "\r\n")
+    format.chars.swap(out, "\n", "\r\n")
 }
 
 /// Drops comments and the whitespace between tags. CDATA sections stay as they are.

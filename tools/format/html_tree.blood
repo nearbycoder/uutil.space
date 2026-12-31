@@ -141,8 +141,8 @@ fn Tree.open_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
     t.i += 1
     while t.i < t.s.len() && !space(t.s.byte(t.i)) && t.s.byte(t.i) != '>' && t.s.byte(t.i) != '/' && t.s.byte(t.i) != '<' { t.i += 1 }
     let name = format.chars.cut(t.s, from + 1, t.i)
-    let low = std.text.ascii_lower_str(name)
-    let svg = low == "svg" || low == "math" || (t.n[up].svg && !format.chars.listed("foreignobject", std.text.ascii_lower_str(t.n[up].name)))
+    let low = format.chars.lower(name)
+    let svg = low == "svg" || low == "math" || (t.n[up].svg && !format.chars.listed("foreignobject", format.chars.lower(t.n[up].name)))
     let known = format.chars.listed(BLOCKS, low) || format.chars.listed(TABLES, low) || format.chars.listed(BOXES, low) || format.chars.listed(HIDDEN, low) || format.chars.listed(INLINE, low) || low == "td" || low == "th"
     if known && (!svg || low == "svg" || low == "math") { name = low.clone() }
     let attrs = t.attributes()?
@@ -162,7 +162,7 @@ fn Tree.open_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
         return parent
     }
     if !raw && !(format.chars.listed("title textarea", t.n[id].name) && !svg) { return id }
-    let end = "</${std.text.ascii_lower_str(t.n[id].name)}"
+    let end = "</${format.chars.lower(t.n[id].name)}"
     let e = format.chars.find_fold(t.s, end, t.i)
     t.put(id, t.i, e)
     if e >= t.s.len() { return parent }
@@ -192,11 +192,11 @@ fn Tree.close_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
     if e >= t.s.len() { fail t.oops(from, "This tag has no >") }
     let (a, b) = format.chars.trim(t.s, from + 2, e)
     let name = format.chars.cut(t.s, a, b)
-    let low = std.text.ascii_lower_str(name)
+    let low = format.chars.lower(name)
     t.i = e + 1
     let k = up
     while k != 0 {
-        if t.n[k].name == name || std.text.ascii_lower_str(t.n[k].name) == low {
+        if t.n[k].name == name || format.chars.lower(t.n[k].name) == low {
             t.n[k].close = from
             t.n[k].b = e + 1
             return t.n[k].up

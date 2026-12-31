@@ -3,10 +3,10 @@ namespace format.js
 
 /// Whether a comment is a licence or asks to be kept.
 fn kept(s: str) -> bool {
-    let t = std.text.ascii_lower_str(s)
+    let t = format.chars.lower(s)
     let k: u64 = 2
     while format.chars.at(t, k) == '*' { k += 1 }
-    format.chars.at(t, k) == '!' || t.contains("@lic") || t.contains("@preserve") || t.contains("@copyright") || t.contains("@cc_on")
+    format.chars.at(t, k) == '!' || format.chars.has(t, "@lic") || format.chars.has(t, "@preserve") || format.chars.has(t, "@copyright") || format.chars.has(t, "@cc_on")
 }
 
 /// Whether two tokens would read differently side by side.

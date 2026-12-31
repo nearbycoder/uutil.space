@@ -71,7 +71,7 @@ priv fn number_end(s: str, i: u64) -> u64 {
 priv const UNITS: str = "em rem ex rex cap rcap ch rch ic ric lh rlh vw svw lvw dvw vh svh lvh dvh vi svi lvi dvi vb svb lvb dvb vmin svmin lvmin dvmin vmax svmax lvmax dvmax cm mm in pt pc px deg grad rad turn s ms dpi dpcm dppx x cqw cqh cqi cqb cqmin cqmax fr"
 
 priv fn unit_name(u: str) -> str {
-    let low = std.text.ascii_lower_str(u)
+    let low = format.chars.lower(u)
     if format.chars.listed(UNITS, low) { return low }
     match low.clone() {
         "q" => "Q",
@@ -118,7 +118,7 @@ pub fn requote(s: str) -> str {
         if s.byte(k) == '"' { double += 1 }
         if s.byte(k) == '\'' { single += 1 }
     }
-    if double > single || (double > 0 && s.contains("#{")) { return s.clone() }
+    if double > single || (double > 0 && format.chars.has(s, "#{")) { return s.clone() }
     let out = "\""
     let from: u64 = 1
     for k in 1..s.len() - 1 {
@@ -155,7 +155,7 @@ pub fn Style.value(mut p: Style, a: u64, b: u64, prop: str, variable: bool) -> u
     if bang > a + 1 && p.s.byte(bang - 1) == '!' {
         end = bang - 1
         let word = format.chars.trimmed(format.chars.cut(p.s, bang, b))
-        let low = std.text.ascii_lower_str(word)
+        let low = format.chars.lower(word)
         flags = " !${if low == "important" { low } else { word }}"
         let more = format.chars.find(p.s, "!default", a)
         if more < end {
@@ -163,7 +163,7 @@ pub fn Style.value(mut p: Style, a: u64, b: u64, prop: str, variable: bool) -> u
             flags = " !default$flags"
         }
     }
-    let raw = format.chars.starts(p.s, a, "progid:") || (p.lang == .Less && format.chars.cut(p.s, a, end).contains("`"))
+    let raw = format.chars.starts(p.s, a, "progid:") || (p.lang == .Less && format.chars.has(format.chars.cut(p.s, a, end), "`"))
     let keep = p.i
     p.i = format.chars.skip(p.s, a)
     let call = if prop == "" && !variable && p.near != "supports" && !format.chars.starts(p.s, a, "if") { a } else { NONE }
@@ -242,7 +242,7 @@ priv fn Style.list(mut p: Style, mut v: Val, c: Ctx) -> u32 {
         if k + 1 < docs.len() || (last_comma && p.lang != .Scss) { out.push(comma) }
         if k + 1 < docs.len() && gaps[k] { out.push(format.doc.HARD) }
     }
-    let fun = std.text.ascii_lower_str(format.chars.cut(p.s, c.fa, c.fb))
+    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
     let sole = docs.len() == 1 && single
     if c.own && fun == "url" && docs.len() == 1 {
         out.push(end)
@@ -320,7 +320,7 @@ priv fn Style.parts(mut p: Style, mut v: Val, c: Ctx) -> Vec<Part> {
             x.doc = p.trim(i, x.b)
         } else if b == ':' {
             x.k = .Colon
-            let sep = if std.text.ascii_lower_str(format.chars.cut(p.s, c.fa, c.fb)) == "url" { format.doc.NIL } else { format.doc.LINE }
+            let sep = if format.chars.lower(format.chars.cut(p.s, c.fa, c.fb)) == "url" { format.doc.NIL } else { format.doc.LINE }
             let mark = p.d.text(":")
             let y = p.d.cat([mark, sep])
             x.doc = p.d.group(y)
@@ -364,14 +364,14 @@ priv fn Style.word(mut p: Style, mut v: Val, mut x: Part, from: u64) {
     let word = format.chars.cut(p.s, x.a, x.b)
     let call = if v.call == x.a && p.s.byte(x.a) != '(' { format.chars.skip(p.s, x.b) } else { x.b }
     if format.chars.at(p.s, call) != '(' || call >= v.end {
-        let low = std.text.ascii_lower_str(word)
+        let low = format.chars.lower(word)
         let color = c == '#' && (word.len() == 4 || word.len() == 5 || word.len() == 7 || word.len() == 9)
         for k in 1..word.len() { if !hex(word.byte(k)) { color = false } }
         x.doc = if color || format.chars.listed("initial inherit unset revert", low) { p.d.text(low) } else { p.src(x.a, x.b) }
         return
     }
     x.k = .Func
-    let low = std.text.ascii_lower_str(word)
+    let low = format.chars.lower(word)
     let head = p.src(x.a, x.b)
     if low == "selector" || raw_url(p.s, x.a, p.lang) {
         let e = if low == "selector" { braces(p.s, x.b, p.lang, 0) } else { unit(p.s, x.a, p.lang, 0) }
@@ -399,7 +399,7 @@ priv fn wordy(x: Option<Part>) -> bool { if x is .Some(y) { y.k == .Word || y.k 
 /// Whether a slash next to `x` belongs to a `font` shorthand or custom property ratio.
 priv fn Style.ratio(p: Style, x: Part) -> bool {
     if x.k == .Num { return true }
-    let name = std.text.ascii_lower_str(format.chars.cut(p.s, x.a, x.b))
+    let name = format.chars.lower(format.chars.cut(p.s, x.a, x.b))
     x.k == .Func && (format.chars.listed("var calc min max clamp", name) || name.starts_with("--"))
 }
 
@@ -408,7 +408,7 @@ priv fn Style.spaced(mut p: Style, v: Val, ps: [Part], c: Ctx, top: bool) -> u32
     let parts: Vec<u32> = []
     let cur: Vec<u32> = []
     let lead: Vec<u32> = []
-    let fun = std.text.ascii_lower_str(format.chars.cut(p.s, c.fa, c.fb))
+    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
     let calc = fun == "calc"
     let grid = top && (v.prop == "grid" || v.prop.starts_with("grid-template"))
     let tall = false
@@ -438,7 +438,7 @@ priv fn Style.spaced(mut p: Style, v: Val, ps: [Part], c: Ctx, top: bool) -> u32
         if (p.near == "forward" || p.near == "utility") && n.op == '*' && g.k == .Word { continue }
         if g.k == .Colon || n.k == .Colon || (g.k == .At && (g.b == g.a + 1 || p.s.byte(g.b - 1) == '[')) || (n.k == .Word && nb == ']') || p.is_word(g, "~") || p.is_word(g, "\\") { continue }
         if p.lang == .Less && ((n.k == .Word && p.is_word(n, "[")) || (g.k == .Word && p.s.byte(g.b - 1) == '[' && (n.k == .At || n.k == .Word))) { continue }
-        if (g.k == .Word || g.k == .Num) && format.chars.cut(p.s, g.a, g.b).contains("\\") && n.k != .Comment {
+        if (g.k == .Word || g.k == .Num) && format.chars.has(format.chars.cut(p.s, g.a, g.b), "\\") && n.k != .Comment {
             if n.gap { cur.push(format.doc.SPACE) }
             continue
         }

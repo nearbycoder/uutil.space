@@ -252,7 +252,7 @@ fn Tree.node(mut t: Tree, i: u32) -> u32 {
                 if e > from {
                     let w = format.chars.cut(t.s, from, e)
                     words.push(" ")
-                    words.push(if words.len() == 10 && std.text.ascii_lower_str(w) == "html" { "html" } else { w })
+                    words.push(if words.len() == 10 && format.chars.lower(w) == "html" { "html" } else { w })
                 }
                 from = e + 1
             }
@@ -294,14 +294,14 @@ fn Tree.node(mut t: Tree, i: u32) -> u32 {
 
 /// `value` with one kind of quote around it, whichever needs fewer escapes.
 priv fn quote(value: str) -> str {
-    let v = value.replace("&apos;", "'").replace("&quot;", "\"")
+    let v = format.chars.swap(format.chars.swap(value, "&apos;", "'"), "&quot;", "\"")
     let double: u64 = 0
     let single: u64 = 0
     for c in std.bytes.of_str(v) {
         if c == '"' { double += 1 }
         if c == '\'' { single += 1 }
     }
-    if double > single { "'${v.replace("'", "&apos;")}'" } else { "\"${v.replace("\"", "&quot;")}\"" }
+    if double > single { "'${format.chars.swap(v, "'", "&apos;")}'" } else { "\"${format.chars.swap(v, "\"", "&quot;")}\"" }
 }
 
 /// `srcset` candidates on lines of their own with aligned widths, or `NIL` when it is malformed.
@@ -345,7 +345,7 @@ fn Tree.sources(mut t: Tree, v: str) -> u32 {
             out.push(t.d.text(","))
             out.push(format.doc.LINE)
         }
-        out.push(t.d.text(urls[i].replace("\"", "&quot;")))
+        out.push(t.d.text(format.chars.swap(urls[i], "\"", "&quot;")))
         if sizes[i].is_empty() { continue }
         let pad = " ".repeat(wide - urls[i].len() + 1 + deep - format.chars.find(sizes[i], ".", 0))
         let x = t.d.text(pad)
@@ -369,16 +369,16 @@ fn Tree.hang(mut t: Tree, x: u32) -> u32 {
 
 fn Tree.attribute(mut t: Tree, i: u32, x: Attr) -> u32 {
     let name = format.chars.cut(t.s, x.a, x.b)
-    let low = std.text.ascii_lower_str(name)
+    let low = format.chars.lower(name)
     let upper = true
     for c in std.bytes.of_str(name) { if c >= 'a' && c <= 'z' { upper = false } }
     if upper && !t.n[i].svg { name = low.clone() }
     if x.va == 0 { return t.d.text(name) }
     let value = format.chars.cut(t.s, x.va, x.vb)
     let head = t.d.text("$name=")
-    let braces = value.contains("{{")
+    let braces = format.chars.has(value, "{{")
     if name == "class" && !braces {
-        let words = format.chars.words(value).replace("&quot;", "\"").replace("&apos;", "'").replace("\"", "&quot;")
+        let words = format.chars.swap(format.chars.swap(format.chars.swap(format.chars.words(value), "&quot;", "\""), "&apos;", "'"), "\"", "&quot;")
         if !words.is_empty() { return t.d.text("$name=\"$words\"") }
     }
     if name == "srcset" && !braces && (t.n[i].name == "img" || t.n[i].name == "source") {
@@ -387,14 +387,14 @@ fn Tree.attribute(mut t: Tree, i: u32, x: Attr) -> u32 {
     }
     if name == "allow" && !braces && t.n[i].name == "iframe" {
         let out: Vec<u32> = []
-        for p in value.split(";") {
+        for p in format.chars.split(value, ";") {
             let q = format.chars.trimmed(p)
             if q.is_empty() { continue }
             if !out.is_empty() {
                 out.push(t.d.text(";"))
                 out.push(format.doc.LINE)
             }
-            out.push(t.d.text(format.chars.words(q).replace("\"", "&quot;")))
+            out.push(t.d.text(format.chars.swap(format.chars.words(q), "\"", "&quot;")))
         }
         if !out.is_empty() {
             let semi = t.d.text(";")

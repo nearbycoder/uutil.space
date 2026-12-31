@@ -91,7 +91,7 @@ pub fn minify(src: str, lang: Lang) -> str {
         let own = format.chars.starts(s, k, "--")
         if c == '@' && !(lang == .Less && format.chars.at(s, k + 1) == '{') {
             let n = at_name(s, k, lang == .Less)
-            let name = std.text.ascii_lower_str(format.chars.cut(s, k + 1, n))
+            let name = format.chars.lower(format.chars.cut(s, k + 1, n))
             out.push(format.chars.cut(s, k, n))
             let a = format.chars.skip(s, n)
             if lang == .Less && format.chars.at(s, a) == ':' && name != "page" {
@@ -100,11 +100,11 @@ pub fn minify(src: str, lang: Lang) -> str {
             } else if a < e {
                 if a > n || format.chars.starts(s, a, "/*") { out.push(" ") }
                 let rest = format.chars.cut(s, a, e)
-                let select = name == "at-root" || name == "extend" || name == "nest" || name == "custom-selector" || name == "scope" || rest.contains("selector(")
+                let select = name == "at-root" || name == "extend" || name == "nest" || name == "custom-selector" || name == "scope" || format.chars.has(rest, "selector(")
                 squeeze(mut out, s, a, e, lang, if name == "charset" { "" } else { "," }, if select { "" } else { ":" })
             }
         } else if (stop.by == '{' && !nested(s, k, stop, lang)) || stop.colon == NONE {
-            let guard = lang == .Less && format.chars.cut(s, k, e).contains("(")
+            let guard = lang == .Less && format.chars.has(format.chars.cut(s, k, e), "(")
             squeeze(mut out, s, k, e, lang, if guard { "," } else { ",>+~" }, "")
         } else {
             let colon = stop.colon

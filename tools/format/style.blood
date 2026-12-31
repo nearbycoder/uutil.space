@@ -184,7 +184,7 @@ pub fn plain(s: str) -> str {
         if c == '$' || c == '@' || c == '#' || c == '(' { return s.clone() }
     }
     if s.starts_with("%") || s.starts_with("--") || s.starts_with(":--") { return s.clone() }
-    std.text.ascii_lower_str(s)
+    format.chars.lower(s)
 }
 
 /// Whether an empty line follows what ends at `i`.
@@ -245,8 +245,8 @@ pub fn Style.block(mut p: Style, top: bool) -> u32 fails { kit.Fail } {
             p.i = e
             out.push(p.trim(from, e))
             let note = format.chars.cut(p.s, from + 2, e)
-            ignore = note.contains("prettier-ignore")
-            range = !note.contains("prettier-ignore-end") && (range || note.contains("prettier-ignore-start"))
+            ignore = format.chars.has(note, "prettier-ignore")
+            range = !format.chars.has(note, "prettier-ignore-end") && (range || format.chars.has(note, "prettier-ignore-start"))
         } else {
             let x = p.statement()?
             out.push(if ignore || range { p.src(from, p.i) } else { x })
@@ -366,7 +366,7 @@ priv fn Style.declaration(mut p: Style, from: u64, stop: Stop) -> u32 fails { ki
         let x = if b is .Ok(x) && clean { x } else { p.trim(v, stop.at) }
         return p.d.cat([head, mid, space, x])
     }
-    let x = p.value(v, stop.at, std.text.ascii_lower_str(name), false)
+    let x = p.value(v, stop.at, format.chars.lower(name), false)
     p.d.cat([head, mid, space, x])
 }
 
@@ -403,7 +403,7 @@ priv fn Style.at_rule(mut p: Style) -> u32 fails { kit.Fail } {
             let own = p.src(a, k)
             let rest = p.selectors(k, b, format.doc.LINE)
             head = p.d.cat([own, format.doc.SPACE, rest])
-        } else if (name == "media" || name == "custom-media") && !format.chars.cut(p.s, a, b).contains("#{") && !format.chars.cut(p.s, a, b).contains("//") { head = p.media(a, b) } else { head = p.src(a, b) }
+        } else if (name == "media" || name == "custom-media") && !format.chars.has(format.chars.cut(p.s, a, b), "#{") && !format.chars.has(format.chars.cut(p.s, a, b), "//") { head = p.media(a, b) } else { head = p.src(a, b) }
         if p.lang != .Css && dangling(p.s, a, b) { gap = format.doc.HARD }
         if control {
             let whole = p.s.byte(a) == '(' && braces(p.s, a, p.lang, 0) == b

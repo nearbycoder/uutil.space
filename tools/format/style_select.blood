@@ -80,7 +80,7 @@ priv fn Style.selector(mut p: Style, from: u64, end: u64) -> (u64, u32) {
         }
         e = std.num.min(e, end)
         let word = format.chars.cut(p.s, k, e)
-        let low = std.text.ascii_lower_str(word)
+        let low = format.chars.lower(word)
         let x = if p.near.ends_with("keyframes") && (low == "from" || low == "to") { p.d.text(low) } else { p.src(k, e) }
         out.push(x)
         k = e
@@ -114,7 +114,7 @@ priv fn Style.attribute(mut p: Style, from: u64, end: u64) -> (u64, u32) {
         v = format.chars.trim(p.s, x, y - 1).1
     }
     let value = format.chars.cut(p.s, x, v)
-    let bare = !value.contains("\"") && !value.contains("'")
+    let bare = !format.chars.has(value, "\"") && !format.chars.has(value, "'")
     let shown = if bare { "\"$value\"" } else if quoted(p.s, x, p.lang, 0) == v { requote(value) } else { value.clone() }
     (k + 1, p.d.text("[${format.chars.cut(p.s, a, b)}${format.chars.cut(p.s, op, eq + 1)}$shown$flag]"))
 }

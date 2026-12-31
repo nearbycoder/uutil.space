@@ -82,13 +82,13 @@ fn Js.assign_deep(mut p: Js) -> u32 fails { kit.Fail } {
                 for x in xs { p.pattern(x)? }
                 return p.arrow(a, xs, ASYNC)?
             }
-            for x in xs { if p.n[x].k == .Rest { p.n[x].k = .Spread } }
+            for x in xs { if p.kind(x) == .Rest { p.n[x].k = .Spread } }
             p.seed = p.add_list(Node { k: .Call, a, x: callee }, xs)
         }
     }
     if p.is(LP) {
         let x = p.paren()?
-        if p.n[x].k == .Arrow && p.n[x].f & PAREN == 0 { return x }
+        if p.kind(x) == .Arrow && p.n[x].f & PAREN == 0 { return x }
         p.seed = x
     }
     p.start = a
@@ -103,7 +103,7 @@ fn Js.assign_deep(mut p: Js) -> u32 fails { kit.Fail } {
     let op = p.cur.op
     if p.cur.k == .Op && op != EQ && (op & 255 != EQ || strength(op) > 0) { return x }
     if p.cur.k != .Op { return x }
-    if op == EQ { p.pattern(x)? } else if p.n[x].k != .Name && p.n[x].k != .Member && p.n[x].k != .Paren { fail p.oops(a, "Invalid assignment target") }
+    if op == EQ { p.pattern(x)? } else if p.kind(x) != .Name && p.kind(x) != .Member && p.kind(x) != .Paren { fail p.oops(a, "Invalid assignment target") }
     p.step()?
     let y = p.assign()?
     p.add(Node { k: .Assign, a, x, y, op })
@@ -226,7 +226,7 @@ fn Js.trail(mut p: Js, base: u32, a: u32, calls: bool) -> u32 fails { kit.Fail }
         } else if op == LP && calls {
             p.step()?
             let xs = p.arguments()?
-            for y in xs { if p.n[y].k == .Rest { p.n[y].k = .Spread } }
+            for y in xs { if p.kind(y) == .Rest { p.n[y].k = .Spread } }
             x = p.add_list(Node { k: .Call, a, x, f }, xs)
         } else if op == TICK {
             let y = p.template()?
@@ -266,7 +266,7 @@ fn Js.paren(mut p: Js) -> u32 fails { kit.Fail } {
         for x in xs { p.pattern(x)? }
         return p.arrow(a, xs, 0)?
     }
-    for x in xs { if p.n[x].k == .Rest { fail p.oops(p.n[x].a, "Unexpected token") } }
+    for x in xs { if p.kind(x) == .Rest { fail p.oops(p.n[x].a, "Unexpected token") } }
     let n = p.toks.len()
     if xs.is_empty() || p.toks[n - 2].op == COMMA { fail p.odd() }
     let x = xs[0]
@@ -284,7 +284,7 @@ fn Js.casts(p: Js, a: u32) -> bool {
     let c = p.notes[p.notes.len() - 1]
     if !c.block || p.at(c.a + 2) != '*' || c.b > a || format.chars.skip(p.s, c.b.to_u64()) != a.to_u64() { return false }
     let s = p.cut(c.a, c.b)
-    s.contains("@type") || s.contains("@satisfies")
+    format.chars.has(s, "@type") || format.chars.has(s, "@satisfies")
 }
 
 /// Whether `cur` is a reserved word.
@@ -319,7 +319,7 @@ fn Js.pattern(mut p: Js, x: u32) fails { kit.Fail } {
             for i in n.from..n.to {
                 let c = p.items[i]
                 if p.n[c].f & METHOD != 0 { fail p.oops(n.a, "Invalid assignment target") }
-                if p.n[c].k == .Spread { p.pattern(c)? } else { p.pattern(p.n[c].y)? }
+                if p.kind(c) == .Spread { p.pattern(c)? } else { p.pattern(p.n[c].y)? }
             }
         },
         .Array => {
@@ -590,7 +590,7 @@ fn Js.created(mut p: Js) -> u32 fails { kit.Fail } {
     p.deep -= 1
     let xs: Vec<u32> = []
     if p.eat(LP)? { xs = p.arguments()? }
-    for y in xs { if p.n[y].k == .Rest { p.n[y].k = .Spread } }
+    for y in xs { if p.kind(y) == .Rest { p.n[y].k = .Spread } }
     p.add_list(Node { k: .New, a, x }, xs)
 }
 
@@ -664,7 +664,7 @@ fn Js.box(mut p: Js, a: u32) -> u32 fails { kit.Fail } {
     }
     let x = if p.is(RC) && k == .Box { p.add(Node { k: .Hollow, a: from }) } else { p.inner(true)? }
     if !p.is(RC) { fail p.odd() }
-    if p.n[x].k == .Hollow { p.n[x].b = p.cur.a }
+    if p.kind(x) == .Hollow { p.n[x].b = p.cur.a }
     p.toks.push(p.cur)
     p.add(Node { k, a, x })
 }

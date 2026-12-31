@@ -37,7 +37,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
                 continue
             }
         }
-        if std.text.is_ascii_alnum(b) || "-_.!~*()".contains(std.text.from_scalar(b.to_u32())) { out.push_byte(b & 127) } else {
+        if std.text.is_ascii_alnum(b) || format.chars.has("-_.!~*()", std.text.from_scalar(b.to_u32())) { out.push_byte(b & 127) } else {
             kit.put(mut out, "%")
             out.push_byte(hex.byte((b >> 4).to_u64()) & 127)
             out.push_byte(hex.byte((b & 15).to_u64()) & 127)

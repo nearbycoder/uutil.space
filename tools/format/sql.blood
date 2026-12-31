@@ -137,7 +137,7 @@ priv fn Out.comments(mut o: Out) fails { Stop } {
             let s = o.s[t.a..t.b].clone()
             let start = false
             for c in o.tail { if c == 'n' || c == 'm' { start = true } }
-            if t.fresh || start || s.contains("\n") {
+            if t.fresh || start || format.chars.has(s, "\n") {
                 o.block(s)?
                 o.at += 1
             } else {
@@ -153,7 +153,7 @@ priv fn Out.comments(mut o: Out) fails { Stop } {
 
 /// A block comment on lines of its own.
 priv fn Out.block(mut o: Out, s: str) fails { Stop } {
-    let lines = s.split("\n")
+    let lines = format.chars.split(s, "\n")
     let doc = lines.len() > 1 && (lines[0] == "/*" || lines[0] == "/**") && format.chars.trimmed(lines[lines.len() - 1]) == "*/"
     for i in 1..lines.len() { if format.chars.at(lines[i], format.chars.skip(lines[i], 0)) != '*' { doc = false } }
     for l in lines {

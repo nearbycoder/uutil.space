@@ -122,6 +122,9 @@ fn Js.odd(p: Js) -> kit.Fail { if p.cur.k == .End { p.oops(p.cur.a, "Unexpected 
 fn Js.at(p: Js, i: u32) -> u8 { if i.to_u64() < p.s.len() { p.s.byte(i.to_u64()) } else { 0 } }
 
 @inline(never)
+fn Js.kind(p: Js, i: u32) -> K { p.n[i].k }
+
+@inline(never)
 fn Js.cut(p: Js, a: u32, b: u32) -> str { format.chars.cut(p.s, a.to_u64(), b.to_u64()) }
 
 /// Whether `s[a..b]` is `w`.
@@ -284,8 +287,10 @@ fn Js.peek(mut p: Js) -> Tok {
 }
 
 /// End of the last token taken.
+@inline(never)
 fn Js.last(p: Js) -> u32 { if p.toks.is_empty() { 0 } else { p.toks[p.toks.len() - 1].b } }
 
+@inline(never)
 fn Js.is(p: Js, op: u32) -> bool { p.cur.k == .Op && p.cur.op == op }
 
 /// Whether `cur` is the bare word `w`.
@@ -315,7 +320,7 @@ fn Js.add(mut p: Js, n: Node) -> u32 {
     let h: u32 = 0
     for c in p.kids(n) {
         p.n[c].up = id
-        let flat = c == n.x && binary(n.k) && binary(p.n[c].k) && flattens(n.op, p.n[c].op)
+        let flat = c == n.x && binary(n.k) && binary(p.kind(c)) && flattens(n.op, p.n[c].op)
         h = std.num.max(h, p.n[c].height - (if flat { 1 } else { 0 }))
     }
     p.n[0].up = 0
@@ -335,7 +340,7 @@ fn Js.add(mut p: Js, n: Node) -> u32 {
 /// The children of `n` in source order, with nested lists laid open.
 fn Js.kids(p: Js, n: Node) -> Vec<u32> {
     let out: Vec<u32> = []
-    for c in [n.x, n.y, n.z, n.w] { if c != 0 { if p.n[c].k == .Kids { for i in p.n[c].from..p.n[c].to { out.push(p.items[i]) } } else { out.push(c) } } }
+    for c in [n.x, n.y, n.z, n.w] { if c != 0 { if p.kind(c) == .Kids { for i in p.n[c].from..p.n[c].to { out.push(p.items[i]) } } else { out.push(c) } } }
     for i in n.from..n.to { if p.items[i] != 0 { out.push(p.items[i]) } }
     for i in 1..out.len() {
         let j = i

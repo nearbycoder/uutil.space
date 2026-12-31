@@ -20,7 +20,7 @@ fn Js.leads(p: Js, a: u32, e: Node) -> bool {
     match e.k {
         .Binary | .Logical | .Assign | .Cond => e.x == a,
         .Member => e.x == a,
-        .Call | .Tagged => e.x == a && p.n[a].k != .Func,
+        .Call | .Tagged => e.x == a && p.kind(a) != .Func,
         .Update => e.f & PREFIX == 0,
         .Seq => p.items[e.from] == a,
         _ => false,
@@ -49,7 +49,7 @@ fn Js.first(p: Js, n: u32) -> u32 {
 fn Js.exports_value(mut p: Js, n: u32) -> bool {
     let a = n
     loop {
-        let k = p.n[a].k
+        let k = p.kind(a)
         if k == .Func || k == .Class { return a == n || !p.parens(a) }
         let b = p.first(a)
         if b == 0 || (a != n && p.parens(a)) { return false }
@@ -63,19 +63,19 @@ fn Js.lead_apart(p: Js, n: u32) -> bool {
     let a = p.first(n)
     while a != 0 {
         if p.lead_breaks(a, false) { return true }
-        let k = p.n[a].k
+        let k = p.kind(a)
         a = if k == .Unary || k == .Update || k == .Await || k == .Yield || k == .Paren || k == .New { p.n[a].x } else { p.first(a) }
     }
     false
 }
 
-fn Js.named(p: Js, n: u32, w: str) -> bool { p.n[n].k == .Name && p.same(p.n[n].a, p.n[n].b, w) }
+fn Js.named(p: Js, n: u32, w: str) -> bool { p.kind(n) == .Name && p.same(p.n[n].a, p.n[n].b, w) }
 
 fn Js.plain_decorator(p: Js, n: u32) -> bool {
     let a = n
-    if p.n[a].k == .Call && p.n[a].f & OPTIONAL == 0 { a = p.n[a].x }
-    while p.n[a].k == .Member && p.n[a].f & (COMPUTED | OPTIONAL) == 0 && p.n[p.n[a].y].k == .Name { a = p.n[a].x }
-    p.n[a].k == .Name
+    if p.kind(a) == .Call && p.n[a].f & OPTIONAL == 0 { a = p.n[a].x }
+    while p.kind(a) == .Member && p.n[a].f & (COMPUTED | OPTIONAL) == 0 && p.kind(p.n[a].y) == .Name { a = p.n[a].x }
+    p.kind(a) == .Name
 }
 
 /// Whether expression `n` must stand in parentheses.
@@ -97,7 +97,7 @@ fn Js.parens(mut p: Js, n: u32) -> bool {
             let top = p.head(n)
             let t = p.up(top)
             if t.k == .Expr { return true }
-            if e.k == .Object && t.k == .Arrow && t.y == top && p.n[top].k != .Seq && p.n[top].k != .Assign { return true }
+            if e.k == .Object && t.k == .Arrow && t.y == top && p.kind(top) != .Seq && p.kind(top) != .Assign { return true }
         },
         _ => {},
     }
@@ -114,7 +114,7 @@ fn Js.parens(mut p: Js, n: u32) -> bool {
     if k == .At && !p.plain_decorator(n) { return true }
     if k == .Decl && u.y == n {
         let v = p.n[u.up]
-        if p.n[v.up].k == .ForIn && p.n[p.n[v.up].x].a == v.a { return true }
+        if p.kind(v.up) == .ForIn && p.n[p.n[v.up].x].a == v.a { return true }
     }
     let callee = (k == .Call || k == .New) && u.x == n
     let object = k == .Member && u.x == n
@@ -129,7 +129,7 @@ fn Js.parens(mut p: Js, n: u32) -> bool {
                 let a = n
                 while a != 0 {
                     let up = p.n[a].up
-                    if p.n[up].k == .For && p.n[up].x == a { return true }
+                    if p.kind(up) == .For && p.n[up].x == a { return true }
                     a = up
                 }
             }
@@ -157,7 +157,7 @@ fn Js.parens(mut p: Js, n: u32) -> bool {
         .Assign => {
             if k == .Assign { return false }
             if k == .For && u.x == n || k == .For && u.z == n { return false }
-            if k == .Expr { return p.n[e.x].k == .ObjPat }
+            if k == .Expr { return p.kind(e.x) == .ObjPat }
             if k == .Seq {
                 let v = p.n[u.up]
                 return !(v.k == .For && (v.x == e.up || v.z == e.up))
@@ -169,13 +169,13 @@ fn Js.parens(mut p: Js, n: u32) -> bool {
         .Arrow => k == .Tagged || k == .Unary || binary(k) || k == .Await || callee || object || (k == .Cond && u.x == n),
         .Class => k == .New && callee,
         .Num => object,
-        .Str => k == .Expr && (p.n[u.up].k == .Program || p.n[u.up].k == .Block),
+        .Str => k == .Expr && (p.kind(u.up) == .Program || p.kind(u.up) == .Block),
         .Member | .Call | .Tagged | .Import => {
             if e.f & CHAIN != 0 && (callee || object || k == .Tagged) && u.f & CHAIN == 0 { return true }
             if k != .New || !callee { return false }
             let a = n
             loop {
-                match p.n[a].k {
+                match p.kind(a) {
                     .Call | .Import => return true,
                     .Member | .Tagged => { a = p.n[a].x },
                     _ => return false,
@@ -250,7 +250,8 @@ fn Js.quasi_breaks(p: Js, e: Node) -> bool {
     p.nl(from, e.b)
 }
 
-fn signed(p: Js, n: u32) -> bool { p.n[n].k == .Unary && (p.n[n].op == 0x2b || p.n[n].op == 0x2d) && p.n[p.n[n].x].k == .Num }
+@inline(never)
+fn signed(p: Js, n: u32) -> bool { p.kind(n) == .Unary && (p.n[n].op == 0x2b || p.n[n].op == 0x2d) && p.kind(p.n[n].x) == .Num }
 
 fn Js.width(p: Js, n: u32) -> u32 { format.doc.width(p.s, p.n[n].a, p.n[n].b) }
 
@@ -264,7 +265,7 @@ fn Js.short(p: Js, n: u32) -> bool {
         .Regex => p.regex_width(e) <= 20,
         .Template => e.from == e.to && p.width(n) <= 22 && !p.nl(e.a, e.b),
         .Unary => p.short(e.x),
-        .Call => e.from == e.to && p.n[e.x].k == .Name && p.width(e.x) <= 18,
+        .Call => e.from == e.to && p.kind(e.x) == .Name && p.width(e.x) <= 18,
         _ => false,
     }
 }

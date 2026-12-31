@@ -56,9 +56,57 @@ pub fn trimmed(s: str) -> str {
     cut(s, a, b)
 }
 
-/// Position of `needle` at or after `i`, or the end of `s`.
+/// Position of `needle`, which is not empty, at or after `i`, or the end of `s`.
 @inline(never)
-pub fn find(s: str, needle: str, i: u64) -> u64 { if i > s.len() { s.len() } else { s.find_from(needle, i) ?? s.len() } }
+pub fn find(s: str, needle: str, i: u64) -> u64 {
+    let first = needle.byte(0)
+    for p in i..s.len() { if s.byte(p) == first && std.text.matches_at(s, p, needle) { return p } }
+    s.len()
+}
+
+pub fn has(s: str, needle: str) -> bool { find(s, needle, 0) < s.len() }
+
+/// The parts of `s` between separators.
+pub fn split(s: str, by: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from <= s.len() {
+        let to = find(s, by, from)
+        out.push(cut(s, from, to))
+        from = to + by.len()
+    }
+    move out
+}
+
+/// `s` with every `old` replaced by `new`.
+@inline(never)
+pub fn swap(s: str, old: str, new: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while from < s.len() {
+        let to = find(s, old, from)
+        kit.put(mut out, s[from..to])
+        if to < s.len() { kit.put(mut out, new) }
+        from = to + old.len()
+    }
+    out
+}
+
+/// `s` with its ASCII letters in lower case.
+@inline(never)
+pub fn lower(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 'A' || b > 'Z' { continue }
+        kit.put(mut out, s[from..i])
+        out.push_byte((b | 32) & 127)
+        from = i + 1
+    }
+    kit.put(mut out, s[from..s.len()])
+    out
+}
 
 @inline(never)
 pub fn starts(s: str, i: u64, needle: str) -> bool { i <= s.len() && std.text.matches_at(s, i, needle) }
@@ -108,8 +156,7 @@ pub fn word(b: u8) -> bool { b >= 128 || b == '_' || b == '$' || std.text.is_asc
 
 /// CRLF and lone CR become LF.
 pub fn unix(s: str) -> str {
-    if !s.contains("\r") { return s.clone() }
-    s.replace("\r\n", "\n").replace("\r", "\n")
+    swap(swap(s, "\r\n", "\n"), "\r", "\n")
 }
 
 /// The form every beautifier shares. `label` is the storage key of saved items.

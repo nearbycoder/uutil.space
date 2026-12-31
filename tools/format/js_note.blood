@@ -89,20 +89,21 @@ fn Js.hang(mut p: Js, n: u32, c: u32, side: Side) {
 priv fn Js.hang_in(mut p: Js, n: u32, c: u32) {
     let b = p.n[n]
     if b.k != .Block && b.k != .Static && b.k != .Body { return p.hang(n, c, .Lead) }
-    for i in b.from..b.to { if p.n[p.items[i]].k != .Empty { return p.hang(p.items[i], c, .Lead) } }
+    for i in b.from..b.to { if p.kind(p.items[i]) != .Empty { return p.hang(p.items[i], c, .Lead) } }
     p.hang(n, c, .Loose)
 }
 
 /// Whether an empty statement is printed.
 fn Js.solid(p: Js, n: u32) -> bool {
-    if p.n[n].k != .Empty { return true }
-    match p.n[p.n[n].up].k {
+    if p.kind(n) != .Empty { return true }
+    match p.kind(p.n[n].up) {
         .If | .DoWhile | .For | .ForIn | .ForOf | .Label | .With | .While => true,
         _ => false,
     }
 }
 
 /// Attaches every comment to a node below `root`.
+@inline(never)
 fn Js.attach(mut p: Js, root: u32) {
     let jobs: Vec<Tie> = [Tie { c: root, prev: 1, next: p.notes.len().to_u32() }]
     let ties: Vec<Tie> = []
@@ -131,9 +132,9 @@ fn Js.attach(mut p: Js, root: u32) {
             while e < job.next && (next == 0 || p.notes[e].a < p.n[next].a) { e += 1 }
             for i in c..e {
                 let q = prev
-                if p.n[job.c].k == .Template && q != 0 { for j in p.n[q].b..p.notes[c].a { if p.at(j) == '}' { q = 0 } } }
+                if p.kind(job.c) == .Template && q != 0 { for j in p.n[q].b..p.notes[c].a { if p.at(j) == '}' { q = 0 } } }
                 let nx = next
-                if p.n[job.c].k == .Template && nx != 0 { for j in p.notes[e - 1].b..p.n[nx].a { if p.at(j) == '{' { nx = 0 } } }
+                if p.kind(job.c) == .Template && nx != 0 { for j in p.notes[e - 1].b..p.n[nx].a { if p.at(j) == '{' { nx = 0 } } }
                 p.settle(i, job.c, q, nx, c, e, mut ties)
             }
             c = e
@@ -142,6 +143,7 @@ fn Js.attach(mut p: Js, root: u32) {
     p.untie(mut ties)
 }
 
+@inline(never)
 priv fn Js.settle(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, from: u32, to: u32, mut ties: Vec<Tie>) {
     let x = p.notes[c]
     let a = x.a
@@ -180,8 +182,8 @@ priv fn Js.untie(mut p: Js, mut ties: Vec<Tie>) {
 priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Place) -> bool {
     let x = p.notes[c]
     let e = p.n[enc]
-    let pk = p.n[prev].k
-    let nk = p.n[next].k
+    let pk = p.kind(prev)
+    let nk = p.kind(next)
     let start = p.before(c)
     let after = p.at(p.after(x.b))
     let line = !x.block
@@ -340,7 +342,7 @@ priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Pla
 priv fn Js.casts_at(p: Js, c: u32) -> bool {
     let x = p.notes[c]
     let s = p.cut(x.a, x.b)
-    p.at(x.a + 2) == '*' && (s.contains("@type") || s.contains("@satisfies"))
+    p.at(x.a + 2) == '*' && (format.chars.has(s, "@type") || format.chars.has(s, "@satisfies"))
 }
 
 /// Whether `n` has a comment on `side`; `line` asks for a line comment.
@@ -411,7 +413,7 @@ fn Js.note_doc(mut p: Js, c: u32) -> u32 {
 /// Elements bring their own parentheses, so only `prettier-ignore` counts there.
 fn Js.lead_breaks(p: Js, n: u32, deep: bool) -> bool {
     let c = p.n[n].note
-    let ends = p.n[n].k != .Elem || p.ignored(n)
+    let ends = p.kind(n) != .Elem || p.ignored(n)
     while c != 0 {
         let x = p.notes[c]
         if x.side == .Lead && ((ends && p.nl_after(x.b)) || (deep && p.nl(x.a, x.b))) { return true }

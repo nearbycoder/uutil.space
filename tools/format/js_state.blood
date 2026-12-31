@@ -17,7 +17,7 @@ fn Js.statements(mut p: Js, top: bool) -> Vec<u32> fails { kit.Fail } {
     let early = top
     while p.cur.k != .End && !p.is(RC) && !p.word("case") && !(p.word("default") && !top) {
         let x = p.statement()?
-        if early && p.n[x].k == .Expr && p.n[p.n[x].x].k == .Str && p.n[p.n[x].x].f & PAREN == 0 { p.n[x].k = .Directive } else { early = false }
+        if early && p.kind(x) == .Expr && p.kind(p.n[x].x) == .Str && p.n[p.n[x].x].f & PAREN == 0 { p.n[x].k = .Directive } else { early = false }
         xs.push(x)
     }
     move xs
@@ -220,7 +220,7 @@ fn Js.loops(mut p: Js) -> u32 fails { kit.Fail } {
         p.no_in = false
         if p.word("of") || p.word("in") {
             let k: K = if p.word("of") { .ForOf } else { .ForIn }
-            if p.n[x].k != .Var {
+            if p.kind(x) != .Var {
                 if p.n[x].a != at { fail p.odd() }
                 p.pattern(x)?
             }
@@ -284,6 +284,7 @@ fn Js.source(mut p: Js, n: Node, xs: [u32]) -> u32 fails { kit.Fail } {
     p.add_list(Node { x, w, ..n }, xs)
 }
 
+@inline(never)
 fn Js.imported(mut p: Js) -> u32 fails { kit.Fail } {
     let a = p.cur.a
     p.step()?
@@ -346,7 +347,7 @@ fn Js.exported(mut p: Js, w: u32, a: u32) -> u32 fails { kit.Fail } {
         return p.add(Node { k: .Export, a, y })
     }
     let y = p.statement()?
-    match p.n[y].k {
+    match p.kind(y) {
         .Var | .FuncDecl | .ClassDecl => p.add(Node { k: .Export, a, y }),
         _ => fail p.oops(from, "Unexpected token"),
     }

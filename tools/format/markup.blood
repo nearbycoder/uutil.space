@@ -95,7 +95,7 @@ pub fn minify(s: str, erb: bool) -> str {
             e = tag_end(s, p)
             let m = n + 1
             while m < e && (std.text.is_ascii_alnum(s.byte(m)) || s.byte(m) == '-' || s.byte(m) == ':') { m += 1 }
-            let name = std.text.ascii_lower_str(s[n..m].clone())
+            let name = format.chars.lower(s[n..m].clone())
             let hidden = format.chars.listed(HIDDEN, name)
             let boxed = format.chars.listed(BOX, name)
             let block = s.byte(n) == '!' || (format.chars.listed(BLOCK, name) && !hidden && (!boxed || close))
