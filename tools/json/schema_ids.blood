@@ -5,6 +5,8 @@ namespace json.schema
 priv struct Ids {
     names: Map<str, u64> = Map.new()
     nodes: Vec<view kit.Json> = []
+    /// Whether each was found in a part the original did not index.
+    soft: Vec<bool> = []
 }
 
 /// JavaScript's idea of a true value.
@@ -156,7 +158,7 @@ priv fn encode(s: str) -> str {
 }
 
 /// Lists the `$id`s below `v`. In parts the original did not index (`soft`) the first of two equal
-/// names wins; elsewhere two different schemas with one name are an error.
+/// names wins, and one found elsewhere replaces it. Elsewhere two different schemas with one name are an error.
 priv fn collect(mut ids: Ids, v: view kit.Json, base: str, soft: bool) fails { kit.Fail } {
     let .Obj(o) = v else { return }
     let quiet = soft || (if o.get("$$ref") is .Some(r) { truthy(r) } else { false })
@@ -165,17 +167,18 @@ priv fn collect(mut ids: Ids, v: view kit.Json, base: str, soft: bool) fails { k
         here = resolve(base, id)?
         if ids.names.lookup(here) is .Some(i) {
             let steps: u64 = 1_000_000
-            if quiet || same(ids.nodes[i], v, mut steps) { return }
-            fail kit.bad(glue("Two different parts of the schema share the id <", here, ">."))
+            if quiet || (!ids.soft[i] && same(ids.nodes[i], v, mut steps)) { return }
+            if !ids.soft[i] { fail kit.bad(glue("Two different parts of the schema share the id <", here, ">.")) }
         }
         add(mut ids, here, v)
+        ids.soft[ids.soft.len() - 1] = quiet
     }
     for i in 0..o.items.len() {
         let x: view kit.Json = o.items[i].1
         match o.items[i].0 {
             "additionalItems" | "additionalProperties" | "not" => collect(mut ids, x, here, quiet)?,
             "contains" | "propertyNames" | "if" | "then" | "else" => collect(mut ids, x, here, true)?,
-            "items" | "disallow" | "allOf" | "anyOf" | "oneOf" => {
+            "items" | "disallow" | "extends" | "allOf" | "anyOf" | "oneOf" => {
                 if x is .Arr(xs) { for k in 0..xs.len() { collect(mut ids, xs[k], here, quiet)? } } else { collect(mut ids, x, here, quiet)? }
             },
             "properties" | "definitions" | "patternProperties" | "dependencies" | "$$defs" => {
@@ -190,6 +193,7 @@ priv fn collect(mut ids: Ids, v: view kit.Json, base: str, soft: bool) fails { k
 priv fn add(mut ids: Ids, name: str, v: view kit.Json) {
     ids.names.insert(name.clone(), ids.nodes.len())
     ids.nodes.push(v)
+    ids.soft.push(false)
 }
 
 /// The subschema at `target`: a known id, or a JSON Pointer from one.

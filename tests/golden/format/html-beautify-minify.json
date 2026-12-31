@@ -55,10 +55,13 @@
 {"action":0,"values":{"in":"<p>Text<br><ul><li>a</li></ul></p>"},"was":"<p>\n  Text<br />\n  <ul>\n    <li>a</li>\n  </ul>\n</p>\n","out":["<p>Text<br /></p>\n<ul>\n  <li>a</li>\n</ul>\n</p>\n"],"why":"shows the paragraph the way browsers read it"},
 {"action":0,"values":{"in":"<p><img src=\"a.png\"><div>caption</div></p>"},"was":"<p>\n  <img src=\"a.png\" />\n  <div>caption</div>\n</p>\n","out":["<p><img src=\"a.png\" /></p>\n<div>caption</div>\n</p>\n"],"why":"shows the paragraph the way browsers read it"},
 {"action":0,"values":{"in":"<div></p></div>"},"error":true},
-{"action":0,"values":{"in":"<pre>x <b>y</b>"},"was":"<pre>>\n","error":true,"why":"the original printed the page without this text"},
+{"action":0,"values":{"in":"<pre>x <b>y</b>"},"out":["<pre>x <b>y</b></pre>\n"],"was":"<pre>>\n","why":"keeps the text of an unclosed pre"},
 {"action":0,"values":{"in":"<pre>\nline one\nline two"},"out":["<pre>\nline one\nline two</pre>\n"]},
 {"action":0,"values":{"in":"<pre>line one <b>x</b> y"},"out":["<pre>line one <b>x</b> y</pre>\n"]},
 {"action":1,"values":{"in":"<pre>a\n<pre>b</pre>\n  c\n  d</pre>  <p> x </p>"},"out":["<pre>a\n<pre>b</pre>\n  c\n  d</pre><p>x</p>"]},
 {"action":1,"values":{"in":"<pre>a\n<preview>b</preview>\n c</pre> <i>x</i>"},"out":["<pre>a\n<preview>b</preview>\n c</pre><i>x</i>"]},
-{"action":1,"values":{"in":"<pre>a\n<pre>b</pre>\n c"},"out":["<pre>a\n<pre>b</pre>\n c"]}
+{"action":1,"values":{"in":"<pre>a\n<pre>b</pre>\n c"},"out":["<pre>a\n<pre>b</pre>\n c"]},
+{"action":0,"values":{"in":"<div>word<!doctype html></div>"},"out":["<div>word<!doctype html></div>\n"]},
+{"action":0,"values":{"in":"<!foo><!doctype html>"},"out":["<!foo><!doctype html>\n"]},
+{"action":0,"values":{"in":"<pre><b>"},"out":["<pre><b></pre>\n"],"was":"<pre></pre>\n","why":"keeps the text of an unclosed pre"}
 ]}

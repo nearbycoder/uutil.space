@@ -17,6 +17,8 @@ pub struct Compiler {
     /// `v`: set notation in classes.
     v: bool
     env: kit.Env
+    /// The text the pattern will run on.
+    subject: str = ""
     names: Vec<Name> = []
     total: i64 = 0
     group: i64 = 0
@@ -515,6 +517,11 @@ pub fn Compiler.escape(mut p: Compiler, place: Place) -> (Vec<i32>, u8) fails { 
         p.at += 1
         return ([BOUND, (if p.uni && fold == 1 { 6 } else { 4 }) + (if c == 'B' { 1 } else { 0 })], POINT)
     }
+    // The start and end of the whole text, new in Unicode mode.
+    if p.uni && (c == 'A' || c == 'z' || c == 'Z') {
+        p.at += 1
+        return ([BOUND, if c == 'A' { 2 } else if c == 'z' { 3 } else { 8 }], POINT)
+    }
     if c >= '1' && c <= '9' {
         let from = p.at
         let n = p.number()
@@ -535,6 +542,7 @@ pub fn Compiler.escape(mut p: Compiler, place: Place) -> (Vec<i32>, u8) fails { 
         if out.is_empty() { p.late = "Invalid named capture referenced" }
         return (out, ATOM)
     }
+    if p.emoji()? is .Some(c) { return (p.members(c, place)?, ATOM) }
     if p.set_escape(place.flags, false)? is .Some(set) {
         let all = p.closed(set.clone(), place.flags)?
         return (p.member(move all, place), ATOM)

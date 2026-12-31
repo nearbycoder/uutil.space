@@ -268,6 +268,8 @@ const effects = {
 			if (a.length < 1e5) answers.set(what, a);
 		}
 		hidden(form, `_?${what}`, a);
+		// Browsers ignore a submit that starts inside another one.
+		await new Promise((r) => setTimeout(r));
 		again = true;
 		press(form, button);
 	},
@@ -414,11 +416,13 @@ addEventListener("click", (e) => {
 let typing;
 function typed(e) {
 	const f = e.target;
+	// A chosen file starts its own run, or is refused and changes nothing.
+	if (f.type === "file") return;
 	if (f.dataset.label) count(f);
 	if (f.dataset.mirror) write(f.form.elements[f.dataset.mirror], f.value);
 	const form = f.form;
 	if (form === tool && form) tool.lastChild.dataset.stale = "";
-	if (!form?.dataset.live || f.type === "file" || e.isComposing || f.dataset.quiet !== undefined) return;
+	if (!form?.dataset.live || e.isComposing || f.dataset.quiet !== undefined) return;
 	clearTimeout(typing);
 	if ((f.value?.length || 0) < 2e4) run(form);
 	else typing = setTimeout(() => run(form), 200);
@@ -450,7 +454,7 @@ addEventListener("keydown", (e) => {
 	if (mod && e.key.toLowerCase() === "k") {
 		e.preventDefault();
 		open("find");
-	} else if (mod && e.key === "Enter" && !shell.open && tool) {
+	} else if (mod && e.key === "Enter" && !shell.open && toolId) {
 		e.preventDefault();
 		run(tool, $("button[name=_a]", tool));
 	} else if (e.key === "/" && !mod && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) {

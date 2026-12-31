@@ -6,6 +6,8 @@ const facts = {
 		const i = s.indexOf(":");
 		return new Intl.DateTimeFormat(navigator.language, JSON.parse(s.slice(i + 1))).format(+s.slice(0, i));
 	},
+	/** `zonename:MS`: what the browser calls the local time zone at that moment. */
+	zonename: (ms) => /\((.*)\)$/s.exec(new Date(+ms).toString())?.[1] ?? "",
 	/** `zone:NAME:FROM:TO`: UTC offsets of a time zone. */
 	zone: (s) => zone(.../^(.*):(-?\d+):(-?\d+)$/s.exec(s).slice(1)),
 	/** `pixels:N`: the last chosen picture at full size, when a smaller copy was not enough. */
@@ -45,6 +47,21 @@ const facts = {
 	dateparse: (s) => String(Date.parse(s)),
 	/** `sjis:HEX\nHEX`: decoded Shift-JIS, one line for each segment. */
 	sjis: (s) => lines(new TextDecoder("shift_jis").decode(Uint8Array.from(s.match(/../g) || [], (h) => parseInt(h, 16)))).join("\n"),
+	/** `seq:NAME\nTEXT`: the emoji sequences of a kind that occur in the text, one on each line. */
+	seq: (s) => {
+		const i = s.indexOf("\n");
+		const name = s.slice(0, i);
+		const text = s.slice(i + 1);
+		const any = new RegExp(`(?=(\\p{${name}}))`, "gv");
+		const whole = new RegExp(`^\\p{${name}}$`, "v");
+		const out = new Set();
+		// The longest one at each position, then the shorter ones it starts with.
+		for (const longest of new Set(Array.from(text.matchAll(any), (m) => m[1]))) {
+			let part = "";
+			for (const c of longest) if (whole.test((part += c))) out.add(part);
+		}
+		return [...out].join("\n");
+	},
 	/** `prop:NAME`: every code point where membership of a Unicode property changes. */
 	prop: (name) => {
 		const re = new RegExp(`^\\p{${name}}$`, "u");
@@ -78,11 +95,12 @@ function zone(timeZone, first, last) {
 	let at = start;
 	let cur = offset(at);
 	const out = [`-9000000000000000 ${cur} ${label(at)}`];
-	for (const end = new Date(0).setUTCFullYear(to + 1, 0, 3); at < end; at += 864e5 * 14) {
-		const next = offset(at + 864e5 * 14);
+	// Some zones changed twice within a week.
+	for (const end = new Date(0).setUTCFullYear(to + 1, 0, 3); at < end; at += 864e5 * 3) {
+		const next = offset(at + 864e5 * 3);
 		if (next === cur) continue;
 		let lo = at / 1000;
-		let hi = lo + 86400 * 14;
+		let hi = lo + 86400 * 3;
 		while (hi - lo > 1) {
 			const mid = Math.floor((lo + hi) / 2);
 			if (offset(mid * 1000) === cur) lo = mid;

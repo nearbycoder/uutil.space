@@ -75,7 +75,7 @@ pub fn type_name(v: kit.Json) -> str {
 
 /// `String(v)` for a scalar.
 @inline(never)
-pub fn scalar(v: kit.Json) -> str { if v is .Str(s) { s.clone() } else { kit.json_text(v, "") } }
+pub fn scalar(v: kit.Json) -> str { match v { .Str(s) => s.clone(), .Num(n) => kit.num(n), _ => kit.json_text(v, "") } }
 
 /// Width of the JavaScript whitespace character at `i`, or 0.
 pub fn space_at(s: str, i: u64) -> u64 {

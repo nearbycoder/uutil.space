@@ -6,8 +6,10 @@ namespace json.schema
 pub struct Issue { path: str, property: kit.Json, message: str }
 
 pub struct Checker {
-    /// Steps left before the check gives up.
-    budget: u64 = 30_000_000
+    /// Steps left before the check gives up, about a second's worth.
+    budget: u64 = 250_000_000
+    /// Space left for the errors in `issues`.
+    room: u64 = 30_000_000
     depth: u64 = 0
     /// Keys and positions from the document's root to the current value.
     path: Vec<kit.Json> = []
@@ -35,7 +37,9 @@ priv fn Checker.issue(mut c: Checker, message: str) -> Issue fails { kit.Fail } 
         property = c.path[i].clone()
         json.push_segment(mut path, json.scalar(property))
     }
-    c.spend(message.len() + path.len() + 50)?
+    let size = message.len() + path.len() + 50
+    if c.room <= size { fail json.too_slow() }
+    c.room -= size
     Issue { path: move path, property: move property, message: message.clone() }
 }
 
@@ -56,6 +60,13 @@ priv fn Checker.reserve(mut c: Checker) -> u64 {
 priv fn Checker.head(mut c: Checker, place: u64, message: str) fails { kit.Fail } {
     if c.issues.len() == place + 1 { return c.issues.truncate(place) }
     c.issues[place] = c.issue(message)?
+}
+
+/// Forgets the errors from `mark` on.
+@inline(never)
+priv fn Checker.forget(mut c: Checker, mark: u64) {
+    for k in mark..c.issues.len() { c.room += c.issues[k].message.len() + c.issues[k].path.len() + 50 }
+    c.issues.truncate(mark)
 }
 
 /// Whether `pattern` is found in `s`.
@@ -149,6 +160,12 @@ priv fn nested(ids: Ids, mut c: Checker, v: Option<view kit.Json>, o: view kit.J
         "items" => items(ids, mut c, x, o, arg, base)?,
         "contains" => contains(ids, mut c, x, arg, base)?,
         "anyOf" | "oneOf" | "allOf" => combine(ids, mut c, x, key, arg, base)?,
+        // Draft 3: the value must match these schemas too.
+        "extends" => {
+            if arg is .Arr(xs) {
+                for i in 0..xs.len() { check(ids, mut c, v, xs[i], base)? }
+            } else if truthy(arg) { check(ids, mut c, v, arg, base)? }
+        },
         "if" => choose(ids, mut c, x, o, arg, base)?,
         "dependencies" => {
             let .Obj(m) = x else { return }
@@ -242,9 +259,9 @@ priv fn contains(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Json,
     for i in 0..xs.len() {
         let before = c.issues.len()
         child(ids, mut c, .Some(xs[i]), arg, base, json.count(i))?
-        if c.issues.len() == before { return c.issues.truncate(mark) }
+        if c.issues.len() == before { return c.forget(mark) }
     }
-    c.issues.truncate(mark)
+    c.forget(mark)
     c.report("must contain an item matching given schema")?
 }
 
@@ -265,7 +282,7 @@ priv fn combine(ids: Ids, mut c: Checker, x: view kit.Json, key: str, arg: view 
         }
     }
     if key == "allOf" { return }
-    if hits == 1 { return c.issues.truncate(mark) }
+    if hits == 1 { return c.forget(mark) }
     let list = if key == "anyOf" { "is not any of " } else { "is not exactly one from " }
     for i in 0..xs.len() {
         if i > 0 { kit.put(mut list, ",") }
@@ -286,7 +303,7 @@ priv fn choose(ids: Ids, mut c: Checker, x: view kit.Json, o: view kit.JsonObj, 
     if !is_schema(arg) { fail wrong("if") }
     let mark = c.issues.len()
     let next = if passes(ids, mut c, x, arg, base)? { "then" } else { "else" }
-    c.issues.truncate(mark)
+    c.forget(mark)
     if o.get(next) is .Some(s) {
         if !is_schema(s) { fail wrong(next) }
         branch(ids, mut c, x, s, base)?
@@ -370,7 +387,7 @@ priv fn is_type(ids: Ids, mut c: Checker, v: view kit.Json, rule: view kit.Json,
     if rule is .Obj(_) {
         let mark = c.issues.len()
         let ok = passes(ids, mut c, v, rule, base)?
-        c.issues.truncate(mark)
+        c.forget(mark)
         return ok
     }
     match text_of(rule) {

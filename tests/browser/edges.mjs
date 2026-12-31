@@ -95,4 +95,30 @@ await ime.send("Input.imeSetComposition", { text: "jw", selectionStart: 2, selec
 await ime.send("Input.insertText", { text: "jwt" });
 await p.waitForTimeout(300);
 ok("composed text is searched", (await p.locator("#shell .hits a").count()) < 10, String(await p.locator("#shell .hits a").count()));
+
+// Facts the page has already looked up are answered at once; the click must still count.
+p = await fresh({ timezoneId: "America/New_York" });
+await p.goto(`${base}/tools/cron-job-parser`);
+let lost = 0;
+for (let i = 0; i < 50; i++) {
+	await p.locator("form[data-tool] :is(input,textarea)[data-label]").first().fill(`${i} 9 1 7 *`);
+	await p.locator("form[data-tool] button[name=_a]").first().click();
+	await p.waitForFunction((want) => document.querySelector("#main .result pre")?.textContent.includes(want), `"${i} 9 1 7 *"`, { timeout: 1500 }).catch(() => lost++);
+}
+ok("every click counts", !lost, `${lost} of 50 lost`);
+p = await fresh({ locale: "ko-KR", timezoneId: "Asia/Seoul" });
+await p.goto(`${base}/tools/cron-job-parser`);
+await p.locator("form[data-tool] button[name=_a]").first().click();
+await p.waitForSelector("#main .result pre");
+ok("time zone names are whole", (await p.locator("#main .result pre").textContent()).includes(await p.evaluate(() => /\(.*\)$/.exec(new Date().toString())[0])));
+
+// The preview frame has the page's security policy, which must let its fonts in.
+p = await fresh();
+await p.goto(`${base}/tools/html-preview`);
+const font = await p.evaluate(async () => btoa(String.fromCharCode(...new Uint8Array(await (await fetch(document.querySelector("link[as=font]").href)).arrayBuffer()))));
+await p.locator("form[data-tool] textarea").first().fill(`<style>@font-face{font-family:Q;src:url(data:font/woff2;base64,${font})}p{font-family:Q}</style><p>text</p>`);
+if (await p.locator("form[data-tool] button[name=_a]").count()) await p.locator("form[data-tool] button[name=_a]").first().click();
+await p.waitForSelector("#main .result iframe");
+await p.waitForTimeout(500);
+ok("previews can bring their own font", (await p.frames().at(-1).evaluate(() => [...document.fonts].map((f) => f.status).join())) === "loaded");
 await end();

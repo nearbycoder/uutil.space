@@ -226,6 +226,12 @@ fn Tree.close_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
     fail t.oops(from, "Unexpected closing tag </$name>")
 }
 
+/// Whether only whitespace came before. A later doctype means nothing and is kept like a comment.
+priv fn Tree.begins(t: Tree, up: u32) -> bool {
+    let k = t.n[0].last
+    up == 0 && (k == 0 || (t.n[k].prev == 0 && t.n[k].k == .Text && all_space(t.n[k].text)))
+}
+
 fn parse(move s: str) -> Tree fails { kit.Fail } {
     let t = Tree { n: [Node { k: .Root, a: 0, b: s.len() }], d: format.doc.Docs.over(s.clone()), s: move s }
     let up: u32 = 0
@@ -254,16 +260,12 @@ fn parse(move s: str) -> Tree fails { kit.Fail } {
             let e = format.chars.find(t.s, end, if comment { from + 4 } else { from })
             if e >= t.s.len() { fail t.oops(from, if comment { "This comment is not closed" } else { "This tag has no >" }) }
             t.i = e + end.len()
-            if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if format.chars.starts_fold(t.s, from, "<!doctype") { .Doctype } else { .Comment }, a: from, b: t.i, void: true }) }
+            if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if format.chars.starts_fold(t.s, from, "<!doctype") && t.begins(up) { .Doctype } else { .Comment }, a: from, b: t.i, void: true }) }
         } else { up = t.open_tag(up)? }
         text = t.i
     }
     t.put(up, text, t.s.len())
     t.n[0].b = t.s.len()
-    for n in t.n {
-        // Printing this one would lose its text.
-        if n.name == "pre" && n.close == 0 && !n.void && n.last != 0 && t.n[n.last].k != .Text { fail t.oops(n.a, "This <pre> has no closing tag") }
-    }
     move t
 }
 

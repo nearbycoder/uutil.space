@@ -16,7 +16,7 @@ priv const SAVE: i32 = 6
 priv const JUMP: i32 = 7
 // `SPLIT offset`: goes on, and later tries the offset.
 priv const SPLIT: i32 = 8
-// `BOUND kind`: ^ $ in lines, ^ $, \b \B, \b \B with the letters that fold to s and k
+// `BOUND kind`: ^ $ in lines, ^ $, \b \B, \b \B with the letters that fold to s and k, \Z
 priv const BOUND: i32 = 9
 // `BACK group ignore_case`
 priv const BACK: i32 = 10
@@ -117,6 +117,13 @@ priv fn Machine.word(m: Machine, pos: u64, left: bool, wide: bool) -> bool {
 }
 
 pub fn Machine.bound(m: Machine, pos: u64, kind: i32) -> bool {
+    if kind == 8 {
+        // The end, or a line break that ends the text.
+        let (c, next) = m.char(pos, false)
+        if next == NO { return true }
+        let (d, last) = m.char(next, false)
+        return newline(c) && (last == NO || (c == 13 && d == 10 && m.char(last, false).1 == NO))
+    }
     if kind < 4 {
         let (c, next) = m.char(pos, kind % 2 == 0)
         return next == NO || (kind < 2 && newline(c))

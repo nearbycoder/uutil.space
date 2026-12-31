@@ -454,16 +454,6 @@ pub fn spec() -> kit.Spec {
     time.form("a~input~0 9 * * 1-5~*/15 * * * *~~Cron Expression", "Parse", "cron.json")
 }
 
-/// The zone's long name, from an answer such as `12/31/2026, Central Standard Time`.
-priv fn long_name(answer: str) -> str {
-    let from: u64 = 0
-    for i in 0..answer.len() {
-        if i + 3 <= answer.len() && answer.byte(i) == 'G' && answer.byte(i + 1) == 'M' && answer.byte(i + 2) == 'T' { from = i; break }
-        if std.text.is_ascii_digit(answer.byte(i)) || answer.byte(i) == ',' { from = i + 1 }
-    }
-    kit.trim(answer[answer.floor_char_boundary(from)..answer.len()])
-}
-
 @inline(never)
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let source = i.get("input")
@@ -477,7 +467,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         let east = time.offset(z, ms)
         let k: u64 = 0
         while k < names.len() && names[k].0 != east { k += 1 }
-        if k == names.len() { names.push((east, long_name(i.env.ask("date:$ms:{\"timeZoneName\":\"long\",\"numberingSystem\":\"latn\"}")?))) }
+        if k == names.len() { names.push((east, i.env.ask("zonename:$ms")?)) }
         let c = kit.clock(ms + east * 1000)
         let s = time.name3(time.DAYS, c.weekday)
         kit.put(mut s, " ")
@@ -504,7 +494,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
 namespace time.cron_builder
 
 pub fn spec() -> kit.Spec {
-    let s = time.form("s:~schedule~Schedule frequency~minutes=Minutes;hourly=Hourly;daily=Daily;weekly=Weekly;monthly=Monthly^n:~interval~Minute interval~15~For the Minutes frequency: a run every N minutes.^n:~minute~Schedule minute~0^n:~hour~Schedule hour~9^n:~day~Schedule day~1~Weekly: 0 = Sunday to 6 = Saturday. Monthly: day of the month.^s:~zone~Preview timezone~UTC;local=Local timezone~Five-field cron. Configure your scheduler's timezone separately. Minute intervals restart each hour; dates 29–31 skip months without that date.", "", "cron.txt")
+    let s = time.form("s:~schedule~Schedule frequency~minutes=Minutes;hourly=Hourly;daily=Daily;weekly=Weekly;monthly=Monthly^n:~minute~Schedule minute~0^n:~hour~Schedule hour~9^n:~day~Schedule day~1~Weekly: 0 = Sunday to 6 = Saturday. Monthly: day of the month.^n:~interval~Minute interval~15~For the Minutes frequency: a run every N minutes.^s:~zone~Preview timezone~UTC;local=Local timezone~Five-field cron. Configure your scheduler's timezone separately. Minute intervals restart each hour; dates 29–31 skip months without that date.", "", "cron.txt")
     s.fields[0].value = "daily"
     s.actions = []
     s.live = true

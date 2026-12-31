@@ -49,7 +49,7 @@ priv fn quote(mut out: str, part: str) {
 }
 
 /// Reads flags and pattern; a problem is reported in the words of the browser.
-priv fn compile(pattern: str, flags: str, env: kit.Env) -> (Machine, Vec<Name>) fails { kit.Fail } {
+priv fn compile(pattern: str, flags: str, subject: str, env: kit.Env) -> (Machine, Vec<Name>) fails { kit.Fail } {
     let seen: u32 = 0
     for ch in flags.chars() {
         let c: u32 = ch
@@ -63,7 +63,7 @@ priv fn compile(pattern: str, flags: str, env: kit.Env) -> (Machine, Vec<Name>) 
         }
         seen = seen | bit
     }
-    let p = Compiler { src: time.units(pattern), uni: seen & 0xA0 != 0, v: seen & 0x80 != 0, env: env.clone() }
+    let p = Compiler { src: time.units(pattern), uni: seen & 0xA0 != 0, v: seen & 0x80 != 0, env: env.clone(), subject: subject.clone() }
     let place = Place { flags: (if seen & 4 != 0 { FOLD } else { 0 }) + (if seen & 8 != 0 { LINES } else { 0 }) + (if seen & 16 != 0 { DOT_ALL } else { 0 }), left: false }
     try {
         p.scan()?
@@ -167,7 +167,7 @@ priv const MOST: i64 = 100_000
 @inline(never)
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let flags = i.get("flags")
-    let (m, names) = compile(i.get("pattern"), flags, i.env)?
+    let (m, names) = compile(i.get("pattern"), flags, i.get("text"), i.env)?
     let text = time.units(i.get("text"))
     m.text = text.clone()
     let rule = time.units(i.get("replacement"))

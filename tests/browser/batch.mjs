@@ -69,6 +69,10 @@ ok(
 await input.setInputFiles(Array.from({ length: 11 }, (_, i) => ({ name: i + ".txt", mimeType: "text/plain", buffer: Buffer.from("x") })));
 await p.waitForTimeout(200);
 ok("eleven files refused", /at most 10/.test(await p.locator("#toast").textContent()));
+ok("a refusal leaves the results alone", await p.evaluate(() => document.querySelector("#main .result").dataset.stale === undefined));
+await p.keyboard.press("Control+Enter");
+await p.waitForTimeout(200);
+ok("the run shortcut keeps them too", (await p.locator("#main .result .block").count()) === 5);
 await p.locator("form[data-tool] select").selectOption("URL encode");
 await p.waitForTimeout(400);
 ok("new conversion clears results", /Choose or drop/.test(await p.locator("#main .result").innerText()));

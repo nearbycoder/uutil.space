@@ -461,8 +461,20 @@ fn Tree.element(mut t: Tree, i: u32) -> u32 {
     let (first, last) = (t.n[i].first, t.n[i].last)
     if t.verbatim(i) {
         let a = t.n[i].open - if t.takes_parent_start(first) { 1 } else { 0 }
-        let b = if t.n[i].close == 0 { a } else { t.n[i].close + if t.takes_parent_end(last) { t.n[i].name.len() + 2 } else { 0 } }
-        let x = t.lift(a, b)
+        let hug = t.takes_parent_end(last)
+        if t.n[i].close == 0 {
+            // Without an end tag it holds everything down to its last descendant.
+            let b = a
+            let k = last
+            while k != 0 {
+                b = std.num.max(b, t.n[k].b)
+                k = t.n[k].last
+            }
+            let x = t.lift(a, b)
+            let y = if hug { t.d.text("</${t.n[i].name}") } else { format.doc.NIL }
+            return t.d.cat([start, x, y, end])
+        }
+        let x = t.lift(a, t.n[i].close + if hug { t.n[i].name.len() + 2 } else { 0 })
         return t.d.cat([start, x, end])
     }
     if first == 0 {

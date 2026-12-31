@@ -31,5 +31,6 @@
 {"action":1,"values":{"in":"{\"1\":1}"},"error":"'1' is not a valid environment variable name."},
 {"action":1,"values":{"in":"{\"\":1}"},"error":"'' is not a valid environment variable name."},
 {"action":1,"values":{"in":"{\"B\":1,\"A\":2,\"N\":-0,\"M\":1e21}"},"out":["B=\"1\"\nA=\"2\"\nN=\"0\"\nM=\"1e+21\""]},
-{"action":0,"values":{"in":"__proto__=1"},"why":"The original silently dropped a variable named __proto__.","out":["{\n  \"__proto__\": \"1\"\n}"]}
+{"action":0,"values":{"in":"__proto__=1"},"why":"The original silently dropped a variable named __proto__.","out":["{\n  \"__proto__\": \"1\"\n}"]},
+{"action": 1, "values": {"in": "{\"A\":1e999,\"B\":-1e999}"}, "out": ["A=\"Infinity\"\nB=\"-Infinity\""]}
 ]}

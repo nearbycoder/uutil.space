@@ -297,7 +297,16 @@ priv fn group(mut p: Parser, env: kit.Env) -> bool fails { kit.Fail } {
             let _ = group_name(mut p)?
             captures = true
         } else {
-            fail invalid()
+            // `(?i:` and `(?-s:` are valid, so the format check accepts them.
+            let from = p.at
+            while p.at < p.src.len() && next(p) != ':' && p.at < from + 8 {
+                let c = next(p)
+                if c != 'i' && c != 'm' && c != 's' && c != '-' { fail invalid() }
+                for k in from..p.at { if p.src[k] == c { fail invalid() } }
+                p.at += 1
+            }
+            if p.at < from + 1 || (p.at == from + 1 && p.src[from] == '-') || !eat(mut p, ':') { fail invalid() }
+            if !p.dry { fail kit.bad("Inline flags such as (?i:…) are not supported in patterns.") }
         }
     }
     let outer = p.back

@@ -27,5 +27,6 @@
 {"action":1,"values":{"in":"a%20b=c%26d%3De&%F0%9F%98%80=ok"},"out":["{\n  \"a b\": \"c&d=e\",\n  \"😀\": \"ok\"\n}"]},
 {"action":1,"values":{"in":" a=1 "},"out":["{\n  \"a\": \"1\"\n}"]},
 {"action":1,"values":{"in":"a=1#frag&b=2"},"out":["{\n  \"a\": \"1#frag\",\n  \"b\": \"2\"\n}"]},
-{"action":1,"values":{"in":"constructor=1&__proto__=2&toString=3"},"why":"The original mixed in inherited members (it printed [null, \"1\"] and dropped __proto__); names are plain data now.","out":["{\n  \"constructor\": \"1\",\n  \"__proto__\": \"2\",\n  \"toString\": \"3\"\n}"]}
+{"action":1,"values":{"in":"constructor=1&__proto__=2&toString=3"},"why":"The original mixed in inherited members (it printed [null, \"1\"] and dropped __proto__); names are plain data now.","out":["{\n  \"constructor\": \"1\",\n  \"__proto__\": \"2\",\n  \"toString\": \"3\"\n}"]},
+{"action": 0, "values": {"in": "{\"A\":1e999,\"B\":-1e999}"}, "out": ["A=Infinity&B=-Infinity"]}
 ]}

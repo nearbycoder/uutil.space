@@ -77,7 +77,7 @@ pub fn form(fields: str, button: str, filename: str) -> kit.Spec {
         fields: kit.form(fields),
         actions: [kit.Action { label: button.clone() }],
         filename: filename.clone(),
-        limit: if button == "Run tool" { 200_000 } else { 1_000_000 },
+        limit: if button == "Run tool" { 200_000 } else { 10_000_000 },
     }
 }
 

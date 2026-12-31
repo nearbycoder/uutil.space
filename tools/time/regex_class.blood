@@ -14,6 +14,49 @@ pub fn Compiler.class(mut p: Compiler, place: Place) -> Vec<i32> fails { kit.Fai
         return p.member(if negative { others(all) } else { move all }, place)
     }
     let c = p.content(place.flags)?
+    p.members(c, place)?
+}
+
+/// `p{RGI_Emoji}` and the other `v` properties whose members can be several characters long. The page
+/// answers with those that occur in the text, one on each line.
+pub fn Compiler.emoji(mut p: Compiler) -> Option<Content> fails { kit.Fail } {
+    if !p.v || p.look(0) != 'p' || p.look(1) != '{' { return .None }
+    let from = p.at
+    p.at += 2
+    let name = ""
+    while p.look(0) < 128 && p.look(0) != '}' { std.text.push_scalar(mut name, p.take()) }
+    let known = false
+    for k in "Basic_Emoji Emoji_Keycap_Sequence RGI_Emoji_Modifier_Sequence RGI_Emoji_Flag_Sequence RGI_Emoji_Tag_Sequence RGI_Emoji_ZWJ_Sequence RGI_Emoji".split(" ") { if k == name { known = true } }
+    if !known || !p.eat('}') {
+        p.at = from
+        return .None
+    }
+    let need = "seq:"
+    kit.put(mut need, name)
+    kit.put(mut need, "\n")
+    // Letters and spaces are in no sequence; they only keep others apart.
+    let gap = false
+    for ch in p.subject.chars() {
+        let c: u32 = ch
+        if c > 126 || c == '#' || c == '*' || (c >= '0' && c <= '9') { std.text.push_scalar(mut need, c) } else if !gap { kit.put(mut need, " ") }
+        gap = c <= 126 && c != '#' && c != '*' && (c < '0' || c > '9')
+    }
+    let answer = p.env.ask(need)?
+    if answer == "!" { fail time.stop("Invalid property name") }
+    let out = Content { long: true }
+    for line in answer.split("\n") {
+        let text: Vec<u32> = []
+        for ch in line.chars() { let c: u32 = ch; text.push(c) }
+        if text.is_empty() { continue }
+        let one = Content {}
+        if text.len() == 1 { one.set = range(text[0], text[0]) } else { one.texts.push(move text) }
+        p.join(mut out, one)?
+    }
+    .Some(move out)
+}
+
+/// Code for the members of `c`.
+pub fn Compiler.members(mut p: Compiler, c: Content, place: Place) -> Vec<i32> fails { kit.Fail } {
     let set = c.set.clone()
     if c.texts.is_empty() { return p.member(move set, place) }
     // Longer texts first, then the single characters, then the empty text.
@@ -164,6 +207,7 @@ pub fn Compiler.operand(mut p: Compiler, flags: u32, ranges: bool) -> Content fa
     }
     let lo: u32 = 0
     if p.eat('\\') {
+        if p.emoji()? is .Some(c) { return c }
         if p.set_escape(flags, true)? is .Some(set) { return Content { set: p.closed(set.clone(), flags)? } }
         lo = p.char_escape(true)?
     } else { lo = p.plain()? }
