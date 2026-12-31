@@ -8,7 +8,8 @@ priv const OPS: [str; 10] = [
 test "every conversion survives empty and broken files" {
     for op in OPS {
         for text in ["", ",", ",\n1,2", "\n\na,a\n1,2", " ", "\n", "\"", "{", "[", "[[]]", "[null]", "a,b\n1", "%", "=", "- a: [", "\u{0}", "\u{FEFF}", "💡"] {
-            let _ = convert(op, text) catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => "" }
+            let said = convert(op, text) catch { kit.Fail.Msg(m) => m, kit.Fail.Need(_) => "asked the page" }
+            assert said != "asked the page"
         }
     }
 }
