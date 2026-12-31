@@ -1,0 +1,110 @@
+namespace csv.keyed_diff
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("csv-changes.json", [
+        csv.area("input", "Before CSV", "id,name,score\n1,Alex,90\n2,Sam,88\n3,Riley,95"),
+        csv.area("after", "After CSV", "id,name,score\n1,Alex,92\n3,Riley,95\n4,Jo,80"),
+        csv.delimiter(),
+        csv.area("keys", "Key columns (one per line)", "id"),
+    ])
+}
+
+/// Numbers every row by its key.
+priv fn index(t: csv.Table, at: Vec<u64>) -> Map<str, u64> fails { kit.Fail } {
+    let m: Map<str, u64> = Map.new()
+    for row in t.rows {
+        let key = csv.key_of(row, at)
+        if !csv.id(mut m, key).1 { fail .Msg("Duplicate key $key; keys must uniquely identify rows.") }
+    }
+    m
+}
+
+/// The columns of `a` that `b` lacks.
+priv fn only(a: csv.Table, b: csv.Table) -> Vec<str> { [h.clone() for h in a.head if !b.head.contains(h)] }
+
+/// Lists whole rows of `t` whose key `other` lacks.
+priv fn missing(mut j: csv.Js, name: str, t: csv.Table, keys: Map<str, u64>, other: Map<str, u64>) {
+    let order = csv.js_order(t.head)
+    j.key(name)
+    j.open("[")
+    let r: u64 = 0
+    for key in keys.keys_view() {
+        if !other.contains(key) && j.out.len() < csv.FULL {
+            j.item()
+            j.record(t.head, order, t.rows[r])
+        }
+        r += 1
+    }
+    j.close("]")
+}
+
+priv fn side(mut j: csv.Js, name: str, t: csv.Table, row: u64, c: u64) {
+    j.key(name)
+    if c < t.head.len() { j.str(t.rows[row][c]) } else { kit.put(mut j.out, "null") }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let before = csv.table(i, "input")?
+    let after = csv.table(i, "after")?
+    let problem = "Use unique key column names present in both files."
+    let names = csv.names(i.get("keys"))
+    if names.is_empty() { fail .Msg(move problem) }
+    let ak = csv.cols(before.head, names, problem)?
+    let bk = csv.cols(after.head, names, problem)?
+    let a = index(before, ak)?
+    let b = index(after, bk)?
+    let fresh = only(after, before)
+    let columns = before.head.clone()
+    for h in fresh { columns.push(h.clone()) }
+    // `changed` prints last but `unchangedRows` needs its count first, so it is written apart.
+    let same: u64 = 0
+    let ch = csv.js()
+    ch.open("{")
+    ch.key("changed")
+    ch.open("[")
+    let r: u64 = 0
+    for key in a.keys_view() {
+        let row = r
+        r += 1
+        let .Some(next) = b.lookup(key) else { continue }
+        let differ: Vec<(u64, u64)> = []
+        for n in 0..columns.len() {
+            let y = csv.col(after.head, columns[n])
+            let x = std.num.min(n, before.head.len())
+            let equal = x < before.head.len() && y < after.head.len() && before.rows[row][x] == after.rows[next][y]
+            if !equal { differ.push((n, y)) }
+        }
+        if differ.is_empty() { same += 1; continue }
+        if ch.out.len() > csv.FULL { continue }
+        ch.item()
+        ch.open("{")
+        ch.list("key", [before.rows[row][c].clone() for c in ak])
+        ch.key("changes")
+        ch.open("[")
+        for d in differ {
+            ch.item()
+            ch.open("{")
+            ch.key("column")
+            ch.str(columns[d.0])
+            side(mut ch, "before", before, row, d.0)
+            side(mut ch, "after", after, next, d.1)
+            ch.close("}")
+        }
+        ch.close("]")
+        ch.close("}")
+    }
+    ch.close("]")
+    ch.close("}")
+    let j = csv.js()
+    j.open("{")
+    j.list("addedColumns", fresh)
+    j.list("removedColumns", only(before, after))
+    j.count("unchangedRows", same)
+    missing(mut j, "added", after, b, a)
+    missing(mut j, "removed", before, a, b)
+    kit.put(mut j.out, ",")
+    kit.put(mut j.out, ch.out[1..ch.out.len()])
+    csv.done(j.out.clone())?
+}

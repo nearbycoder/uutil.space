@@ -1,0 +1,75 @@
+/// Inputs that would build enormous results: each must stop at its limit quickly.
+namespace csv
+
+priv fn outcome(id: str, values: [(str, str)]) -> str {
+    let i = kit.Input { id: id.clone() }
+    let s = spec(id) ?? kit.Spec { fields: [] }
+    for f in s.fields {
+        let v = f.value.clone()
+        for p in values { if p.0 == f.key { v = p.1.clone() } }
+        i.values.push((f.key.clone(), move v))
+    }
+    match run(i) {
+        .Ok(out) => {
+            for b in out.blocks { if b is .Text { text, .. } { return text.clone() } }
+            ""
+        },
+        .Err(e) => match e { .Msg(m) => m.clone(), .Need(n) => "need $n" },
+    }
+}
+
+priv const TOO_LONG: str = "Result exceeds 2 MB. Reduce the input or output size."
+
+test "a join of huge cells stops at the result limit" {
+    let row = std.text.repeat("1,${std.text.repeat("x", 1000)}\n", 90)
+    let left = "id,a\n$row"
+    let right = "id,b\n${std.text.repeat("1,y\n", 110)}"
+    assert outcome("csv-table-join", [("input", left), ("right", right)]) == TOO_LONG
+}
+
+test "a diff of many rows under a huge heading stops at the result limit" {
+    let h = std.text.repeat("h", 90_000)
+    let rows = ""
+    for n in 0..5000 { rows.push("$n,\n") }
+    assert outcome("csv-keyed-diff", [("input", "id\nx"), ("after", "id,$h\n$rows")]) == TOO_LONG
+}
+
+test "transform steps cannot grow without bound" {
+    let rows = std.text.repeat("aaaaaaaaa,\n", 5000)
+    let grow = "[{\"operation\":\"replace\",\"find\":\"a\",\"replacement\":\"${std.text.repeat("a", 1000)}\"}]"
+    assert outcome("csv-cell-transform", [("input", "n,m\n$rows"), ("columns", "[\"n\"]"), ("steps", grow)]) == "Transformed cells exceed 1,000,000 characters."
+}
+
+test "converters stop at 64 MB" {
+    let h = std.text.repeat("h", 300_000)
+    let csv_text = "$h,b\n${std.text.repeat("1,2\n", 170_000)}"
+    assert outcome("csv-to-json", [("in", csv_text)]).starts_with("The JSON would exceed 64 MB.")
+    let keys = "\"k\":1"
+    for n in 0..40_000 { keys.push(",\"k$n\":1") }
+    let json = "[{$keys}${std.text.repeat(",{\"k\":1}", 50_000)}]"
+    assert outcome("json-to-csv", [("in", json)]).starts_with("The CSV would exceed 64 MB.")
+}
+
+test "wide tables with number headings stay fast" {
+    let head = ""
+    let cells = ""
+    for n in 0..70_000 { head.push("${70_000 - n},"); cells.push("1,") }
+    let out = outcome("csv-to-json", [("in", "${head}x\n${cells}1")])
+    assert out.starts_with("[\n  {\n    \"1\": \"1\",\n    \"2\": \"1\",")
+    let json = "{\"0\":1"
+    for n in 1..70_000 { json.push(",\"$n\":1") }
+    assert outcome("json-to-csv", [("in", "$json}")]).starts_with("0,1,2,3,")
+}
+
+test "the sampler's two partitions are complementary and shuffles keep every row" {
+    let input = "n"
+    for n in 0..200 { input.push("\n$n") }
+    for seed in ["a", "b", "😀", "0"] {
+        let seen: Set<str> = Set.new()
+        for part in ["Sample", "Remaining rows"] {
+            let out = outcome("csv-seeded-sampler", [("input", input.clone()), ("count", "77"), ("seed", seed.clone()), ("partition", part.clone()), ("order", "Shuffled order")])
+            for l in out.split("\n") { if l != "n" { assert seen.insert(l.clone()) } }
+        }
+        assert seen.len() == 200
+    }
+}

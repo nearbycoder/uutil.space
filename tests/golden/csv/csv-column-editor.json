@@ -1,0 +1,21 @@
+{"id":"csv-column-editor","cases":[
+{"action":0,"values":{},"out":["name,points\nAlex,92\nSam,88\nRiley,\nAlex,92"]},
+{"action":0,"values":{"columns":"score\nname"},"out":["points,name\n92,Alex\n88,Sam\n,Riley\n92,Alex"]},
+{"action":0,"values":{"columns":"score\r\nname\r\n"},"out":["points,name\n92,Alex\n88,Sam\n,Riley\n92,Alex"]},
+{"action":0,"values":{"mode":"Remove","columns":"team"},"out":["name,points\nAlex,92\nSam,88\nRiley,\nAlex,92"]},
+{"action":0,"values":{"mode":"Remove","columns":"name\nteam\nscore","rename":"{}"},"error":"Keep at least one column."},
+{"action":0,"values":{"columns":"missing"},"error":"Choose unique column names that exist in the CSV header."},
+{"action":0,"values":{"columns":"name\nname"},"error":"Choose unique column names that exist in the CSV header."},
+{"action":0,"values":{"rename":"{\"score\":\"name\"}"},"error":"Renamed headers must remain unique."},
+{"action":0,"values":{"rename":"{\"score\":\"team\"}"},"out":["name,team\nAlex,92\nSam,88\nRiley,\nAlex,92"]},
+{"action":0,"values":{"rename":"{\"nope\":\"x\"}"},"error":"Rename map must use existing column names and non-empty string values."},
+{"action":0,"values":{"rename":"{\"score\":\" \"}"},"error":"Rename map must use existing column names and non-empty string values."},
+{"action":0,"values":{"rename":"{\"score\":5}"},"error":"Rename map must use existing column names and non-empty string values."},
+{"action":0,"values":{"rename":"[]"},"error":"Rename map must use existing column names and non-empty string values."},
+{"action":0,"values":{"rename":"{bad"},"error":true},
+{"action":0,"values":{"input":"name,score\n=1+1,2\n-5,@x\n+1,\"\ttab\""},"out":["name,points\n\"'=1+1\",2\n\"'-5\",\"'@x\"\n\"'+1\",\"'\ttab\""]},
+{"action":0,"values":{"input":"name,score\n=1+1,2\n-5,@x","formulas":"Preserve"},"out":["name,points\n=1+1,2\n-5,@x"]},
+{"action":0,"values":{"input":"name,score\n\"=a\nb\",\"=x\"\"y\"\n\" lead\",\"trail \"\n\"a,b\",\"\u2028\"","rename":"{\"name\":\"=name\"}"},"out":["\"'=name\",score\n\"=a\nb\",\"'=x\"\"y\"\n\" lead\",\"trail \"\n\"a,b\",\u2028"]},
+{"action":0,"values":{"input":"name;score\n\"é;漢\";😀e\u0301","delimiter":"Semicolon","columns":"score","rename":"{\"score\":\"ß😀\"}"},"out":["ß😀\n😀e\u0301"]},
+{"action":0,"values":{"input":"\ufeffname,score\r\n\"\ufeffx\",\"\r\"\r\n"},"out":["name,points\n\"\ufeffx\",\"'\r\""]}
+]}

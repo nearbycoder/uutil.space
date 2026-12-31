@@ -6,6 +6,10 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/csv",
         "wasm/core",
+        "wasm/csv",
+        "wasm/csv_convert",
+        "wasm/csv_rules",
     ]
 }

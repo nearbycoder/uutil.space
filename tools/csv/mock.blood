@@ -1,0 +1,113 @@
+namespace csv.mock
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            csv.field("count", "Record count", "10", .Number),
+            csv.field("seed", "Random seed", "42", .Number),
+            kit.Field {
+                key: "fields", label: "Mock fields (name:type)", title: "Fields, one name:type per line", placeholder: "Mock fields (name:type)",
+                value: "id:id\nname:name\nemail:email\nactive:boolean", kind: .Area { rows: 6 },
+                help: "Types: id, name, email, integer, boolean, date, company. Emails use example.com. Same seed and schema produce the same records.",
+            },
+            kit.Field { key: "format", label: "Output format", value: "json", kind: .Select([("json", "JSON"), ("csv", "CSV")]), setting: true },
+        ],
+        actions: [kit.Action { label: "Generate records" }],
+        filename: "mock-data.txt",
+    }
+}
+
+/// The original's generator, scaled to `0..n`.
+priv fn random(mut state: u64, n: u64) -> u64 {
+    state = (state * 1664525 + 1013904223) % 4294967296
+    (state * n) >> 32
+}
+
+priv fn word(list: str, n: u64) -> str { csv.split(list, " ")[n].clone() }
+
+priv fn whole(text: str, problem: str) -> f64 fails { kit.Fail } {
+    let x = if text.trim().is_empty() { 0.0 } else { kit.to_num(text) ?? 0.5 }
+    if !kit.is_whole(x) { fail .Msg(problem.clone()) }
+    x
+}
+
+priv fn is_name(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_alpha(c) || c == '_' || (i > 0 && std.text.is_ascii_digit(c))) { return false }
+    }
+    !s.is_empty()
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let names: Vec<str> = []
+    let types: Vec<str> = []
+    for line in csv.split(csv.trim(i.get("fields")), "\n") {
+        let parts = csv.split(csv.trim(line), ":")
+        if parts.len() < 2 || parts[1].is_empty() || (parts.len() > 2 && !parts[2].is_empty()) {
+            fail .Msg("Use name:type on each line.")
+        }
+        names.push(csv.trim(parts[0]))
+        types.push(csv.trim(parts[1]))
+    }
+    let bounds = "Choose between 1 and 1,000 records."
+    let n = whole(i.get("count"), bounds)?
+    if n < 1.0 || n > 1000.0 { fail .Msg(move bounds) }
+    let seed = whole(i.get("seed"), "Seed must be an integer.")?
+    let ok = names.len() <= 20
+    for name in names { if !is_name(name) { ok = false } }
+    if !ok { fail .Msg("Use 1–20 fields with identifier names.") }
+    if !csv.unique(names) { fail .Msg("Field names must be unique.") }
+    // Positions below 3 print without quotes.
+    let known = csv.split("id integer boolean name email date company", " ")
+    let kinds: Vec<u64> = []
+    for t in types {
+        let kind = csv.col(known, t)
+        if kind == known.len() { fail .Msg("Unknown field type: $t") }
+        kinds.push(kind)
+    }
+    let state = (seed - (seed / 4294967296.0).floor() * 4294967296.0).to_u64()
+    let as_csv = i.get("format") == "csv"
+    let w = csv.crlf_sheet()
+    let j = csv.js()
+    w.row(names)
+    j.open("[")
+    for r in 1..=n.to_u64() {
+        let first = word("Alex Sam Jordan Morgan Taylor Casey Avery Riley", random(mut state, 8))
+        let last = word("Chen Patel Rivera Kim Wilson Singh Garcia Martin", random(mut state, 8))
+        j.item()
+        j.open("{")
+        for f in 0..names.len() {
+            let t = kinds[f]
+            let v = ""
+            if t == 0 { std.text.push_u64(mut v, r) }
+            if t == 1 { std.text.push_u64(mut v, random(mut state, 1000)) }
+            if t == 2 {
+                let _ = random(mut state, 1)
+                v = if state > 2147483648 { "true" } else { "false" }
+            }
+            if t == 3 { v = "$first $last" }
+            if t == 4 { v = "${csv.recase(first, 'A')}.${csv.recase(last, 'A')}.$r@example.com" }
+            if t == 5 { v = day(random(mut state, 365)) }
+            if t == 6 {
+                let place = random(mut state, 4)
+                v = "${word("North Pine Cedar Maple", place)} ${word("Labs Studio Systems Works", random(mut state, 4))}"
+            }
+            w.cell(v)
+            j.key(names[f])
+            if t < 3 { kit.put(mut j.out, v) } else { j.str(v) }
+        }
+        w.end()
+        j.close("}")
+    }
+    j.close("]")
+    kit.text(if as_csv { w.text() } else { j.out.clone() })
+}
+
+/// Midnight UTC of a day of 2025.
+priv fn day(n: u64) -> str {
+    let (year, month, d) = kit.date_of(20089 + n.to_i64())
+    "$year-${kit.pad(month, 2)}-${kit.pad(d, 2)}T00:00:00.000Z"
+}

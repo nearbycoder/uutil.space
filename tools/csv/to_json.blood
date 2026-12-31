@@ -1,0 +1,83 @@
+namespace csv.to_json
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [kit.Field { key: "in", label: "col1,col2", title: "CSV", placeholder: "col1,col2", value: "name,score\nAda,98\nLinus,95" }],
+        actions: [kit.Action { label: "Convert" }],
+        filename: "output.json",
+    }
+}
+
+/// The delimiter whose first ten records are the most even, or 0.
+priv fn guess(s: str, eol: str) -> u8 fails { kit.Fail } {
+    let best: u8 = 0
+    let best_delta: u64 = 0
+    let best_mean = 0.0
+    for d in b",\t|;\x1e\x1f" {
+        let delta: u64 = 0
+        let cells: u64 = 0
+        let count: u64 = 0
+        let prev: u64 = 0
+        for row in csv.records(s, d, eol, 10, false)? {
+            if csv.is_gap(row) { continue }
+            let n = row.len()
+            if count > 0 { delta += if n > prev { n - prev } else { prev - n } }
+            prev = n
+            cells += n
+            count += 1
+        }
+        if count == 0 { continue }
+        let mean = cells.to_f64() / count.to_f64()
+        if mean > 1.99 && (best == 0 || delta < best_delta || (delta == best_delta && mean > best_mean)) {
+            best = d
+            best_delta = delta
+            best_mean = mean
+        }
+    }
+    best
+}
+
+/// Papa Parse's names for repeated headings: `a`, `a_1`, `a_2`.
+priv fn rename(mut head: Vec<str>) {
+    head[0] = csv.strip_bom(head[0])
+    let used: Map<str, u64> = Map.new()
+    for h in head { let _ = csv.id(mut used, h) }
+    let count: Map<str, u64> = Map.new()
+    for i in 0..head.len() {
+        let name = csv.strip_bom(head[i])
+        let n = count.lookup(name) ?? 0
+        count.insert(name.clone(), n + 1)
+        if n == 0 { head[i] = move name; continue }
+        while !csv.id(mut used, "${name}_$n").1 { n += 1 }
+        head[i] = "${name}_$n"
+    }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = csv.strip_bom(i.get("in"))
+    let eol = csv.line_break(s)
+    let found = guess(s, eol)?
+    let rows = csv.records(s, if found == 0 { ',' } else { found }, eol, std.u64.MAX, true)?
+    if found == 0 { fail .Msg("Unable to auto-detect delimiting character; defaulted to ','") }
+    rename(mut rows[0])
+    rows.retain { r => !csv.is_gap(r) }
+    let j = csv.js()
+    j.open("[")
+    let order = csv.js_order(rows[0])
+    let want = rows[0].len()
+    for r in 1..rows.len() {
+        let n = rows[r].len()
+        if n != want {
+            fail .Msg("Too ${if n > want { "many" } else { "few" }} fields: expected $want fields but parsed $n")
+        }
+    }
+    for r in 1..rows.len() {
+        j.item()
+        j.record(rows[0], order, rows[r])
+        if j.out.len() > csv.HUGE { fail .Msg("The JSON would exceed 64 MB. Convert fewer rows or shorten the headings.") }
+    }
+    j.close("]")
+    kit.text(j.out.clone())
+}

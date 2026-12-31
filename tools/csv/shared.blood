@@ -1,0 +1,276 @@
+/// Lookups, sorting, text facts from the page and form pieces shared by the table tools.
+namespace csv
+
+// ── Columns and keys ───────────────────────────────────────────────────────
+
+/// A dense number for each distinct key, and whether it was new.
+@inline(never)
+pub fn id(mut m: Map<str, u64>, key: str) -> (u64, bool) {
+    if m.lookup(key) is .Some(i) { return (i, false) }
+    let n = m.len()
+    m.insert(key.clone(), n)
+    (n, true)
+}
+
+pub fn unique(xs: Vec<str>) -> bool {
+    let m: Map<str, u64> = Map.new()
+    for x in xs { if !id(mut m, x).1 { return false } }
+    true
+}
+
+/// Position of `name`, or `head.len()`.
+@inline(never)
+pub fn col(head: Vec<str>, name: str) -> u64 {
+    for i in 0..head.len() { if head[i] == name { return i } }
+    head.len()
+}
+
+/// Positions of `names`, which must be distinct and present.
+@inline(never)
+pub fn cols(head: Vec<str>, names: Vec<str>, problem: str) -> Vec<u64> fails { kit.Fail } {
+    let out: Vec<u64> = []
+    for name in names {
+        let c = col(head, name)
+        if c == head.len() || out.contains(c) { fail .Msg(problem.clone()) }
+        out.push(c)
+    }
+    out
+}
+
+/// `text.split(/\r?\n/).filter(Boolean)`.
+pub fn names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..=text.len() {
+        if i < text.len() && text.byte(i) != '\n' { continue }
+        let end = i
+        if i < text.len() && i > from && text.byte(i - 1) == '\r' { end -= 1 }
+        if end > from { out.push(text[from..end].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+/// A JSON array of strings; anything else fails with `problem`.
+pub fn json_names(text: str, problem: str) -> Vec<str> fails { kit.Fail } {
+    let out: Vec<str> = []
+    let .Arr(xs) = kit.strict_json(text)? else { fail .Msg(problem.clone()) }
+    for x in xs {
+        let .Str(s) = x else { fail .Msg(problem.clone()) }
+        out.push(s.clone())
+    }
+    out
+}
+
+/// The 1–20 entries of a JSON array.
+pub fn json_steps(text: str, problem: str) -> Vec<kit.Json> fails { kit.Fail } {
+    let .Arr(xs) = kit.strict_json(text)? else { fail .Msg(problem.clone()) }
+    if xs.is_empty() || xs.len() > 20 { fail .Msg(problem.clone()) }
+    xs.clone()
+}
+
+/// The string member `key` of an object.
+@inline(never)
+pub fn text_of(v: kit.Json, key: str) -> Option<str> {
+    let .Obj(o) = v else { return .None }
+    let .Some(i) = o.find(key) else { return .None }
+    let .Str(s) = o.items[i].1 else { return .None }
+    .Some(s.clone())
+}
+
+/// `JSON.stringify` of the row's cells in columns `at`.
+@inline(never)
+pub fn key_of(row: Vec<str>, at: Vec<u64>) -> str {
+    let out = "["
+    for i in 0..at.len() {
+        if i > 0 { kit.put(mut out, ",") }
+        kit.push_json_str(mut out, row[at[i]])
+    }
+    kit.put(mut out, "]")
+    out
+}
+
+pub fn count_to(n: u64) -> Vec<u64> { [i for i in 0..n] }
+
+// ── Order ──────────────────────────────────────────────────────────────────
+
+/// Whether JavaScript's `a < b` holds: UTF-16 order, in which U+E000–U+FFFF follow the pairs.
+@inline(never)
+pub fn js_less(a: str, b: str) -> bool {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y {
+            if x == 0xEE || x == 0xEF { x += 16 }
+            if y == 0xEE || y == 0xEF { y += 16 }
+            return x < y
+        }
+        i += 1
+    }
+    a.len() < b.len()
+}
+
+/// The stable order of `0..n` under `less`.
+@inline(never)
+pub fn order(n: u64, less: (u64, u64) -> bool) -> Vec<u64> {
+    let a = count_to(n)
+    let b = count_to(n)
+    let width: u64 = 1
+    while width < n {
+        let i: u64 = 0
+        while i < n {
+            let mid = std.num.min(i + width, n)
+            let end = std.num.min(mid + width, n)
+            let l = i
+            let r = mid
+            for k in i..end {
+                if l < mid && (r >= end || !less(a[r], a[l])) { b[k] = a[l]; l += 1 } else { b[k] = a[r]; r += 1 }
+            }
+            i = end
+        }
+        std.mem.swap(mut a, mut b)
+        width *= 2
+    }
+    a
+}
+
+/// Columns in the order `JSON.stringify` prints an object with these keys: integer-like keys first.
+/// A repeated key keeps its first place and its last value.
+pub fn js_order(head: Vec<str>) -> Vec<u64> {
+    let m: Map<str, u64> = Map.new()
+    let last: Vec<u64> = []
+    for i in 0..head.len() {
+        let (k, fresh) = id(mut m, head[i])
+        if fresh { last.push(i) } else { last[k] = i }
+    }
+    let rank = [kit.array_index(head[c]) ?? std.u64.MAX for c in last]
+    [last[k] for k in order(last.len(), { a, b => rank[a] < rank[b] })]
+}
+
+// ── Numbers ────────────────────────────────────────────────────────────────
+
+/// A finite decimal such as `-1.5e3`, without surrounding space.
+@inline(never)
+pub fn decimal(s: str) -> Option<f64> {
+    if s.is_empty() || s.byte(0) <= ' ' || s.byte(s.len() - 1) <= ' ' { return .None }
+    let .Some(x) = kit.to_num(s) else { return .None }
+    if x.abs() > 1.7976931348623157e308 { .None } else { .Some(x) }
+}
+
+pub fn is_safe(x: f64) -> bool { !kit.is_whole(x) || x.abs() <= kit.MAX_SAFE }
+
+/// Running totals of one group of numbers.
+@derive(Copy)
+pub struct Tally {
+    pub rows: u64 = 0
+    pub n: u64 = 0
+    pub sum: f64 = 0.0
+    pub min: f64 = 0.0
+    pub max: f64 = 0.0
+}
+
+pub fn Tally.add(mut t: Tally, x: f64) {
+    if t.n == 0 || x < t.min { t.min = x }
+    if t.n == 0 || x > t.max { t.max = x }
+    t.sum = t.sum + x
+    t.n += 1
+}
+
+/// The aggregate named by a form's option.
+pub fn Tally.get(t: Tally, what: str) -> f64 {
+    if what == "Count" { t.rows.to_f64() }
+    else if what == "Average" { t.sum / t.n.to_f64() }
+    else if what == "Minimum" { t.min }
+    else if what == "Maximum" { t.max }
+    else { t.sum }
+}
+
+// ── Text facts from the page ───────────────────────────────────────────────
+
+/// Asks the page and checks that it answered with `n` JSON values.
+@inline(never)
+pub fn ask_list(e: kit.Env, need: str, n: u64) -> Vec<kit.Json> fails { kit.Fail } {
+    let answer = kit.parse_json(e.ask(need)?)?
+    if answer is .Arr(xs) && xs.len() == n { return xs.clone() }
+    fail .Msg("Unable to process this input.")
+}
+
+/// Replaces every text by `text[method]()`, where `method` is `toLowerCase`, `toUpperCase` or
+/// `normalize`. ASCII is done here; the rest is asked for once as `text:METHOD:[…]`, because the
+/// browser already carries the Unicode tables.
+@inline(never)
+pub fn each(e: kit.Env, method: str, mut xs: Vec<str>) fails { kit.Fail } {
+    let need = "text:$method:["
+    let asked: Vec<u64> = []
+    // Text below U+0300 is always in normal form C.
+    let limit: u8 = if method == "normalize" { 0xCC } else { 0x80 }
+    for i in 0..xs.len() {
+        let plain = true
+        for k in 0..xs[i].len() { if xs[i].byte(k) >= limit { plain = false } }
+        if plain {
+            if method == "toLowerCase" { xs[i] = recase(xs[i], 'A') }
+            if method == "toUpperCase" { xs[i] = recase(xs[i], 'a') }
+            continue
+        }
+        if !asked.is_empty() { kit.put(mut need, ",") }
+        kit.push_json_str(mut need, xs[i])
+        asked.push(i)
+    }
+    if asked.is_empty() { return }
+    kit.put(mut need, "]")
+    let got = ask_list(e, need, asked.len())?
+    for n in 0..asked.len() { if got[n] is .Str(s) { xs[asked[n]] = s.clone() } }
+}
+
+/// The cells of columns `at`, row by row.
+@inline(never)
+pub fn cells(rows: Vec<Vec<str>>, at: Vec<u64>, trimmed: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { for c in at { out.push(if trimmed { trim(row[c]) } else { row[c].clone() }) } }
+    out
+}
+
+// ── Forms ──────────────────────────────────────────────────────────────────
+
+@inline(never)
+pub fn field(key: str, label: str, value: str, move kind: kit.Kind) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: value.clone(), setting: !(kind is .Area(_)), kind: move kind, optional: false }
+}
+
+pub fn area(key: str, label: str, value: str) -> kit.Field { field(key, label, value, .Area { rows: 7 }) }
+
+pub fn line(key: str, label: str, value: str) -> kit.Field { field(key, label, value, .Line) }
+
+/// A closed list written as `"One|Two"`; the first option is the default.
+@inline(never)
+pub fn pick(key: str, label: str, options: str) -> kit.Field {
+    let list = split(options, "|")
+    field(key, label, list[0], kit.choices(list))
+}
+
+/// Another default.
+@inline(never)
+pub fn preset(move f: kit.Field, value: str) -> kit.Field { f.value = value.clone(); f }
+
+pub fn optional(move f: kit.Field) -> kit.Field { f.optional = true; f }
+
+@inline(never)
+pub fn help(move f: kit.Field, text: str) -> kit.Field { f.help = text.clone(); f }
+
+@inline(never)
+pub fn data() -> kit.Field { area("input", "CSV data", "name,team,score\nAlex,Design,92\nSam,Engineering,88\nRiley,Design,\nAlex,Design,92") }
+
+@inline(never)
+pub fn delimiter() -> kit.Field { pick("delimiter", "Delimiter", "Comma|Semicolon|Tab") }
+
+@inline(never)
+pub fn formulas() -> kit.Field {
+    help(pick("formulas", "Spreadsheet formula safety", "Protect|Preserve"),
+        "Protect prefixes formula-like cells with an apostrophe. Preserve keeps exact values; do not open untrusted output in a spreadsheet.")
+}
+
+@inline(never)
+pub fn form(filename: str, move fields: Vec<kit.Field>) -> kit.Spec {
+    kit.Spec { fields: move fields, actions: [kit.Action { label: "Run tool" }], filename: filename.clone(), limit: 200_000 }
+}

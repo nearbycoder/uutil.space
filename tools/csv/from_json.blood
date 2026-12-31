@@ -1,0 +1,104 @@
+namespace csv.from_json
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [kit.Field { key: "in", label: "[{...}]", title: "JSON", placeholder: "[{...}]", value: "[{\"name\":\"Ada\",\"score\":98},{\"name\":\"Linus\",\"score\":95}]" }],
+        actions: [kit.Action { label: "Convert" }],
+        filename: "output.csv",
+    }
+}
+
+/// `String(value)`, with `null` empty as in an array's text.
+priv fn push(mut out: str, v: kit.Json) {
+    match v {
+        .Null => {},
+        .Bool(b) => kit.put(mut out, if b { "true" } else { "false" }),
+        .Num(x) => kit.push_num(mut out, x),
+        .Str(s) => kit.put(mut out, s),
+        .Obj(_) => kit.put(mut out, "[object Object]"),
+        .Arr(xs) => {
+            for n in 0..xs.len() {
+                if n > 0 { kit.put(mut out, ",") }
+                push(mut out, xs[n])
+            }
+        },
+    }
+}
+
+priv fn cell(mut w: csv.Sheet, v: kit.Json) {
+    if v is .Str(s) { w.cell(s); return }
+    let s = ""
+    push(mut s, v)
+    w.cell(s)
+}
+
+/// One row of a sheet whose columns are the keys of the first record.
+priv fn keyed(mut w: csv.Sheet, first: kit.JsonObj, row: kit.Json) fails { kit.Fail } {
+    match row {
+        .Null => fail .Msg("Record is null. Use objects or arrays."),
+        .Obj(o) => {
+            if o.items.is_empty() { return }
+            for f in first.items {
+                if w.out.len() > w.full { return }
+                if o.find(f.0) is .Some(at) { cell(mut w, o.items[at].1) } else { w.cell("") }
+            }
+        },
+        .Arr(xs) => {
+            if xs.is_empty() { return }
+            for f in first.items {
+                let at = kit.array_index(f.0) ?? std.u64.MAX
+                if f.0 == "length" { w.cell("${xs.len()}") }
+                else if at < xs.len() { cell(mut w, xs[at]) }
+                else { w.cell("") }
+            }
+        },
+        .Str(s) => {
+            if s.is_empty() { return }
+            for f in first.items {
+                let at = kit.array_index(f.0) ?? std.u64.MAX
+                if f.0 == "length" { w.cell("${kit.js_len(s)}") }
+                else if at < s.len() { w.cell(s[kit.js_offset(s, at)..kit.js_offset(s, at + 1)]) }
+                else { w.cell("") }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// One row without headings: arrays and texts by position, anything else empty.
+priv fn plain(mut w: csv.Sheet, row: kit.Json) fails { kit.Fail } {
+    match row {
+        .Null => fail .Msg("Record is null. Use objects or arrays."),
+        .Arr(xs) => { for x in xs { cell(mut w, x) } },
+        .Str(s) => {
+            let i: u64 = 0
+            while i < s.len() {
+                let end = i + std.text.scalar_len(s.byte(i))
+                w.cell(s[i..end])
+                i = end
+            }
+        },
+        _ => {},
+    }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let v = kit.parse_json(i.get("in"))?
+    let rows: Vec<kit.Json> = if v is .Arr(xs) { xs.clone() } else { [v.clone()] }
+    if rows.is_empty() { return kit.text("") }
+    let w = csv.crlf_sheet()
+    let first = if rows[0] is .Obj(o) { o.clone() } else { kit.JsonObj.new() }
+    if !(rows[0] is .Obj(_)) && !(rows[0] is .Arr(_)) { fail .Msg("Unable to serialize unrecognized input. Use an object or an array of objects or arrays.") }
+    if !first.items.is_empty() {
+        for f in first.items { w.cell(f.0) }
+        w.end()
+    }
+    for row in rows {
+        if first.items.is_empty() { plain(mut w, row)? } else { keyed(mut w, first, row)? }
+        w.end()
+        if w.out.len() > w.full { fail .Msg("The CSV would exceed 64 MB. Convert fewer records or keys.") }
+    }
+    kit.text(w.text())
+}

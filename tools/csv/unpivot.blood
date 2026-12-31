@@ -1,0 +1,48 @@
+namespace csv.unpivot
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("unpivoted.csv", [
+        csv.area("input", "Wide CSV", "name,jan,feb\nAlex,10,12\nSam,7,9"),
+        csv.area("ids", "Identifier columns (JSON array)", "[\"name\"]"),
+        csv.line("variable", "Variable column name", "month"),
+        csv.line("value", "Value column name", "amount"),
+        csv.pick("blank", "Empty measurement cells", "Keep|Skip"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let problem = "Identifiers must be a JSON array of unique existing column names."
+    let head = csv.json_names(i.get("ids"), problem)?
+    let keys = csv.cols(t.head, head, problem)?
+    head.push(i.get("variable"))
+    head.push(i.get("value"))
+    if csv.any_blank(head) || !csv.unique(head) { fail .Msg("Output column names must be non-empty and unique.") }
+    if keys.len() == t.head.len() { fail .Msg("Leave at least one measurement column.") }
+    let skip = i.get("blank") == "Skip"
+    let w = csv.sheet(i)
+    w.row(head)
+    let rows: u64 = 0
+    let size: u64 = 0
+    for row in t.rows {
+        let fixed: u64 = 0
+        for k in keys { fixed += kit.js_len(row[k]) }
+        for c in 0..t.head.len() {
+            if keys.contains(c) || (skip && row[c].is_empty()) { continue }
+            if rows == 10_000 { fail .Msg("Unpivot exceeds 10,000 output rows.") }
+            rows += 1
+            size += fixed + kit.js_len(t.head[c]) + kit.js_len(row[c])
+            if size > 1_000_000 { fail .Msg("Unpivoted cell text exceeds 1 MB.") }
+            for k in keys { w.cell(row[k]) }
+            w.cell(t.head[c])
+            w.cell(row[c])
+            w.end()
+        }
+    }
+    csv.recheck(i, head)?
+    w.done()?
+}

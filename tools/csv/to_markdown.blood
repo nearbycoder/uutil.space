@@ -1,0 +1,54 @@
+namespace csv.to_markdown
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("table.md", [
+        csv.data(),
+        csv.delimiter(),
+        csv.pick("alignment", "Column alignment", "Left|Center|Right"),
+        csv.line("limit", "Maximum data rows", "50"),
+    ])
+}
+
+priv fn is_mark(c: u8) -> bool {
+    for m in b"\\`*_{}[]()#+.!|~-" { if m == c { return true } }
+    false
+}
+
+priv fn row(mut out: str, cells: Vec<str>) {
+    kit.put(mut out, "\n| ")
+    for n in 0..cells.len() {
+        if n > 0 { kit.put(mut out, " | ") }
+        let s = cells[n]
+        for i in 0..s.len() {
+            let c = s.byte(i)
+            if c == '&' { kit.put(mut out, "&amp;"); continue }
+            if c == '<' { kit.put(mut out, "&lt;"); continue }
+            if c == '>' { kit.put(mut out, "&gt;"); continue }
+            if c == '\n' { kit.put(mut out, "<br>"); continue }
+            if c == '\r' && i + 1 < s.len() && s.byte(i + 1) == '\n' { continue }
+            if c < 128 {
+                if is_mark(c) { kit.put(mut out, "\\") }
+                out.push_byte(c)
+            } else if c >= 0xC0 {
+                kit.put(mut out, s[i..i + std.text.scalar_len(c)])
+            }
+        }
+    }
+    kit.put(mut out, " |")
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let limit = kit.integer(i.get("limit"), 1, 5000)?.to_u64()
+    let align = i.get("alignment")
+    let mark = if align == "Center" { ":---:" } else if align == "Right" { "---:" } else { ":---" }
+    let out = ""
+    row(mut out, t.head)
+    kit.put(mut out, "\n|")
+    for _h in t.head { kit.put(mut out, " $mark |") }
+    for n in 0..std.num.min(limit, t.rows.len()) { row(mut out, t.rows[n]) }
+    if t.rows.len() > limit { kit.put(mut out, "\n\n_${t.rows.len() - limit} additional rows omitted._") }
+    csv.done(out[1..out.len()].clone())?
+}

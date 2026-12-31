@@ -1,0 +1,73 @@
+namespace csv.group
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("aggregated.csv", [
+        csv.data(),
+        csv.help(csv.optional(csv.area("groups", "Group columns (one per line)", "team")), "Leave blank to aggregate the entire table."),
+        csv.preset(csv.pick("operation", "Aggregate", "Count|Sum|Average|Minimum|Maximum"), "Average"),
+        csv.help(csv.optional(csv.line("metric", "Numeric column", "score")), "Not used by Count."),
+        csv.pick("blanks", "Blank numeric cells", "Ignore|Zero|Error"),
+        csv.pick("sort", "Group order", "First appearance|Ascending"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let problem = "Use unique existing group columns that do not conflict with agg_rows, agg_values, or agg_result."
+    let named = csv.names(i.get("groups"))
+    let added: Vec<str> = ["agg_rows", "agg_values", "agg_result"]
+    let at = csv.cols(t.head, named, problem)?
+    for a in added { if named.contains(a) { fail .Msg(move problem) } }
+    let what = i.get("operation")
+    let count = what == "Count"
+    let metric = csv.col(t.head, i.get("metric"))
+    if !count && metric == t.head.len() { fail .Msg("Choose an existing numeric column.") }
+    let blanks = i.get("blanks")
+    let ids: Map<str, u64> = Map.new()
+    let keys: Vec<str> = []
+    let first: Vec<u64> = []
+    let tally: Vec<csv.Tally> = []
+    for r in 0..t.rows.len() {
+        let key = csv.key_of(t.rows[r], at)
+        let (g, fresh) = csv.id(mut ids, key)
+        if fresh {
+            keys.push(move key)
+            first.push(r)
+            tally.push(csv.Tally {})
+        }
+        tally[g].rows += 1
+        if count { tally[g].n += 1; continue }
+        let cell = csv.trim(t.rows[r][metric])
+        if cell.is_empty() {
+            if blanks == "Error" { fail .Msg("Blank numeric cell encountered.") }
+            if blanks == "Zero" { tally[g].add(0.0) }
+            continue
+        }
+        let x = csv.decimal(cell) ?? 1e300
+        if !csv.is_safe(x) { fail .Msg("Numeric cells must be finite decimal values within the safe integer range.") }
+        tally[g].add(x)
+    }
+    let w = csv.sheet(i)
+    for n in named { w.cell(n) }
+    w.row(added)
+    let sorted = i.get("sort") == "Ascending"
+    for g in csv.order(keys.len(), { a, b => sorted && csv.js_less(keys[a], keys[b]) }) {
+        let a = tally[g]
+        for c in at { w.cell(t.rows[first[g]][c]) }
+        w.cell("${a.rows}")
+        w.cell("${a.n}")
+        let x = a.get(what)
+        if a.n == 0 && what != "Sum" {
+            w.cell("")
+        } else {
+            if x.abs() > 1.7976931348623157e308 { fail .Msg("Aggregate overflow. Reduce the numeric magnitude.") }
+            w.cell(kit.num(x))
+        }
+        w.end()
+    }
+    w.done()?
+}

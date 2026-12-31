@@ -1,0 +1,74 @@
+namespace csv.profile
+
+@inline(never)
+pub fn spec() -> kit.Spec { csv.form("csv-profile.json", [csv.data(), csv.delimiter()]) }
+
+/// The original's stricter number shape: no plus sign, leading zeros or bare points.
+priv fn number(s: str) -> Option<f64> {
+    let at: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let dot = csv.seek(s, ".", 0)
+    if at >= s.len() || !std.text.is_ascii_digit(s.byte(at)) { return .None }
+    if s.byte(at) == '0' && at + 1 < s.len() && std.text.is_ascii_digit(s.byte(at + 1)) { return .None }
+    if dot < s.len() && (dot + 1 == s.len() || !std.text.is_ascii_digit(s.byte(dot + 1))) { return .None }
+    csv.decimal(s)
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let all = csv.count_to(t.head.len())
+    let seen: Map<str, u64> = Map.new()
+    for row in t.rows { let _ = csv.id(mut seen, csv.key_of(row, all)) }
+    let j = csv.js()
+    j.open("{")
+    j.count("rows", t.rows.len())
+    j.count("columns", t.head.len())
+    j.count("duplicateRows", t.rows.len() - seen.len())
+    j.key("profile")
+    j.open("[")
+    for c in all {
+        let unique: Map<str, u64> = Map.new()
+        let nums: Vec<f64> = []
+        let tally = csv.Tally {}
+        let present: u64 = 0
+        let flags: u64 = 0
+        for row in t.rows {
+            let cell = row[c]
+            if csv.blank(cell) { continue }
+            present += 1
+            let _ = csv.id(mut unique, cell)
+            if number(cell) is .Some(x) {
+                nums.push(x)
+                tally.add(x)
+                flags = flags | 1
+            } else if cell.len() < 6 && (csv.recase(cell, 'A') == "true" || csv.recase(cell, 'A') == "false") {
+                flags = flags | 2
+            } else {
+                flags = flags | 4
+            }
+        }
+        j.item()
+        j.open("{")
+        j.key("name")
+        j.str(t.head[c])
+        j.count("blank", t.rows.len() - present)
+        j.count("unique", unique.len())
+        j.key("type")
+        j.str(if flags == 0 { "empty" } else if flags == 1 { "number" } else if flags == 2 { "boolean" } else if flags == 4 { "text" } else { "mixed" })
+        j.count("numericCount", nums.len())
+        if !nums.is_empty() {
+            let mean = 0.0
+            for x in nums { mean = mean + x / nums.len().to_f64() }
+            j.key("min")
+            j.num(tally.min)
+            j.key("max")
+            j.num(tally.max)
+            j.key("mean")
+            j.num(mean)
+        }
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    csv.done(j.out.clone())?
+}

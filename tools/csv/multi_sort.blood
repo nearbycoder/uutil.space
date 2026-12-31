@@ -1,0 +1,89 @@
+namespace csv.multi_sort
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("sorted.csv", [
+        csv.data(),
+        csv.help(csv.area("keys", "Sort keys (JSON array)", "[{\"column\":\"team\",\"type\":\"Text\",\"direction\":\"Ascending\"},{\"column\":\"score\",\"type\":\"Number\",\"direction\":\"Descending\"}]"),
+            "Types: Text, Natural, Number. Directions: Ascending, Descending. Earlier keys take priority."),
+        csv.preset(csv.pick("blanks", "Blank cells", "First|Last"), "Last"),
+        csv.pick("case", "Text case", "Case sensitive|Ignore case"),
+        csv.pick("trim", "Comparison whitespace", "Trim|Preserve"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+/// Key types by position in `"Text|Natural|Number"`.
+priv const TEXT: u64 = 0
+priv const NATURAL: u64 = 1
+
+/// Before, same or after, for one key.
+priv fn compare(way: u64, a: str, b: str, x: f64, y: f64) -> i64 {
+    if way == TEXT { return if a == b { 0 } else if csv.js_less(a, b) { -1 } else { 1 } }
+    if x < y { -1 } else if x > y { 1 } else { 0 }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let at: Vec<u64> = []
+    let ways: Vec<(u64, i64)> = []
+    let types = csv.split("Text|Natural|Number", "|")
+    let turns = csv.split("Ascending|Descending", "|")
+    for k in csv.json_steps(i.get("keys"), "Provide 1–20 sort keys.")? {
+        let c = csv.col(t.head, csv.text_of(k, "column") ?? "")
+        let kind = csv.col(types, csv.text_of(k, "type") ?? "")
+        let turn = csv.col(turns, csv.text_of(k, "direction") ?? "")
+        if c == t.head.len() || kind == 3 || turn == 2 {
+            fail .Msg("Each key needs an existing column, valid type, and valid direction.")
+        }
+        at.push(c)
+        ways.push((kind, if turn == 0 { 1 } else { -1 }))
+    }
+    for n in 0..at.len() { for m in 0..n { if at[n] == at[m] { fail .Msg("Sort columns must be unique.") } } }
+    let fold = i.get("case") == "Ignore case"
+    let cells = csv.cells(t.rows, at, i.get("trim") == "Trim")
+    if fold { csv.each(i.env, "toLowerCase", mut cells)? }
+    let nums = Vec.filled<f64>(cells.len(), 0.0)
+    // Natural order comes from the page: `rank:base|variant:[…]` answers each text's place.
+    let need = if fold { "rank:base:[" } else { "rank:variant:[" }
+    let asked: Vec<u64> = []
+    for n in 0..cells.len() {
+        let way = ways[n % at.len()].0
+        if way == TEXT || cells[n].is_empty() { continue }
+        if way == NATURAL {
+            if !asked.is_empty() { kit.put(mut need, ",") }
+            kit.push_json_str(mut need, cells[n])
+            asked.push(n)
+            continue
+        }
+        let x = csv.decimal(cells[n]) ?? 1e300
+        if !csv.is_safe(x) { fail .Msg("Numeric sort columns must contain safe finite decimal numbers or blanks.") }
+        nums[n] = x
+    }
+    if !asked.is_empty() {
+        kit.put(mut need, "]")
+        let got = csv.ask_list(i.env, need, asked.len())?
+        for n in 0..asked.len() { if got[n] is .Num(x) { nums[asked[n]] = x } }
+    }
+    let blank: i64 = if i.get("blanks") == "First" { -1 } else { 1 }
+    let sorted = csv.order(t.rows.len(), { a, b =>
+        let less = false
+        for k in 0..ways.len() {
+            let x = a * ways.len() + k
+            let y = b * ways.len() + k
+            let r = if cells[x].is_empty() || cells[y].is_empty() {
+                if cells[x].is_empty() && cells[y].is_empty() { 0 } else if cells[x].is_empty() { blank } else { -blank }
+            } else {
+                compare(ways[k].0, cells[x], cells[y], nums[x], nums[y]) * ways[k].1
+            }
+            if r != 0 { less = r < 0; break }
+        }
+        less
+    })
+    let w = csv.sheet(i)
+    w.row(t.head)
+    for r in sorted { w.row(t.rows[r]) }
+    w.done()?
+}

@@ -1,0 +1,97 @@
+namespace csv.transform
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("transformed.csv", [
+        csv.area("input", "CSV data", "name,team\n Alex ,design\nSam,engineering\n,design"),
+        csv.area("columns", "Columns to transform (JSON array)", "[\"name\",\"team\"]"),
+        csv.area("steps", "Ordered transform steps (JSON)", "[{\"operation\":\"trim\"},{\"operation\":\"uppercase\"},{\"operation\":\"fill blank\",\"value\":\"UNKNOWN\"}]"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+/// `op` is a position in `OPS`.
+priv struct Step { op: u64, find: str = "", value: str = "" }
+
+priv const OPS: str = "trim|lowercase|uppercase|normalize NFC|fill blank|replace"
+priv const TRIM: u64 = 0
+priv const FILL: u64 = 4
+priv const REPLACE: u64 = 5
+
+priv const CELL: u64 = 100_000
+
+priv fn read_step(s: kit.Json) -> Step fails { kit.Fail } {
+    let .Some(name) = csv.text_of(s, "operation") else { fail .Msg("Each step needs an operation.") }
+    let known = csv.split(OPS, "|")
+    let op = csv.col(known, name)
+    if op == known.len() { fail .Msg("Unknown transform operation: $name") }
+    if op == FILL {
+        let .Some(value) = csv.text_of(s, "value") else { fail .Msg("Fill blank needs a string value.") }
+        return Step { op, value: move value }
+    }
+    if op == REPLACE {
+        let find = csv.text_of(s, "find") ?? ""
+        let value = csv.text_of(s, "replacement")
+        if !find.is_empty() && value is .Some(v) { return Step { op, find: move find, value: v.clone() } }
+        fail .Msg("Replace needs a non-empty find and a replacement string.")
+    }
+    Step { op }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let problem = "Choose unique existing columns in a JSON array."
+    let names = i.get("columns")
+    let raw = i.get("steps")
+    let listed = kit.strict_json(names)?
+    let _ = kit.strict_json(raw)?
+    if !(listed is .Arr(_)) { fail .Msg(move problem) }
+    let at = csv.cols(t.head, csv.json_names(names, problem)?, problem)?
+    if at.is_empty() { fail .Msg(move problem) }
+    let steps: Vec<Step> = []
+    for s in csv.json_steps(raw, "Provide 1–20 transform steps.")? { steps.push(read_step(s)?) }
+    let cells = csv.cells(t.rows, at, false)
+    // Cells that grew past the limit; the message waits until earlier cells have been counted.
+    let over = Vec.filled<bool>(cells.len(), false)
+    for step in steps {
+        if step.op > TRIM && step.op < FILL {
+            csv.each(i.env, if step.op == 1 { "toLowerCase" } else if step.op == 2 { "toUpperCase" } else { "normalize" }, mut cells)?
+        }
+        let size: u64 = 0
+        for n in 0..cells.len() {
+            if step.op == TRIM { cells[n] = csv.trim(cells[n]) }
+            if step.op == FILL && cells[n].is_empty() && !over[n] { cells[n] = step.value.clone() }
+            let len = kit.js_len(cells[n])
+            if step.op == REPLACE {
+                let parts = csv.split(cells[n], step.find)
+                let hits = parts.len() - 1
+                len = len + hits * kit.js_len(step.value) - hits * kit.js_len(step.find)
+                if len <= CELL && hits > 0 { cells[n] = csv.join(parts, step.value) }
+            }
+            if len > CELL { over[n] = true; cells[n] = "" }
+            size += cells[n].len()
+            // Steps that would shrink the text again cannot rescue a table this large in memory.
+            if size > 50_000_000 { fail .Msg("Transformed cells exceed 1,000,000 characters.") }
+        }
+    }
+    let total: u64 = 0
+    let w = csv.sheet(i)
+    w.row(t.head)
+    for r in 0..t.rows.len() {
+        for c in 0..t.head.len() {
+            let k: u64 = 0
+            while k < at.len() && at[k] != c { k += 1 }
+            let n = r * at.len() + k
+            if k < at.len() && over[n] { fail .Msg("A transformed cell exceeds 100,000 characters.") }
+            let cell = if k < at.len() { cells[n].clone() } else { t.rows[r][c].clone() }
+            total += kit.js_len(cell)
+            if total > 1_000_000 { fail .Msg("Transformed cells exceed 1,000,000 characters.") }
+            w.cell(cell)
+        }
+        w.end()
+    }
+    csv.recheck(i, t.head)?
+    w.done()?
+}

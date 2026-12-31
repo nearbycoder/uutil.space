@@ -1,0 +1,165 @@
+/// Reading CSV exactly as Papa Parse does: line-break and delimiter detection, spaces after a
+/// closing quote, and its two quote errors.
+namespace csv
+
+/// Headers and equally long data rows.
+pub struct Table { pub head: Vec<str>, pub rows: Vec<Vec<str>> }
+
+/// Byte length of the JavaScript white-space character at `i`, or 0.
+pub fn space_at(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 0xC2 || i + 1 >= s.len() { return 0 }
+    let c = s.byte(i + 1)
+    if b == 0xC2 { return if c == 0xA0 { 2 } else { 0 } }
+    if b < 0xE1 || b > 0xEF || i + 2 >= s.len() { return 0 }
+    let d = s.byte(i + 2)
+    let hit = (b == 0xE2 && c == 0x80 && (d <= 0x8A || d == 0xA8 || d == 0xA9 || d == 0xAF))
+        || (b == 0xE2 && c == 0x81 && d == 0x9F)
+        || (b == 0xE1 && c == 0x9A && d == 0x80)
+        || (b == 0xE3 && c == 0x80 && d == 0x80)
+        || (b == 0xEF && c == 0xBB && d == 0xBF)
+    if hit { 3 } else { 0 }
+}
+
+/// `text.trim()` with JavaScript's idea of white space.
+@inline(never)
+pub fn trim(s: str) -> str {
+    let from: u64 = 0
+    while from < s.len() {
+        let w = space_at(s, from)
+        if w == 0 { break }
+        from += w
+    }
+    let end = from
+    let i = from
+    while i < s.len() {
+        let w = space_at(s, i)
+        if w == 0 { i += 1; end = i } else { i += w }
+    }
+    s[from..end].clone()
+}
+
+pub fn blank(s: str) -> bool { trim(s).is_empty() }
+
+/// `text` without one leading byte order mark.
+pub fn strip_bom(s: str) -> str {
+    if s.starts_with("\u{feff}") { s[3..s.len()].clone() } else { s.clone() }
+}
+
+/// The line break used outside quotes: `"\n"`, `"\r\n"` or `"\r"`.
+pub fn line_break(s: str) -> str {
+    let cr: u64 = 0
+    let crlf: u64 = 0
+    let prev: u8 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        i += 1
+        if c == '"' {
+            let j = i
+            while j < s.len() && s.byte(j) != '"' { j += 1 }
+            if j < s.len() { i = j + 1; continue }
+        }
+        if c == '\n' {
+            if cr == 0 { break }
+            if prev == '\r' { crlf += 1 }
+        }
+        if c == '\r' { cr += 1 }
+        prev = c
+    }
+    if cr == 0 { "\n" } else if crlf * 2 >= cr + 1 { "\r\n" } else { "\r" }
+}
+
+/// Splits `s` into at most `max` records. With `strict` the first quote error fails; without it the
+/// record is read as well as possible, which is all delimiter detection needs.
+pub fn records(s: str, delim: u8, eol: str, max: u64, strict: bool) -> Vec<Vec<str>> fails { kit.Fail } {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let n = s.len()
+    let i: u64 = 0
+    while n > 0 {
+        let cell = ""
+        let from = i
+        if i < n && s.byte(i) == '"' {
+            from += 1
+            i = from
+            while true {
+                while i < n && s.byte(i) != '"' { i += 1 }
+                if i == n {
+                    if strict { fail .Msg("Quoted field unterminated") }
+                    kit.put(mut cell, s[from..n])
+                    break
+                }
+                if i + 1 < n && s.byte(i + 1) == '"' {
+                    kit.put(mut cell, s[from..i + 1])
+                    i += 2
+                    from = i
+                    continue
+                }
+                let end = i + 1
+                while end < n && s.byte(end) != delim && !std.text.matches_at(s, end, eol) {
+                    let w = space_at(s, end)
+                    if w == 0 { break }
+                    end += w
+                }
+                if i + 1 == n || (end < n && (s.byte(end) == delim || std.text.matches_at(s, end, eol))) {
+                    kit.put(mut cell, s[from..i])
+                    i = end
+                    break
+                }
+                if strict { fail .Msg("Trailing quote on quoted field is malformed") }
+                i += 1
+            }
+        } else {
+            let e = eol.byte(0)
+            while i < n && s.byte(i) != delim && !(s.byte(i) == e && std.text.matches_at(s, i, eol)) { i += 1 }
+            kit.put(mut cell, s[from..i])
+        }
+        row.push(move cell)
+        if i < n && s.byte(i) == delim { i += 1; continue }
+        rows.push(std.mem.take(mut row))
+        if i >= n || rows.len() >= max { break }
+        i += eol.len()
+    }
+    rows
+}
+
+/// An empty line, which every reader here skips.
+pub fn is_gap(row: Vec<str>) -> bool { row.len() == 1 && row[0].is_empty() }
+
+/// Reads field `key` with the chosen delimiter and the original's table checks.
+pub fn table(i: kit.Input, key: str) -> Table fails { kit.Fail } {
+    let name = i.get("delimiter")
+    parse(i.get(key), if name == "Tab" { '\t' } else if name == "Semicolon" { ';' } else { ',' })?
+}
+
+@inline(never)
+pub fn parse(text: str, delim: u8) -> Table fails { kit.Fail } {
+    let s = strip_bom(strip_bom(text))
+    let all = records(s, delim, line_break(s), std.u64.MAX, true) catch {
+        kit.Fail.Msg(m) => fail .Msg("CSV parse error: $m"),
+        kit.Fail.Need(_) => [],
+    }
+    let head: Vec<str> = []
+    let rows: Vec<Vec<str>> = []
+    for row in move all {
+        if is_gap(row) { continue }
+        if head.is_empty() { head = move row } else { rows.push(move row) }
+    }
+    if head.is_empty() || any_blank(head) || !unique(head) {
+        fail .Msg("CSV requires non-empty, unique column headers.")
+    }
+    if head.len() > 200 || rows.len() > 5000 { fail .Msg("Use at most 200 columns and 5,000 data rows.") }
+    for n in 0..rows.len() {
+        if rows[n].len() != head.len() {
+            fail .Msg("Data row ${n + 1} has ${rows[n].len()} cells; expected ${head.len()}.")
+        }
+    }
+    Table { head: move head, rows: move rows }
+}
+
+pub fn any_blank(xs: Vec<str>) -> bool {
+    for x in xs { if blank(x) { return true } }
+    false
+}

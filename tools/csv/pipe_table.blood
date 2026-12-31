@@ -1,0 +1,101 @@
+namespace csv.pipe_table
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("formatted-table.md", [
+        csv.area("input", "Markdown pipe table", "| Name | Count |\n| :--- | ---: |\n| Alex | 12 |\n| Samantha | 3 |"),
+        csv.pick("alignment", "Column alignment", "Preserve|Left|Center|Right"),
+        csv.pick("ragged", "Short data rows", "Pad empty cells|Error"),
+    ])
+}
+
+/// Cells of one line; a backslash keeps the next character.
+priv fn cells(line: str) -> Vec<str> {
+    let s = csv.trim(line)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= s.len() {
+        if i + 1 < s.len() && s.byte(i) == '\\' { i += 2; continue }
+        if i == s.len() || s.byte(i) == '|' {
+            if i > 0 || s.is_empty() { out.push(csv.trim(s[from..i])) }
+            from = i + 1
+        }
+        i += 1
+    }
+    if s.ends_with("|") && !out.is_empty() && out[out.len() - 1].is_empty() { let _ = out.pop() ?? "" }
+    out
+}
+
+@derive(Copy)
+priv struct Column { left: bool, right: bool, width: u64 }
+
+/// `:?-{3,}:?` as `(left colon, right colon)`.
+priv fn rule(c: str) -> Option<Column> {
+    let left = c.starts_with(":")
+    let right = c.ends_with(":")
+    let from: u64 = if left { 1 } else { 0 }
+    let to = if right { c.len() - 1 } else { c.len() }
+    if to < from + 3 { return .None }
+    for i in from..to { if c.byte(i) != '-' { return .None } }
+    .Some(Column { left, right, width: 3 })
+}
+
+priv fn fill(mut out: str, s: str, n: u64) { for _i in 0..n { kit.put(mut out, s) } }
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let text = csv.join(csv.split(csv.join(csv.split(csv.trim(i.get("input")), "\r\n"), "\n"), "\r"), "\n")
+    let lines = csv.split(text, "\n")
+    if lines.len() < 2 || lines.len() > 1002 || csv.any_blank(lines) {
+        fail .Msg("Provide one table with a header, delimiter and at most 1,000 data rows; no blank rows.")
+    }
+    let rows = [cells(l) for l in lines]
+    let wide = rows[0].len()
+    let layout: Vec<Column> = []
+    let align = i.get("alignment")
+    for c in rows[1] {
+        let .Some(col) = rule(c) else { break }
+        if align != "Preserve" {
+            col.left = align != "Right"
+            col.right = align != "Left"
+        }
+        if col.left { col.width += 1 }
+        if col.right { col.width += 1 }
+        layout.push(col)
+    }
+    if wide == 0 || wide > 100 || rows[1].len() != wide || layout.len() != wide {
+        fail .Msg("Header and delimiter must have matching columns; use --- with optional alignment colons.")
+    }
+    let strict = i.get("ragged") == "Error"
+    for r in 0..rows.len() {
+        if rows[r].len() > wide || (strict && rows[r].len() != wide) { fail .Msg("A data row has an unexpected number of cells.") }
+        while rows[r].len() < wide { rows[r].push("") }
+        if r == 1 { continue }
+        for c in 0..wide { layout[c].width = std.num.max(layout[c].width, csv.points(rows[r][c])) }
+    }
+    let line = wide * 3 + 1
+    for c in layout { line += c.width }
+    if line * rows.len() > 1_000_000 { fail .Msg("Padded table exceeds 1 MB; reduce long cells or rows.") }
+    let out = ""
+    for r in 0..rows.len() {
+        kit.put(mut out, if r == 0 { "|" } else { "\n|" })
+        for c in 0..wide {
+            let col = layout[c]
+            kit.put(mut out, " ")
+            if r == 1 {
+                kit.put(mut out, if col.left { ":" } else { "-" })
+                fill(mut out, "-", col.width - 2)
+                kit.put(mut out, if col.right { ":" } else { "-" })
+            } else {
+                let gap = col.width - csv.points(rows[r][c])
+                let lead = if !col.right { 0 } else if col.left { gap / 2 } else { gap }
+                fill(mut out, " ", lead)
+                kit.put(mut out, rows[r][c])
+                fill(mut out, " ", gap - lead)
+            }
+            kit.put(mut out, " |")
+        }
+    }
+    csv.done(move out)?
+}

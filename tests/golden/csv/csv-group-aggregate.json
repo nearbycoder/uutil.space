@@ -1,0 +1,23 @@
+{"id":"csv-group-aggregate","cases":[
+{"action":0,"values":{},"out":["team,agg_rows,agg_values,agg_result\nDesign,3,2,92\nEngineering,1,1,88"]},
+{"action":0,"values":{"operation":"Count","metric":"","groups":""},"out":["agg_rows,agg_values,agg_result\n4,4,4"]},
+{"action":0,"values":{"operation":"Count"},"out":["team,agg_rows,agg_values,agg_result\nDesign,3,3,3\nEngineering,1,1,1"]},
+{"action":0,"values":{"blanks":"Zero","operation":"Minimum"},"out":["team,agg_rows,agg_values,agg_result\nDesign,3,3,0\nEngineering,1,1,88"]},
+{"action":0,"values":{"operation":"Maximum"},"out":["team,agg_rows,agg_values,agg_result\nDesign,3,2,92\nEngineering,1,1,88"]},
+{"action":0,"values":{"operation":"Sum"},"out":["team,agg_rows,agg_values,agg_result\nDesign,3,2,184\nEngineering,1,1,88"]},
+{"action":0,"values":{"input":"a,b,n\n\"x,y\",z,1\nx,\"y,z\",2","groups":"a\nb","metric":"n","operation":"Sum"},"out":["a,b,agg_rows,agg_values,agg_result\n\"x,y\",z,1,1,1\nx,\"y,z\",1,1,2"]},
+{"action":0,"values":{"metric":"unknown"},"error":"Choose an existing numeric column."},
+{"action":0,"values":{"blanks":"Error"},"error":"Blank numeric cell encountered."},
+{"action":0,"values":{"input":"x,n\na,Infinity","groups":"x","metric":"n"},"error":"Numeric cells must be finite decimal values within the safe integer range."},
+{"action":0,"values":{"input":"x,n\na,9007199254740992","groups":"x","metric":"n"},"error":"Numeric cells must be finite decimal values within the safe integer range."},
+{"action":0,"values":{"input":"x,n\na,1e308\na,1e308","groups":"x","metric":"n","operation":"Sum"},"error":"Numeric cells must be finite decimal values within the safe integer range."},
+{"action":0,"values":{"input":"x,n\na,\nb, ","groups":"x","metric":"n","operation":"Average"},"out":["x,agg_rows,agg_values,agg_result\na,1,0,\nb,1,0,"]},
+{"action":0,"values":{"input":"x,n\na,\nb, ","groups":"x","metric":"n","operation":"Sum"},"out":["x,agg_rows,agg_values,agg_result\na,1,0,0\nb,1,0,0"]},
+{"action":0,"values":{"input":"x,n\nb,0.1\nb,0.2\nÉ,1\n￮,2\n😀,3\nB,-1.5e-7\n\"\"\"q\",5\na,1e21","groups":"x","metric":"n","operation":"Sum","sort":"Ascending"},"error":"Numeric cells must be finite decimal values within the safe integer range."},
+{"action":0,"values":{"groups":"nope"},"error":"Use unique existing group columns that do not conflict with agg_rows, agg_values, or agg_result."},
+{"action":0,"values":{"groups":"team\nteam"},"error":"Use unique existing group columns that do not conflict with agg_rows, agg_values, or agg_result."},
+{"action":0,"values":{"input":"agg_rows,n\n1,2","groups":"agg_rows","metric":"n"},"error":"Use unique existing group columns that do not conflict with agg_rows, agg_values, or agg_result."},
+{"action":0,"values":{"input":"x,n","groups":"x","metric":"n"},"out":["x,agg_rows,agg_values,agg_result"]},
+{"action":0,"values":{"input":"x,n\n=1,-5\n=1,-6","groups":"x","metric":"n"},"out":["x,agg_rows,agg_values,agg_result\n\"'=1\",2,2,\"'-5.5\""]},
+{"action":0,"values":{"input":"x,n\n=1,-5\n=1,-6","groups":"x","metric":"n","formulas":"Preserve","operation":"Minimum"},"out":["x,agg_rows,agg_values,agg_result\n=1,2,2,-6"]}
+]}
