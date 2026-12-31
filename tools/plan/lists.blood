@@ -1,0 +1,162 @@
+/// Shopping, packing, meals, tasks and checklists.
+namespace plan.shopping
+
+pub fn spec() -> kit.Spec {
+    plan.form("shopping-list", "a!~input~Shopping items~Milk | 2 | liters\nEggs | 6 | each\nmilk | 1 | liters~One item | quantity | unit per line. Matching names and units are combined; units are not converted.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    j.put("SHOPPING LIST\n\n")
+    j.shopping(j.rows(i.get("input"), 3), 0)
+    j.done()?
+}
+
+namespace plan.packing
+
+pub fn spec() -> kit.Spec {
+    plan.form("packing-list", "a!~input~Packing items~Clothing | Shirts | 1\nClothing | Socks | 2\nEssentials | Charger | 1~One category | item | quantity per person per day.^n!:~people~Travelers~2^n!:~days~Days to pack for~3^s:~scale~Quantity multiplier~Per person per day;Per person;Once for the trip")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let people = j.whole(i.get("people"), 1, 100)
+    let days = j.whole(i.get("days"), 1, 365)
+    let scale = i.get("scale")
+    let times = if scale == "Per person per day" { people * days } else if scale == "Per person" { people } else { 1 }
+    let rows = j.rows(i.get("input"), 3)
+    let counts: Vec<i64> = []
+    let names: Vec<str> = []
+    for r in rows {
+        counts.push(j.whole(r[2], 1, 10000) * times)
+        if plan.find(names, r[0]) == names.len() { names.push(r[0].clone()) }
+    }
+    j.put("PACKING LIST\n")
+    for name in names {
+        j.put("\n")
+        j.put(name)
+        j.put("\n")
+        for n in 0..rows.len() {
+            if rows[n][0] != name { continue }
+            j.put("- [ ] ")
+            j.put(rows[n][1])
+            j.put(" × ")
+            j.int(counts[n])
+            j.put("\n")
+        }
+    }
+    j.done()?
+}
+
+namespace plan.meals
+
+pub fn spec() -> kit.Spec {
+    plan.form("meal-shopping", "a!~input~Meal ingredients~Monday pasta | Pasta | 200 | g\nMonday pasta | Tomatoes | 3 | each\nTuesday salad | Tomatoes | 2 | each~One meal | ingredient | quantity | unit. Enter the total quantity needed for that meal.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let rows = j.rows(i.get("input"), 4)
+    let meals: Vec<str> = []
+    j.put("MEAL PLAN\n")
+    for r in rows {
+        if plan.find(meals, r[0]) < meals.len() { continue }
+        j.put("- ")
+        j.put(r[0])
+        j.put("\n")
+        meals.push(r[0].clone())
+    }
+    j.put("\nGROCERY CHECKLIST\n")
+    j.shopping(rows, 1)
+    j.done()?
+}
+
+namespace plan.priority
+
+pub fn spec() -> kit.Spec {
+    plan.form("task-priority", "a!~input~Tasks~Book appointment | yes | yes\nPlan weekend | no | yes\nReply to promo | yes | no\nBrowse sale | no | no~One task | urgent (yes/no) | important (yes/no).")
+}
+
+/// 0 for yes and 1 for no.
+priv fn no(mut j: plan.Job, value: str) -> u64 {
+    let v = kit.lower_key(value)
+    if v == "yes" { return 0 }
+    if v != "no" { j.bad("Urgent and important must be yes or no.") }
+    1
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let rows = j.rows(i.get("input"), 3)
+    let group: Vec<u64> = []
+    for r in rows { group.push(no(mut j, r[1]) + no(mut j, r[2]) * 2) }
+    let names: [str; 4] = ["Do first\n", "\nSchedule\n", "\nDelegate if possible\n", "\nConsider dropping\n"]
+    for g in 0..4 {
+        j.put(names[g])
+        let none = true
+        for n in 0..rows.len() {
+            if group[n] != g { continue }
+            none = false
+            j.put("- [ ] ")
+            j.put(rows[n][0])
+            j.put("\n")
+        }
+        if none { j.put("(none)\n") }
+    }
+    j.done()?
+}
+
+namespace plan.checklist
+
+pub fn spec() -> kit.Spec {
+    plan.form("checklist-format", "a!~input~Checklist items~Book tickets\n[x] Charge phone\n- [ ] Pack bag\nBook tickets~One item per line. Existing [x] or [ ] markers are recognized.^s:~format~Output format~Markdown checklist;Numbered list;Plain text^s:~duplicates~Duplicate items~Remove;Keep")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let j = plan.job()
+    let rows = j.rows(i.get("input"), 1)
+    let texts: Vec<str> = []
+    let ticks: Vec<bool> = []
+    let keys: Vec<str> = []
+    let remove = i.get("duplicates") == "Remove"
+    for r in rows {
+        let line: view str = r[0]
+        let at: u64 = 0
+        if line.byte(0) == '-' || line.byte(0) == '*' {
+            let after = plan.skip(line, 1)
+            if after > 1 { at = after }
+        }
+        let ticked = false
+        if at + 2 < line.len() && line.byte(at) == '[' && line.byte(at + 2) == ']' {
+            let mark = line.byte(at + 1)
+            if mark == ' ' || mark == 'x' || mark == 'X' {
+                ticked = mark != ' '
+                at += 3
+            }
+        }
+        let text = plan.trim(line[at..line.len()])
+        if text.is_empty() { j.bad("Checklist items must contain text.") }
+        let key = kit.lower_key(text)
+        let k = plan.find(keys, key)
+        if remove && k < keys.len() {
+            if ticked { ticks[k] = true }
+            continue
+        }
+        keys.push(move key)
+        texts.push(move text)
+        ticks.push(ticked)
+    }
+    let format = i.get("format")
+    let boxes = format == "Markdown checklist"
+    for n in 0..texts.len() {
+        if boxes {
+            j.put(if ticks[n] { "- [x] " } else { "- [ ] " })
+        } else if format == "Numbered list" {
+            j.int(n.to_i64() + 1)
+            j.put(". ")
+        }
+        j.put(texts[n])
+        j.put(if ticks[n] && !boxes { " (done)\n" } else { "\n" })
+    }
+    j.done()?
+}

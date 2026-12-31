@@ -1,0 +1,17 @@
+{
+  "id": "chore-rotation",
+  "cases": [
+    {"out":["Week 1\n- Dishes: Alex\n- Vacuum: Sam\n- Trash: Jordan\n\nWeek 2\n- Dishes: Sam\n- Vacuum: Jordan\n- Trash: Alex\n\nWeek 3\n- Dishes: Jordan\n- Vacuum: Alex\n- Trash: Sam"]},
+    {"values":{"people":"Alex\nalex"},"error":"Names must be unique (ignoring case)."},
+    {"values":{"people":"Élan\nÉLAN"},"error":"Names must be unique (ignoring case)."},
+    {"values":{"weeks":"0"},"error":"Enter a whole number between 1 and 52."},
+    {"values":{"weeks":"53"},"error":"Enter a whole number between 1 and 52."},
+    {"values":{"offset":"4","weeks":"1"},"out":["Week 1\n- Dishes: Sam\n- Vacuum: Jordan\n- Trash: Alex"]},
+    {"values":{"offset":"10001"},"error":"Enter a whole number between 0 and 10000."},
+    {"values":{"offset":"-1"},"error":"Enter a whole number between 0 and 10000."},
+    {"values":{"people":"One"},"out":["Week 1\n- Dishes: One\n- Vacuum: One\n- Trash: One\n\nWeek 2\n- Dishes: One\n- Vacuum: One\n- Trash: One\n\nWeek 3\n- Dishes: One\n- Vacuum: One\n- Trash: One"]},
+    {"values":{"input":"a|b"},"error":"Row 1: use 1 nonempty values separated by |."},
+    {"values":{"input":"皿洗い\n🧹 Sweep","people":"太郎\nZoë","weeks":"2"},"out":["Week 1\n- 皿洗い: 太郎\n- 🧹 Sweep: Zoë\n\nWeek 2\n- 皿洗い: Zoë\n- 🧹 Sweep: 太郎"]},
+    {"values":{"people":"a\nb\nc\nd\ne","weeks":"2","offset":"3"},"out":["Week 1\n- Dishes: d\n- Vacuum: e\n- Trash: a\n\nWeek 2\n- Dishes: e\n- Vacuum: a\n- Trash: b"]}
+  ]
+}

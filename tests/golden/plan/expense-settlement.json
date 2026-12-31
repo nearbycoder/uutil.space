@@ -1,0 +1,19 @@
+{
+  "id": "expense-settlement",
+  "cases": [
+    {"out":["SHARED EXPENSES\nTotal: 120.00\nAlex: paid 90.00, share 40.00\nSam: paid 30.00, share 40.00\nJordan: paid 0.00, share 40.00\n\nSuggested transfers\nSam → Alex: 10.00\nJordan → Alex: 40.00"]},
+    {"values":{"input":"A | 10.00\nB | 0\nC | 0"},"out":["SHARED EXPENSES\nTotal: 10.00\nA: paid 10.00, share 3.34\nB: paid 0.00, share 3.33\nC: paid 0.00, share 3.33\n\nSuggested transfers\nB → A: 3.33\nC → A: 3.33"]},
+    {"values":{"input":"A | 0\nB | 0"},"out":["SHARED EXPENSES\nTotal: 0.00\nA: paid 0.00, share 0.00\nB: paid 0.00, share 0.00\n\nSuggested transfers\nEveryone is settled."]},
+    {"values":{"input":"A | 0.001"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"A | 1000000.01"},"error":"Amount: enter a number from 0 to 1000000."},
+    {"values":{"input":"A | 1000000\nB | 0.01"},"out":["SHARED EXPENSES\nTotal: 1000000.01\nA: paid 1000000.00, share 500000.01\nB: paid 0.01, share 500000.00\n\nSuggested transfers\nB → A: 499999.99"]},
+    {"values":{"input":"A | 5\na | 6"},"error":"Names must be unique (ignoring case)."},
+    {"values":{"input":"Zoë | 12.34\n太郎 | 56.78\n🐱 | 0.05\nBob | 3"},"out":["SHARED EXPENSES\nTotal: 72.17\nZoë: paid 12.34, share 18.05\n太郎: paid 56.78, share 18.04\n🐱: paid 0.05, share 18.04\nBob: paid 3.00, share 18.04\n\nSuggested transfers\nZoë → 太郎: 5.71\n🐱 → 太郎: 17.99\nBob → 太郎: 15.04"]},
+    {"values":{"input":"Solo | 9.99"},"out":["SHARED EXPENSES\nTotal: 9.99\nSolo: paid 9.99, share 9.99\n\nSuggested transfers\nEveryone is settled."]},
+    {"values":{"input":"A | .5"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"A | -5"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"input":"A | 5 "},"out":["SHARED EXPENSES\nTotal: 5.00\nA: paid 5.00, share 5.00\n\nSuggested transfers\nEveryone is settled."]},
+    {"values":{"input":"A | 1.1\nB | 2.2\nC | 3.3\nD | 4.05\nE | 0"},"out":["SHARED EXPENSES\nTotal: 10.65\nA: paid 1.10, share 2.13\nB: paid 2.20, share 2.13\nC: paid 3.30, share 2.13\nD: paid 4.05, share 2.13\nE: paid 0.00, share 2.13\n\nSuggested transfers\nA → B: 0.07\nA → C: 0.96\nE → C: 0.21\nE → D: 1.92"]},
+    {"values":{"input":"A | 5."},"error":"Amounts must be nonnegative with at most two decimal places."}
+  ]
+}

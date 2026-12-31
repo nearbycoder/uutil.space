@@ -1,0 +1,17 @@
+{
+  "id": "weekly-time-budget",
+  "cases": [
+    {"out":["TIME BUDGET\nSleep: 56 h (33.3333%)\nWork: 40 h (23.8095%)\nCommute: 5 h (2.9762%)\nMeals: 14 h (8.3333%)\nExercise: 4 h (2.381%)\n\nCommitted: 119 h\nUnallocated: 49 h"]},
+    {"values":{"input":"Sleep | 60\nWork | 120"},"out":["TIME BUDGET\nSleep: 60 h (35.7143%)\nWork: 120 h (71.4286%)\n\nCommitted: 180 h\nOverbooked: 12 h"]},
+    {"values":{"budget":"0"},"error":"Budget: enter a number from 0.01 to 10000."},
+    {"values":{"budget":"0.01","input":"a | 0.005"},"out":["TIME BUDGET\na: 0.005 h (50%)\n\nCommitted: 0.005 h\nUnallocated: 0.005 h"]},
+    {"values":{"budget":"abc"},"error":"Budget: enter a nonnegative decimal number."},
+    {"values":{"budget":"10001"},"error":"Budget: enter a number from 0.01 to 10000."},
+    {"values":{"input":"a | 10001"},"error":"Hours: enter a number from 0 to 10000."},
+    {"values":{"input":"a | 1.23456\nb | .5\nc | 0"},"out":["TIME BUDGET\na: 1.2346 h (0.7349%)\nb: 0.5 h (0.2976%)\nc: 0 h (0%)\n\nCommitted: 1.7346 h\nUnallocated: 166.2654 h"]},
+    {"values":{"input":"été | 7.7\n夜 | 8.8","budget":"24"},"out":["TIME BUDGET\nété: 7.7 h (32.0833%)\n夜: 8.8 h (36.6667%)\n\nCommitted: 16.5 h\nUnallocated: 7.5 h"]},
+    {"values":{"input":"a | -1"},"error":"Hours: enter a nonnegative decimal number."},
+    {"values":{"budget":"168.5"},"out":["TIME BUDGET\nSleep: 56 h (33.2344%)\nWork: 40 h (23.7389%)\nCommute: 5 h (2.9674%)\nMeals: 14 h (8.3086%)\nExercise: 4 h (2.3739%)\n\nCommitted: 119 h\nUnallocated: 49.5 h"]},
+    {"values":{"input":"a | 0.1\nb | 0.2","budget":"0.3"},"out":["TIME BUDGET\na: 0.1 h (33.3333%)\nb: 0.2 h (66.6667%)\n\nCommitted: 0.3 h\nOverbooked: 0 h"]}
+  ]
+}

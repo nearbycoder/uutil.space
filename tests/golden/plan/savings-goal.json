@@ -1,0 +1,18 @@
+{
+  "id": "savings-goal",
+  "cases": [
+    {"out":["SAVINGS GOAL\nRemaining: 1200.00\nRequired per period: 120.00\nProjected balance: 1300.00\nShortfall: 200.00\nPeriods needed: 12"]},
+    {"values":{"deposit":"0"},"out":["SAVINGS GOAL\nRemaining: 1200.00\nRequired per period: 120.00\nProjected balance: 300.00\nShortfall: 1200.00\nPeriods needed: No progress with a zero contribution"]},
+    {"values":{"saved":"1600"},"out":["SAVINGS GOAL\nRemaining: 0.00\nRequired per period: 0.00\nProjected balance: 2600.00\nGoal covered by the deadline.\nPeriods needed: 0"]},
+    {"values":{"goal":"1","saved":"0","periods":"3"},"out":["SAVINGS GOAL\nRemaining: 1.00\nRequired per period: 0.34\nProjected balance: 300.00\nGoal covered by the deadline.\nPeriods needed: 1"]},
+    {"values":{"goal":"0","saved":"0","deposit":"0"},"out":["SAVINGS GOAL\nRemaining: 0.00\nRequired per period: 0.00\nProjected balance: 0.00\nGoal covered by the deadline.\nPeriods needed: 0"]},
+    {"values":{"periods":"0"},"error":"Enter a whole number between 1 and 10000."},
+    {"values":{"periods":"10001"},"error":"Enter a whole number between 1 and 10000."},
+    {"values":{"goal":"1000000","saved":"0","deposit":"0.01","periods":"10000"},"out":["SAVINGS GOAL\nRemaining: 1000000.00\nRequired per period: 100.00\nProjected balance: 100.00\nShortfall: 999900.00\nPeriods needed: 100000000"]},
+    {"values":{"goal":"abc"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"goal":"10.555"},"error":"Amounts must be nonnegative with at most two decimal places."},
+    {"values":{"goal":"1000001"},"error":"Amount: enter a number from 0 to 1000000."},
+    {"values":{"deposit":"33.33","periods":"7"},"out":["SAVINGS GOAL\nRemaining: 1200.00\nRequired per period: 171.43\nProjected balance: 533.31\nShortfall: 966.69\nPeriods needed: 37"]},
+    {"values":{"saved":"1500"},"out":["SAVINGS GOAL\nRemaining: 0.00\nRequired per period: 0.00\nProjected balance: 2500.00\nGoal covered by the deadline.\nPeriods needed: 0"]}
+  ]
+}

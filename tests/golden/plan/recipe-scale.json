@@ -1,0 +1,17 @@
+{
+  "id": "recipe-scale",
+  "cases": [
+    {"out":["SCALED RECIPE · ×1.5\nFlour: 300 g\nMilk: 225 ml\nEggs: 3 each"]},
+    {"values":{"target":"1"},"out":["SCALED RECIPE · ×0.25\nFlour: 50 g\nMilk: 37.5 ml\nEggs: 0.5 each"]},
+    {"values":{"original":"0"},"error":"Original servings: enter a number from 0.01 to 10000."},
+    {"values":{"original":"3","target":"10"},"out":["SCALED RECIPE · ×3.3333\nFlour: 666.6667 g\nMilk: 500 ml\nEggs: 6.6667 each"]},
+    {"values":{"input":"Crème fraîche | 0.333 | dl\n醤油 | 1.5 | 大さじ\n🥚 | 1 | 個","target":"2"},"out":["SCALED RECIPE · ×0.5\nCrème fraîche: 0.1665 dl\n醤油: 0.75 大さじ\n🥚: 0.5 個"]},
+    {"values":{"input":"a | 1/2 | cup"},"error":"Quantity: enter a nonnegative decimal number."},
+    {"values":{"target":"0.005"},"error":"Desired servings: enter a number from 0.01 to 10000."},
+    {"values":{"target":"10001"},"error":"Desired servings: enter a number from 0.01 to 10000."},
+    {"values":{"original":"10000","target":"0.01"},"out":["SCALED RECIPE · ×0\nFlour: 0.0002 g\nMilk: 0.0001 ml\nEggs: 0 each"]},
+    {"values":{"original":"0.01","target":"10000","input":"a | 1000000 | t"},"out":["SCALED RECIPE · ×1000000\na: 1000000000000 t"]},
+    {"values":{"input":"a | 1 "},"error":"Row 1: use 3 nonempty values separated by |."},
+    {"values":{"target":"abc"},"error":"Desired servings: enter a nonnegative decimal number."}
+  ]
+}

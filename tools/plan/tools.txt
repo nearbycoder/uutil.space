@@ -1,0 +1,21 @@
+# tool-id  namespace  bundle
+shopping-list  shopping  plan
+packing-list  packing  plan
+task-priority  priority  plan
+task-capacity  capacity  plan
+weekly-time-budget  week  plan
+schedule-overlap  overlap  plan
+meeting-agenda  agenda  plan
+chore-rotation  chores  plan
+habit-streak  habit  plan
+date-countdown  countdown  plan
+reading-plan  reading  plan
+expense-settlement  settlement  plan
+savings-goal  savings  plan
+subscription-costs  subscriptions  plan
+unit-price  unit_price  plan
+discount-stack  discount  plan
+recipe-scale  recipe  plan
+travel-budget  travel  plan
+meal-shopping  meals  plan
+checklist-format  checklist  plan

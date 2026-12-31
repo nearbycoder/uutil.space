@@ -1,0 +1,22 @@
+{
+  "id": "checklist-format",
+  "cases": [
+    {"out":["- [ ] Book tickets\n- [x] Charge phone\n- [ ] Pack bag"]},
+    {"values":{"input":"Task\n[x] task"},"out":["- [x] Task"]},
+    {"values":{"input":"[x] Task","format":"Numbered list"},"out":["1. Task (done)"]},
+    {"values":{"input":"[x]"},"error":"Checklist items must contain text."},
+    {"values":{"duplicates":"Keep"},"out":["- [ ] Book tickets\n- [x] Charge phone\n- [ ] Pack bag\n- [ ] Book tickets"]},
+    {"values":{"duplicates":"Keep","format":"Plain text"},"out":["Book tickets\nCharge phone (done)\nPack bag\nBook tickets"]},
+    {"values":{"format":"Numbered list"},"out":["1. Book tickets\n2. Charge phone (done)\n3. Pack bag"]},
+    {"values":{"input":"* a\n-   b\n-c\n*[x] d\n* [X]e\n[y] f\n- [ ]\tg\n--\n-"},"out":["- [ ] a\n- [ ] b\n- [ ] -c\n- [ ] *[x] d\n- [x] e\n- [ ] [y] f\n- [ ] g\n- [ ] --\n- [ ] -"]},
+    {"values":{"input":"- "},"out":["- [ ] -"]},
+    {"values":{"input":"- [ ] "},"error":"Checklist items must contain text."},
+    {"values":{"input":"É\né\n[X] É"},"out":["- [x] É"]},
+    {"values":{"input":"買う 🛒\r\n[x] 買う 🛒\r\nCafé"},"out":["- [x] 買う 🛒\n- [ ] Café"]},
+    {"values":{"input":"[x] [x] nested"},"out":["- [x] [x] nested"]},
+    {"values":{"input":"a|b"},"error":"Row 1: use 1 nonempty values separated by |."},
+    {"values":{"input":"[ ]a\n[x]  b"},"out":["- [ ] a\n- [x] b"]},
+    {"values":{"input":"- [x] - y"},"out":["- [x] - y"]},
+    {"values":{"input":" - nbsp"},"out":["- [ ] nbsp"]}
+  ]
+}

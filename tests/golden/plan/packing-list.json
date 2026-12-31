@@ -1,0 +1,19 @@
+{
+  "id": "packing-list",
+  "cases": [
+    {"out":["PACKING LIST\n\nClothing\n- [ ] Shirts × 6\n- [ ] Socks × 12\n\nEssentials\n- [ ] Charger × 6"]},
+    {"values":{"scale":"Per person"},"out":["PACKING LIST\n\nClothing\n- [ ] Shirts × 2\n- [ ] Socks × 4\n\nEssentials\n- [ ] Charger × 2"]},
+    {"values":{"scale":"Once for the trip"},"out":["PACKING LIST\n\nClothing\n- [ ] Shirts × 1\n- [ ] Socks × 2\n\nEssentials\n- [ ] Charger × 1"]},
+    {"values":{"people":"0"},"error":"Enter a whole number between 1 and 100."},
+    {"values":{"people":"1.5"},"error":"Enter a whole number between 1 and 100."},
+    {"values":{"people":"101"},"error":"Enter a whole number between 1 and 100."},
+    {"values":{"days":"366"},"error":"Enter a whole number between 1 and 365."},
+    {"values":{"input":"Vêtements | Chaussettes 🧦 | 2\nvêtements | Pull | 1\nVêtements | Gants | 10000","people":"100","days":"365"},"out":["PACKING LIST\n\nVêtements\n- [ ] Chaussettes 🧦 × 73000\n- [ ] Gants × 365000000\n\nvêtements\n- [ ] Pull × 36500"]},
+    {"values":{"input":"A | B | 0"},"error":"Enter a whole number between 1 and 10000."},
+    {"values":{"input":"A | B | x"},"error":"Enter a whole number between 1 and 10000."},
+    {"values":{"input":"A | B"},"error":"Row 1: use 3 nonempty values separated by |."},
+    {"values":{"people":" 2 ","days":"3.0"},"out":["PACKING LIST\n\nClothing\n- [ ] Shirts × 6\n- [ ] Socks × 12\n\nEssentials\n- [ ] Charger × 6"]},
+    {"values":{"people":"1e1"},"out":["PACKING LIST\n\nClothing\n- [ ] Shirts × 30\n- [ ] Socks × 60\n\nEssentials\n- [ ] Charger × 30"]},
+    {"values":{"input":"A | B | 10001"},"error":"Enter a whole number between 1 and 10000."}
+  ]
+}

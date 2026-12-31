@@ -1,0 +1,15 @@
+{
+  "id": "date-countdown",
+  "cases": [
+    {"out":["DATE COUNTDOWNS\nRenewal · 2026-09-30: 2 days ago\nTrip · 2026-10-20: in 18 days\nBirthday · 2026-11-03: in 32 days"]},
+    {"values":{"asof":"2024-02-28","input":"Event | 2024-03-01"},"out":["DATE COUNTDOWNS\nEvent · 2024-03-01: in 2 days"]},
+    {"values":{"input":"Today | 2026-10-02"},"out":["DATE COUNTDOWNS\nToday · 2026-10-02: today"]},
+    {"values":{"input":"A | 2026-10-05\nB | 2026-10-05\nC | 2026-10-03"},"out":["DATE COUNTDOWNS\nC · 2026-10-03: in 1 days\nA · 2026-10-05: in 3 days\nB · 2026-10-05: in 3 days"]},
+    {"values":{"input":"A | 2025-02-29"},"error":"Enter a valid calendar date."},
+    {"values":{"input":"A | tomorrow"},"error":"Dates must use YYYY-MM-DD."},
+    {"values":{"asof":"9999-12-31","input":"Début | 0000-01-01\n終わり 🎉 | 9999-12-31"},"out":["DATE COUNTDOWNS\nDébut · 0000-01-01: 3652424 days ago\n終わり 🎉 · 9999-12-31: today"]},
+    {"values":{"asof":"2026-10-02 "},"error":"Dates must use YYYY-MM-DD."},
+    {"values":{"input":"A"},"error":"Row 1: use 2 nonempty values separated by |."},
+    {"values":{"input":"Tomorrow | 2026-10-03\nYesterday | 2026-10-01"},"out":["DATE COUNTDOWNS\nYesterday · 2026-10-01: 1 days ago\nTomorrow · 2026-10-03: in 1 days"]}
+  ]
+}
