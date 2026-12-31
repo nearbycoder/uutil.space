@@ -1,0 +1,39 @@
+namespace text.slug
+
+pub fn spec() -> kit.Spec {
+    text.live([
+        text.input("Article title or phrase", "Source text", "Crème & API Launch: Summer 2026", 10),
+        kit.Field {
+            key: "separator", label: "Slug separator", title: "Separator", value: "-", setting: true,
+            kind: .Select([("-", "Hyphen (-)"), ("_", "Underscore (_)")]),
+        },
+    ])
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let sep = i.get("separator")
+    let classes = text.ucd.letters()
+    let wide = text.ucd.normalize(i.get("in"), "NFKD")
+    let plain = ""
+    let k: u64 = 0
+    while k < wide.len() {
+        let c = text.at(wide, k)
+        k += text.width(c)
+        if c == '&' { kit.put(mut plain, " and ") }
+        else if text.letter_class(classes, c) != 3 { std.text.push_scalar(mut plain, c) }
+    }
+    let low = text.ucd.lower(plain)
+    let out = ""
+    let gap = false
+    k = 0
+    while k < low.len() {
+        let c = text.at(low, k)
+        k += text.width(c)
+        let m = text.letter_class(classes, c)
+        if m == 0 || m == 3 { gap = true; continue }
+        if gap && !out.is_empty() { kit.put(mut out, sep) }
+        gap = false
+        std.text.push_scalar(mut out, c)
+    }
+    kit.text(move out)
+}

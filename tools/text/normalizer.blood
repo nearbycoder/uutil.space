@@ -1,0 +1,44 @@
+namespace text.normalizer
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Unicode text", "Cafe\u{301} — ﬁle ①"),
+        text.pick("form", "Normalization form", "NFC|NFD|NFKC|NFKD"),
+        text.pick("format", "Output format", "Analysis JSON|Normalized text"),
+    ], "normalized-text.txt")
+}
+
+priv fn inspect(mut r: text.Report, name: str, s: str) {
+    let points = text.chars(s)
+    text.key(mut r, name)
+    text.open(mut r, "{")
+    text.put_int(mut r, "codePoints", points)
+    text.put_int(mut r, "utf16Units", kit.js_len(s))
+    text.put_int(mut r, "utf8Bytes", s.len())
+    let preview: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() && preview.len() < 256 {
+        let c = text.at(s, i)
+        preview.push(text.code_point(c))
+        i += text.width(c)
+    }
+    text.put_list(mut r, "preview", preview)
+    text.put_int(mut r, "omittedCodePoints", points - preview.len())
+    text.close(mut r, "}")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("input")
+    let form = i.get("form")
+    let normalized = text.ucd.normalize(input, form)
+    if i.get("format") == "Normalized text" { return text.done(move normalized)? }
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_str(mut r, "form", form)
+    text.put_bool(mut r, "changed", normalized != input)
+    text.put_str(mut r, "normalized", normalized)
+    inspect(mut r, "before", input)
+    inspect(mut r, "after", normalized)
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

@@ -1,0 +1,205 @@
+/// Case mapping, character classes and normalization over the compact tables in
+/// `ucd_tables.blood`. The standard library's tables cost three to four times as much compressed
+/// WASM and have no compatibility mappings. Tables are unpacked once per call, when text needs them.
+namespace text.ucd
+
+/// Reads one little-endian base-128 number.
+@inline(never)
+priv fn read(table: [u8], mut i: u64) -> u32 {
+    let n: u32 = 0
+    let shift: u32 = 0
+    while i < table.len() {
+        let b = table[i].to_u32()
+        i += 1
+        n = n | ((b & 127) << shift)
+        if b < 128 || shift >= 28 { break }
+        shift += 7
+    }
+    n
+}
+
+priv fn signed(n: u32) -> i64 {
+    let half = (n >> 1).to_i64()
+    if n % 2 == 1 { -half - 1 } else { half }
+}
+
+// ── Character classes ──────────────────────────────────────────────────────
+
+/// Characters `from..=to` of class `kind`.
+@derive(Copy)
+pub struct Span { priv from: u32, priv to: u32, priv kind: u32 }
+
+/// Unpacks a class table whose entries are `gap, length * scale + class`.
+@inline(never)
+pub fn spans(table: [u8], scale: u32) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let i: u64 = 0
+    let next: u32 = 0
+    while i < table.len() {
+        let from = next + read(table, mut i)
+        let v = read(table, mut i)
+        let to = from + v / scale
+        out.push(Span { from, to, kind: v % scale })
+        next = to + 1
+    }
+    out
+}
+
+/// The class of `c`, or 0.
+@inline(never)
+pub fn class(spans: [Span], c: u32) -> u32 {
+    let lo: u64 = 0
+    let hi = spans.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if spans[mid].to < c { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < spans.len() && spans[lo].from <= c { spans[lo].kind } else { 0 }
+}
+
+/// Classes 1 letter, 2 number, 3 mark.
+pub fn letters() -> Vec<Span> { spans(LNM, 4) }
+
+// ── Case ───────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv struct Run { from: u32, count: u32, step: u32, delta: i64 }
+
+@inline(never)
+priv fn runs() -> Vec<Run> {
+    let out: Vec<Run> = []
+    let i: u64 = 0
+    let from: u32 = 0
+    while i < CASE.len() {
+        from += read(CASE, mut i)
+        let n = read(CASE, mut i)
+        let delta = signed(read(CASE, mut i))
+        out.push(Run { from, count: n / 2, step: 1 + n % 2, delta })
+    }
+    out
+}
+
+/// `c` moved from upper to lower case, or back.
+@inline(never)
+priv fn shift(runs: [Run], c: u32, up: bool) -> u32 {
+    // Chinese, Japanese, Yi and Korean text has no case and would scan every run.
+    if (c >= 0x2E80 && c < 0xA640) || (c >= 0xAC00 && c < 0xFF00) { return c }
+    for r in runs {
+        let x = if up { c.to_i64() - r.delta } else { c.to_i64() }
+        let from = r.from.to_i64()
+        if x < from { continue }
+        let d = (x - from).to_u64()
+        if d < (r.count * r.step).to_u64() && d % r.step.to_u64() == 0 {
+            return (if up { x } else { x + r.delta }).to_u32()
+        }
+    }
+    c
+}
+
+/// Punctuation, modifiers and marks that a word may contain without ending it.
+priv fn ignorable(c: u32) -> bool {
+    c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' || c == 0xA8 || c == 0xAD || c == 0xAF || c == 0xB4
+        || c == 0xB7 || c == 0xB8 || (c >= 0x2B0 && c < 0x370) || c == 0x387 || (c >= 0x483 && c < 0x48A)
+        || (c >= 0x591 && c < 0x5C8) || (c >= 0x610 && c < 0x61B) || (c >= 0x64B && c < 0x660)
+        || (c >= 0x1AB0 && c < 0x1B00) || (c >= 0x1DC0 && c < 0x1E00) || (c >= 0x200B && c < 0x2010)
+        || c == 0x2018 || c == 0x2019 || c == 0x2024 || c == 0x2027 || (c >= 0x202A && c < 0x202F)
+        || (c >= 0x2060 && c < 0x2070) || (c >= 0x20D0 && c < 0x20F1) || (c >= 0xFE00 && c < 0xFE10)
+        || (c >= 0xFE20 && c < 0xFE30) || c == 0xFEFF || (c >= 0x1F3FB && c <= 0x1F3FF)
+}
+
+priv fn cased(runs: [Run], c: u32) -> bool {
+    shift(runs, c, false) != c || shift(runs, c, true) != c || c == 0xDF || c == 0xAA || c == 0xBA
+}
+
+/// Whether the sigma in `s[i..i + 2]` ends a word and is written `ς`.
+@inline(never)
+priv fn final_sigma(runs: [Run], s: str, i: u64) -> bool {
+    let j = i
+    let before = false
+    while j > 0 {
+        j -= 1
+        if !s.is_char_boundary(j) { continue }
+        let c = text.at(s, j)
+        if ignorable(c) { continue }
+        before = cased(runs, c)
+        break
+    }
+    if !before { return false }
+    j = i + 2
+    while j < s.len() {
+        let c = text.at(s, j)
+        if !ignorable(c) { return !cased(runs, c) }
+        j += text.width(c)
+    }
+    true
+}
+
+/// `s.toLowerCase()`.
+@inline(never)
+pub fn lower(s: str) -> str {
+    let out = ""
+    let table: Vec<Run> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        if c < 128 {
+            out.push_byte(std.text.ascii_lower(c.to_u8()))
+        } else {
+            if table.is_empty() { table = runs() }
+            if c == 0x130 { kit.put(mut out, "i\u{307}") }
+            else if c == 0x3A3 && final_sigma(table, s, i) { kit.put(mut out, "ς") }
+            else { std.text.push_scalar(mut out, shift(table, c, false)) }
+        }
+        i += text.width(c)
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Odd { from: u32, count: u64, to: [u32; 3] }
+
+@inline(never)
+priv fn odd_uppers() -> Vec<Odd> {
+    let out: Vec<Odd> = []
+    let i: u64 = 0
+    let from: u32 = 0
+    let last: i64 = 0
+    while i < UPPER.len() {
+        from += read(UPPER, mut i)
+        let count = read(UPPER, mut i).to_u64()
+        let to: [u32; 3] = [0, 0, 0]
+        for k in 0..count {
+            last += signed(read(UPPER, mut i))
+            if k < 3 { to[k] = last.to_u32() }
+        }
+        out.push(Odd { from, count, to })
+    }
+    out
+}
+
+/// `s.toUpperCase()`.
+@inline(never)
+pub fn upper(s: str) -> str {
+    let out = ""
+    let table: Vec<Run> = []
+    let odd: Vec<Odd> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        i += text.width(c)
+        if c < 128 {
+            out.push_byte(std.text.ascii_upper(c.to_u8()))
+            continue
+        }
+        if table.is_empty() { table = runs(); odd = odd_uppers() }
+        let found = false
+        for o in odd {
+            if o.from != c { continue }
+            for k in 0..3 { if k < o.count { std.text.push_scalar(mut out, o.to[k]) } }
+            found = true
+            break
+        }
+        if !found { std.text.push_scalar(mut out, shift(table, c, true)) }
+    }
+    out
+}

@@ -1,0 +1,21 @@
+{"id":"slug-generator","cases":[
+{"values":{"separator":"-"},"out":["creme-and-api-launch-summer-2026"]},
+{"values":{"separator":"_"},"out":["creme_and_api_launch_summer_2026"]},
+{"values":{"in":"Hello, World!","separator":"_"},"out":["hello_world"]},
+{"values":{"in":"Crème & API Launch","separator":"-"},"out":["creme-and-api-launch"]},
+{"values":{"in":"","separator":"-"},"out":[""]},
+{"values":{"in":"---","separator":"-"},"out":[""]},
+{"values":{"in":"_a__b_","separator":"_"},"out":["a_b"]},
+{"values":{"in":"a & b&c","separator":"-"},"out":["a-and-b-and-c"]},
+{"values":{"in":"&","separator":"-"},"out":["and"]},
+{"values":{"in":"İstanbul ΣΑΣ ẞ ﬁ ①② ½ ㈱ ™","separator":"-"},"out":["istanbul-σας-ß-fi-12-1-2-株-tm"]},
+{"values":{"in":"漢字 かな ガ ﾊﾟ 한글","separator":"-"},"out":["漢字-かな-カ-ハ-한글"]},
+{"values":{"in":"हिन्दी भाषा","separator":"-"},"out":["हनद-भष"]},
+{"values":{"in":"😀 a 😀","separator":"-"},"out":["a"]},
+{"values":{"in":"á-́b","separator":"-"},"out":["a-b"]},
+{"values":{"in":"Ünïcödé 👨‍👩‍👧 漢字かな עברית हिन्दी ẹ́ ΑΣ ß ŉ ǅ İI ﬁ\r\nx y　z\n","separator":"_"},"out":["unicode_漢字かな_עברית_हनद_e_ας_ß_ʼn_dz_ii_fi_x_y_z"]},
+{"values":{"in":"Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé Ünïcödé ","separator":"-"},"out":["unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode-unicode"]},
+{"values":{"in":"𝐀𝐁 Ⅳ ٣","separator":"-"},"out":["ab-iv-٣"]},
+{"values":{"in":"\r\n x \r\n","separator":"-"},"out":["x"]},
+{"values":{"in":"don't stop","separator":"_"},"out":["don_t_stop"]}
+]}

@@ -1,0 +1,32 @@
+namespace text
+
+/// Turns figures and notes into text blocks, because fixtures compare text only.
+priv fn flat(i: kit.Input) -> Result<kit.Out, kit.Fail> {
+    match move run(i) {
+        .Ok(out) => {
+            let texts: Vec<kit.Block> = []
+            for b in out.blocks {
+                match b {
+                    .Metrics(items) => {
+                        for m in items {
+                            texts.push(.Text { text: m.0.clone() })
+                            texts.push(.Text { text: m.1.clone() })
+                        }
+                    },
+                    .Note { text, .. } => texts.push(.Text { text: text.clone() }),
+                    _ => {},
+                }
+            }
+            .Ok(kit.blocks(move texts))
+        },
+        .Err(e) => .Err(move e),
+    }
+}
+
+test "text metrics golden" {
+    provide { std.sys.Host } {
+        let bad = golden.replay("tests/golden/text-metrics", spec, flat)
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.len() == 0
+    }
+}

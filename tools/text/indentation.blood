@@ -1,0 +1,56 @@
+namespace text.indentation
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Indented text", "    function hello() {\n        return 'world';\n    }"),
+        text.pick("operation", "Operation", "Remove common indent|Tabs to spaces|Spaces to tabs|Add indent"),
+        text.count("width", "Tab / indent width", "4"),
+    ], "indented-text.txt")
+}
+
+/// Bytes and visual columns of the leading spaces and tabs.
+priv fn measure(line: str, width: u64) -> (u64, u64) {
+    let columns: u64 = 0
+    let n: u64 = 0
+    while n < line.len() {
+        if line.byte(n) == '\t' { columns += width - columns % width }
+        else if line.byte(n) == ' ' { columns += 1 }
+        else { break }
+        n += 1
+    }
+    (n, columns)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let width = text.whole(i.get("width"), 1, 16)?
+    let input = text.crlf(i.get("input"))
+    let lines = text.cut(input, "\n")
+    let op = i.get("operation")
+    let common = std.u64.MAX
+    for line in lines {
+        let (n, columns) = measure(line, width)
+        if n < line.len() { common = std.num.min(common, columns) }
+    }
+    let out = ""
+    for k in 0..lines.len() {
+        if k > 0 { kit.put(mut out, "\n") }
+        let line: view str = lines[k]
+        let (n, columns) = measure(line, width)
+        let blank = n == line.len()
+        if op == "Add indent" {
+            if !blank { text.fill(mut out, " ", width) }
+            kit.put(mut out, line)
+            continue
+        }
+        if op == "Remove common indent" {
+            if blank { continue }
+            columns -= common
+        } else if op == "Spaces to tabs" {
+            text.fill(mut out, "\t", columns / width)
+            columns = columns % width
+        }
+        text.fill(mut out, " ", columns)
+        kit.put(mut out, line[n..line.len()])
+    }
+    text.done(move out)?
+}

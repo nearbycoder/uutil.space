@@ -1,0 +1,69 @@
+namespace text.affixes
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text lines", "alpha\nbeta\ngamma"),
+        text.free(text.line("prefix", "Prefix", "{n}. ")),
+        text.free(text.line("suffix", "Suffix", "")),
+        text.pick("mode", "Operation", "Add|Remove once"),
+        text.pick("blank", "Whitespace-only lines", "Leave unchanged|Process"),
+        text.count("start", "First sequence number", "1"),
+        text.count("width", "Number zero-padding width", "1"),
+        text.pick("mismatch", "Removal when affixes do not match", "Leave unchanged|Error"),
+    ], "affixed-lines.txt")
+}
+
+priv fn line_break(b: u8) -> bool { b == '\n' || b == '\r' }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let number = text.whole(i.get("start"), 0, 1_000_000)?
+    let width = text.whole(i.get("width"), 1, 12)?
+    let prefix = i.get("prefix")
+    let suffix = i.get("suffix")
+    for b in 0..prefix.len() { if line_break(prefix.byte(b)) { fail .Msg("Prefix and suffix must be single-line text.") } }
+    for b in 0..suffix.len() { if line_break(suffix.byte(b)) { fail .Msg("Prefix and suffix must be single-line text.") } }
+    let input = i.get("input")
+    let clean = text.lf(input)
+    if text.cut(clean, "\n").len() > 50_000 { fail .Msg("Use at most 50,000 lines.") }
+    let add = i.get("mode") == "Add"
+    let skip = i.get("blank") == "Leave unchanged"
+    let strict = i.get("mismatch") == "Error"
+    let size = kit.js_len(input)
+    let out = ""
+    let from: u64 = 0
+    let line_no: u64 = 0
+    while from < input.len() || line_no == 0 {
+        let end = from
+        while end < input.len() && !line_break(input.byte(end)) { end += 1 }
+        let line: view str = input[from..end]
+        line_no += 1
+        let next = end
+        if next < input.len() { next += if std.text.matches_at(input, next, "\r\n") { 2 } else { 1 } }
+        if skip && text.is_blank(line) {
+            kit.put(mut out, input[from..next])
+            from = next
+            continue
+        }
+        let n = ""
+        text.put_padded(mut n, number, width, "0")
+        number += 1
+        let head = text.swap(prefix, "{n}", n)
+        let tail = text.swap(suffix, "{n}", n)
+        let extra = kit.js_len(head) + kit.js_len(tail)
+        if add {
+            size += extra
+            if size > 2_000_000 { fail .Msg("Affixed output exceeds 2 MB.") }
+            kit.put(mut out, head)
+            kit.put(mut out, line)
+            kit.put(mut out, tail)
+        } else if line.len() >= head.len() + tail.len() && line.starts_with(head) && line.ends_with(tail) {
+            kit.put(mut out, line[head.len()..line.len() - tail.len()])
+        } else {
+            if strict { fail .Msg("Affixes do not match line $line_no.") }
+            kit.put(mut out, line)
+        }
+        kit.put(mut out, input[end..next])
+        from = next
+    }
+    text.done(move out)?
+}

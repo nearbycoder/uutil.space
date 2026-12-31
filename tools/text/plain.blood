@@ -1,0 +1,26 @@
+/// Field and spec helpers for the hand-made tools, whose limit is 1,000,000 characters.
+namespace text
+
+/// The main text box. `label` was its placeholder in the original, `title` is what people see.
+@inline(never)
+pub fn input(label: str, title: str, value: str, rows: u32) -> kit.Field {
+    kit.Field {
+        key: "in", label: label.clone(), title: title.clone(), placeholder: label.clone(), value: value.clone(),
+        kind: .Area { rows },
+    }
+}
+
+@inline(never)
+pub fn check(key: str, label: str, on: bool) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: if on { "true" } else { "false" }, kind: .Check, setting: true }
+}
+
+/// A tool that follows its input while the person types.
+@inline(never)
+pub fn live(move fields: Vec<kit.Field>) -> kit.Spec { kit.Spec { fields: move fields, live: true } }
+
+/// A tool with one button.
+@inline(never)
+pub fn button(move fields: Vec<kit.Field>, label: str) -> kit.Spec {
+    kit.Spec { fields: move fields, actions: [kit.Action { label: label.clone() }] }
+}

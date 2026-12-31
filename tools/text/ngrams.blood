@@ -1,0 +1,90 @@
+namespace text.ngrams
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text to analyze", "Build local tools. Build local tools that work offline. Local tools stay fast."),
+        text.count("size", "Words per phrase", "2"),
+        text.pick("case", "Letter case", "Ignore case|Case sensitive"),
+        text.pick("boundary", "Phrase boundaries", "Stop at punctuation|Continuous words"),
+        text.count("minimum", "Minimum occurrences", "2"),
+        text.count("limit", "Maximum results", "50"),
+    ], "phrase-frequencies.json")
+}
+
+/// Words of `s` as byte ranges, with an empty range wherever a phrase must stop.
+priv fn tokens(s: str, stops: bool) -> Vec<(u64, u64)> {
+    let classes = text.ucd.letters()
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        let from = i
+        let k = text.letter_class(classes, c)
+        i += text.width(c)
+        if k == 0 || k == 3 {
+            if stops && k == 0 && c != '\'' && c != 0x2019 && c != ' ' && c != '\t' { out.push((0, 0)) }
+            continue
+        }
+        while i < s.len() {
+            let d = text.at(s, i)
+            let next = i + text.width(d)
+            // An apostrophe stays inside a word when a letter or number follows it.
+            if (d == '\'' || d == 0x2019) && next < s.len() {
+                let m = text.letter_class(classes, text.at(s, next))
+                if m == 0 || m == 3 { break }
+            } else if text.letter_class(classes, d) == 0 { break }
+            i = next
+        }
+        out.push((from, i))
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let size = text.whole(i.get("size"), 2, 8)?
+    let minimum = text.whole(i.get("minimum"), 1, 20_000)?
+    let limit = text.whole(i.get("limit"), 1, 1000)?
+    let s = i.get("input")
+    if i.get("case") == "Ignore case" { s = text.ucd.lower(s) }
+    let list = tokens(s, i.get("boundary") == "Stop at punctuation")
+    let words: u64 = 0
+    let windows: u64 = 0
+    // Words since the last stop.
+    let run: u64 = 0
+    let counts: Map<str, u64> = Map.new()
+    for n in 0..list.len() {
+        if list[n].1 == 0 { run = 0; continue }
+        words += 1
+        run += 1
+        if words > 20_000 { fail .Msg("Use at most 20,000 words.") }
+        if run < size { continue }
+        let phrase = ""
+        for k in n + 1 - size..n + 1 {
+            if !phrase.is_empty() { kit.put(mut phrase, " ") }
+            kit.put(mut phrase, s[list[k].0..list[k].1])
+        }
+        text.tally(mut counts, move phrase)
+        windows += 1
+    }
+    let distinct = counts.len()
+    let ranked = text.ranked(move counts, minimum)
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_int(mut r, "words", words)
+    text.put_int(mut r, "windows", windows)
+    text.put_int(mut r, "distinctPhrases", distinct)
+    text.put_int(mut r, "matchingPhrases", ranked.len())
+    text.key(mut r, "results")
+    text.open(mut r, "[")
+    for n in 0..std.num.min(limit, ranked.len()) {
+        text.next(mut r)
+        text.open(mut r, "{")
+        text.put_str(mut r, "phrase", ranked[n].0)
+        text.put_int(mut r, "count", ranked[n].1)
+        text.put_raw(mut r, "sharePercent", kit.num(ranked[n].1.to_f64() / windows.to_f64() * 100.0))
+        text.close(mut r, "}")
+    }
+    text.close(mut r, "]")
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

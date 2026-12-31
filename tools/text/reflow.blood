@@ -1,0 +1,79 @@
+namespace text.reflow
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text to wrap", "Developer tools should feel quick, predictable, and comfortable on every screen.\n\nKeep the important work close and the distractions out of the way."),
+        text.count("width", "Maximum line width (including indent)", "40"),
+        text.count("indent", "Indent spaces", "0"),
+        text.pick("mode", "Paragraph handling", "Reflow paragraphs|Wrap each line|Single paragraph"),
+        text.pick("words", "Long words", "Preserve|Break"),
+    ], "wrapped-text.txt")
+}
+
+/// Splits at `/\n[ \t]*\n+/`.
+priv fn paragraphs(s: str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) != '\n' { i += 1; continue }
+        let j = i + 1
+        while j < s.len() && (s.byte(j) == ' ' || s.byte(j) == '\t') { j += 1 }
+        if j >= s.len() || s.byte(j) != '\n' { i = j; continue }
+        while j < s.len() && s.byte(j) == '\n' { j += 1 }
+        let part: view str = s[from..i]
+        out.push(part)
+        from = j
+        i = j
+    }
+    let part: view str = s[from..s.len()]
+    out.push(part)
+    out
+}
+
+priv fn wrap(mut out: str, s: str, indent: u64, room: u64, hard: bool) {
+    let used: u64 = 0
+    let lines: u64 = 0
+    let i = text.skip_space(s, 0)
+    while i < s.len() {
+        let end = text.skip_word(s, i)
+        let left = text.chars(s[i..end])
+        if used > 0 && used + 1 + left <= room {
+            kit.put(mut out, " ")
+            used += 1 + left
+        } else {
+            while true {
+                if lines > 0 { kit.put(mut out, "\n") }
+                lines += 1
+                text.fill(mut out, " ", indent)
+                if !hard || left <= room { break }
+                let cut = i
+                for _k in 0..room { cut += text.width(text.at(s, cut)) }
+                kit.put(mut out, s[i..cut])
+                i = cut
+                left -= room
+            }
+            used = left
+        }
+        kit.put(mut out, s[i..end])
+        i = text.skip_space(s, end)
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let width = text.whole(i.get("width"), 10, 240)?
+    let indent = text.whole(i.get("indent"), 0, 40)?
+    if indent >= width { fail .Msg("Indent must be smaller than the line width.") }
+    let input = text.lf(i.get("input"))
+    let mode = i.get("mode")
+    let each = mode == "Wrap each line"
+    let body = text.trim(input).to_owned()
+    let parts = if each { text.cut(input, "\n") } else if mode == "Single paragraph" { text.cut(body, "") } else { paragraphs(body) }
+    let out = ""
+    let hard = i.get("words") == "Break"
+    for n in 0..parts.len() {
+        if n > 0 { kit.put(mut out, if each { "\n" } else { "\n\n" }) }
+        wrap(mut out, parts[n], indent, width - indent, hard)
+    }
+    text.done(move out)?
+}

@@ -1,0 +1,177 @@
+/// Unicode normalization forms (UAX #15) over the tables in `ucd_tables.blood`.
+namespace text.ucd
+
+/// Unpacked decompositions, plus a hash chain from second characters to composable pairs.
+pub struct Forms {
+    priv from: Vec<u32> = []
+    priv heads: Vec<u8> = []
+    priv first: Vec<u32> = []
+    priv rest_at: Vec<u32> = []
+    priv rest: Vec<u32> = []
+    priv chain: Vec<u32> = []
+    priv bucket: Vec<u32> = []
+    priv order: Vec<Span> = []
+}
+
+priv const NONE: u32 = 0xFFFFFFFF
+priv const BUCKETS: u64 = 1024
+
+@inline(never)
+priv fn load() -> Forms {
+    let f = Forms { order: spans(CCC, 64) }
+    f.bucket = Vec.filled<u32>(BUCKETS, NONE)
+    let g: u64 = 0
+    let a: u64 = 0
+    let b: u64 = 0
+    let from: u32 = 0
+    let head: i64 = 0
+    // The previous result's characters after the first, and how many of them count.
+    let prev = Vec.filled<i64>(64, 0)
+    let known: u64 = 0
+    for n in 0..DECOMP_HEADS.len() {
+        from += read(DECOMP_GAPS, mut g)
+        head += signed(read(DECOMP_FIRST, mut a))
+        let extra = (DECOMP_HEADS[n] / 4).to_u64() - 1
+        f.from.push(from)
+        f.heads.push(DECOMP_HEADS[n])
+        f.first.push(head.to_u32())
+        f.rest_at.push(f.rest.len().to_u32())
+        let before = head
+        for k in 0..extra {
+            let v = (if k < known { prev[k] } else { before }) + signed(read(DECOMP_REST, mut b))
+            before = v
+            prev[k] = v
+            f.rest.push(v.to_u32())
+        }
+        known = extra
+        let link = NONE
+        if DECOMP_HEADS[n] == 8 {
+            let slot = f.rest[f.rest.len() - 1].to_u64() % BUCKETS
+            link = f.bucket[slot]
+            f.bucket[slot] = n.to_u32()
+        }
+        f.chain.push(link)
+    }
+    f
+}
+
+@inline(never)
+priv fn push_decomposed(f: Forms, mut out: Vec<u32>, c: u32, compat: bool, depth: u32) {
+    if c >= 0xAC00 && c <= 0xD7A3 {
+        let s = c - 0xAC00
+        out.push(0x1100 + s / 588)
+        out.push(0x1161 + s % 588 / 28)
+        if s % 28 > 0 { out.push(0x11A7 + s % 28) }
+        return
+    }
+    let lo: u64 = 0
+    let hi = f.from.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if f.from[mid] < c { lo = mid + 1 } else { hi = mid }
+    }
+    if c < 0xA0 || depth > 8 || lo >= f.from.len() || f.from[lo] != c || (!compat && f.heads[lo] % 4 == 2) {
+        out.push(c)
+        return
+    }
+    push_decomposed(f, mut out, f.first[lo], compat, depth + 1)
+    let from = f.rest_at[lo].to_u64()
+    for k in 0..(f.heads[lo] / 4).to_u64() - 1 { push_decomposed(f, mut out, f.rest[from + k], compat, depth + 1) }
+}
+
+/// Position of `c` in the canonical order of combining marks; 0 for a base character.
+priv fn rank(f: Forms, c: u32) -> u32 { if c < 0x300 { 0 } else { class(f.order, c) } }
+
+/// Sorts each run of combining marks by rank, keeping equal ranks in place.
+@inline(never)
+priv fn reorder(f: Forms, mut s: Vec<u32>) {
+    let i: u64 = 0
+    while i < s.len() {
+        if rank(f, s[i]) == 0 { i += 1; continue }
+        let run: Vec<(u32, u32)> = []
+        let from = i
+        let sorted = true
+        while i < s.len() {
+            let r = rank(f, s[i])
+            if r == 0 { break }
+            if !run.is_empty() && run[run.len() - 1].0 > r { sorted = false }
+            run.push((r, s[i]))
+            i += 1
+        }
+        if sorted { continue }
+        // One pass per rank stays linear for absurdly long runs.
+        let to = from
+        for want in 1..64u32 {
+            for m in run { if m.0 == want { s[to] = m.1; to += 1 } }
+        }
+    }
+}
+
+/// The character that `a` followed by `b` composes to, or `NONE`.
+@inline(never)
+priv fn pair(f: Forms, a: u32, b: u32) -> u32 {
+    if a >= 0x1100 && a < 0x1113 && b >= 0x1161 && b < 0x1176 { return 0xAC00 + ((a - 0x1100) * 21 + b - 0x1161) * 28 }
+    if a >= 0xAC00 && a <= 0xD7A3 && (a - 0xAC00) % 28 == 0 && b > 0x11A7 && b < 0x11C3 { return a + b - 0x11A7 }
+    let n = f.bucket[b.to_u64() % BUCKETS]
+    while n != NONE {
+        let i = n.to_u64()
+        if f.first[i] == a && f.rest[f.rest_at[i].to_u64()] == b { return f.from[i] }
+        n = f.chain[i]
+    }
+    NONE
+}
+
+@inline(never)
+priv fn composed(f: Forms, s: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let base: u64 = 0
+    let has_base = false
+    let last: u32 = 0
+    for c in s {
+        let r = rank(f, c)
+        // `last` is the rank of the previous kept mark; a mark is blocked by an equal or higher one.
+        if has_base && (out.len() == base + 1 || last < r) {
+            let both = pair(f, out[base], c)
+            if both != NONE { out[base] = both; continue }
+        }
+        if r == 0 { base = out.len(); has_base = true }
+        last = r
+        out.push(c)
+    }
+    out
+}
+
+/// `s.normalize(form)`, where `form` is `"NFC"`, `"NFD"`, `"NFKC"` or `"NFKD"`.
+@inline(never)
+pub fn normalize(s: str, form: str) -> str {
+    let compat = form.len() == 4
+    let compose = form.ends_with("C")
+    // Nothing below U+00A0 decomposes, and nothing below U+0300 changes under NFC.
+    let limit: u32 = if compose && !compat { 0x300 } else { 0xA0 }
+    let i: u64 = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        if c >= limit { break }
+        i += text.width(c)
+    }
+    if i >= s.len() { return s.clone() }
+    let f = load()
+    let points: Vec<u32> = []
+    i = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        push_decomposed(f, mut points, c, compat, 0)
+        i += text.width(c)
+    }
+    reorder(f, mut points)
+    if compose { points = composed(f, points) }
+    let out = ""
+    for c in points { std.text.push_scalar(mut out, c) }
+    out
+}
+
+/// Whether `c` is a mark placed above its base letter (combining class 230).
+pub fn is_above(f: [Span], c: u32) -> bool { c >= 0x300 && class(f, c) == class(f, 0x300) }
+
+/// The spans that `is_above` reads.
+pub fn mark_order() -> Vec<Span> { spans(CCC, 64) }

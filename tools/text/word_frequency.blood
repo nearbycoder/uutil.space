@@ -1,0 +1,87 @@
+namespace text.word_frequency
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text to analyze", "Build useful tools. Build reliable tools. Make useful things."),
+        text.line("locale", "Language locale", "en"),
+        text.pick("case", "Letter case", "Ignore case|Case-sensitive"),
+        text.free(text.area("exclude", "Excluded words (one per line)", "the\na\nand")),
+        text.count("minimum", "Minimum word length", "1"),
+        text.count("limit", "Top results", "50"),
+    ], "word-frequency.json")
+}
+
+/// `s.normalize("NFC")`, then `toLocaleLowerCase(locale)` when `fold` is set.
+priv fn clean(s: str, fold: bool, locale: str) -> str {
+    let out = text.ucd.normalize(s, "NFC")
+    if !fold { return out }
+    if locale == "tr" || locale == "az" { out = text.swap(text.swap(out, "İ", "i"), "I", "ı") }
+    if locale == "lt" { out = dotted(out) }
+    text.ucd.lower(out)
+}
+
+/// Lithuanian keeps the dot of a lowercase i or j under another accent.
+priv fn dotted(s: str) -> str {
+    let marks = text.ucd.mark_order()
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = text.at(s, i)
+        i += text.width(c)
+        if c == 0xCC { kit.put(mut out, "i\u{307}\u{300}") }
+        else if c == 0xCD { kit.put(mut out, "i\u{307}\u{301}") }
+        else if c == 0x128 { kit.put(mut out, "i\u{307}\u{303}") }
+        else {
+            std.text.push_scalar(mut out, c)
+            let soft = c == 'I' || c == 'J' || c == 0x12E
+            if soft && i < s.len() && text.ucd.is_above(marks, text.at(s, i)) { kit.put(mut out, "\u{307}") }
+        }
+    }
+    out
+}
+
+/// Word boundaries depend on the browser's language data (Chinese, Japanese and Thai need whole
+/// dictionaries), so the page answers `words:<locale>\n<text>` with the canonical locale on the
+/// first line, or an empty line when it is unsupported, and one word-like segment on each other line.
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let answer = i.env.ask("words:${i.get("locale")}\n${i.get("input")}")?
+    let lines = text.cut(answer, "\n")
+    let tag = lines[0].to_owned()
+    if tag.is_empty() { fail .Msg("Choose a supported language locale, such as en, fr, or ja.") }
+    let locale = text.cut(tag, "-")[0].to_owned()
+    let minimum = text.whole(i.get("minimum"), 1, 100)?
+    let limit = text.whole(i.get("limit"), 1, 1000)?
+    let fold = i.get("case") == "Ignore case"
+    let excluded: Map<str, u64> = Map.new()
+    let list = text.crlf(i.get("exclude"))
+    for line in text.cut(list, "\n") { excluded.insert(clean(text.trim(line).to_owned(), fold, locale), 1) }
+    let counts: Map<str, u64> = Map.new()
+    let included: u64 = 0
+    for n in 1..lines.len() {
+        let word = clean(lines[n].to_owned(), fold, locale)
+        if text.chars(word) < minimum || excluded.contains(word) { continue }
+        included += 1
+        text.tally(mut counts, move word)
+    }
+    let unique = counts.len()
+    let ranked = text.ranked(move counts, 1)
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_int(mut r, "totalWords", lines.len() - 1)
+    text.put_int(mut r, "includedWords", included)
+    text.put_int(mut r, "uniqueWords", unique)
+    text.put_int(mut r, "omittedTerms", if unique > limit { unique - limit } else { 0 })
+    text.key(mut r, "frequencies")
+    text.open(mut r, "[")
+    for n in 0..std.num.min(limit, ranked.len()) {
+        text.next(mut r)
+        text.open(mut r, "{")
+        text.put_str(mut r, "word", ranked[n].0)
+        text.put_int(mut r, "count", ranked[n].1)
+        text.put_raw(mut r, "percent", text.rounded((100 * ranked[n].1).to_f64() / included.to_f64(), 2))
+        text.close(mut r, "}")
+    }
+    text.close(mut r, "]")
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

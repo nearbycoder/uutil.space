@@ -1,0 +1,26 @@
+# tool-id  namespace  bundle
+text-set-operations set_operations text
+text-reflow-wrap reflow text
+text-range-extractor ranges text
+text-line-affixes affixes text
+text-column-aligner columns text
+text-indentation indentation text
+text-line-numbering numbering text
+text-ngram-analyzer ngrams text
+text-literal-splitter literal text
+invisible-character-cleaner invisible text
+safe-template-renderer template text
+glob-pattern-tester glob text
+line-sort-dedupe line_sort text
+string-inspector inspector text
+string-case-converter cases text
+readability-analyzer readability text
+lorem-ipsum lorem text
+backslash-escape backslash text
+text-redactor redactor text
+unicode-inspector code_points text
+text-similarity similarity unicode
+text-truncate truncate unicode
+word-frequency-analyzer word_frequency unicode
+unicode-normalizer normalizer unicode
+slug-generator slug unicode

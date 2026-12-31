@@ -6,6 +6,9 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/text",
         "wasm/core",
+        "wasm/text",
+        "wasm/unicode",
     ]
 }

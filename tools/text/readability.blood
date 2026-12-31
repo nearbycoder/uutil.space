@@ -1,0 +1,127 @@
+namespace text.readability
+
+pub fn spec() -> kit.Spec {
+    let f = text.input("Paste prose, documentation, or interface copy", "Document", "Clear writing helps people move quickly. Short sentences make technical ideas easier to understand. Good documentation respects the reader's time.", 14)
+    f.help = "Metrics update as you type. Scores are estimates for English prose."
+    text.live([move f])
+}
+
+priv fn is_vowel(b: u8) -> bool { b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' }
+
+/// Vowel groups of a word, ignoring everything but a–z and a silent ending.
+priv fn syllables(word: str) -> u64 {
+    let w = ""
+    let k: u64 = 0
+    while k < word.len() {
+        let c = text.at(word, k)
+        k += text.width(c)
+        // The Kelvin sign and dotted I are the only other letters with an ASCII lowercase.
+        if c == 0x212A { w.push_byte('k') } else if c == 0x130 { w.push_byte('i') }
+        else if c < 128 && std.text.is_ascii_alpha(c.to_u8()) { w.push_byte(std.text.ascii_lower(c.to_u8())) }
+    }
+    if w.is_empty() { return 0 }
+    if w.len() <= 3 { return 1 }
+    let end = w.len()
+    if w.ends_with("es") || w.ends_with("ed") { end -= 2 } else if w.ends_with("e") { end -= 1 }
+    let groups: u64 = 0
+    let inside = false
+    for n in 0..end {
+        let v = is_vowel(w.byte(n))
+        if v && !inside { groups += 1 }
+        inside = v
+    }
+    std.num.max(groups, 1)
+}
+
+/// Words and their syllables: letters and numbers, joined by single apostrophes or hyphens.
+priv fn count_words(s: str) -> (u64, u64) {
+    let classes = text.ucd.letters()
+    let words: u64 = 0
+    let sum: u64 = 0
+    let from: u64 = 0
+    let open = false
+    let k: u64 = 0
+    while k <= s.len() {
+        let c: u32 = if k < s.len() { text.at(s, k) } else { 0 }
+        let m = text.letter_class(classes, c)
+        let next = k + text.width(c)
+        let part = m == 1 || m == 2
+        if !part && open && (c == '\'' || c == 0x2019 || c == '-') && next < s.len() {
+            let n = text.letter_class(classes, text.at(s, next))
+            part = n == 1 || n == 2
+        }
+        if part && !open { from = k }
+        if !part && open {
+            words += 1
+            sum += syllables(s[from..k])
+        }
+        open = part
+        k = next
+    }
+    (words, sum)
+}
+
+/// Runs of `.`, `!` and `?` that end the text or stand before whitespace, and paragraph count.
+priv fn count_breaks(s: str) -> (u64, u64) {
+    if s.is_empty() { return (0, 0) }
+    let sentences: u64 = 0
+    let paragraphs: u64 = 1
+    let breaks: u64 = 0
+    let last: u32 = 0
+    let k: u64 = 0
+    while k <= s.len() {
+        let c: u32 = if k < s.len() { text.at(s, k) } else { ' ' }
+        k += text.width(c)
+        if text.is_space(c) {
+            if last == '.' || last == '!' || last == '?' { sentences += 1 }
+            if c == '\n' { breaks += 1 }
+        } else {
+            if breaks > 1 { paragraphs += 1 }
+            breaks = 0
+        }
+        last = c
+    }
+    (std.num.max(sentences, 1), paragraphs)
+}
+
+/// `Math.round(x * 10) / 10`, as whole tenths.
+priv fn tenths(x: f64) -> i64 { (x * 10.0 + 0.5).floor().to_i64() }
+
+priv fn show(n: i64) -> str {
+    let a = if n < 0 { -n } else { n }
+    let out = if n < 0 { "-" } else { "" }
+    std.text.push_i64(mut out, a / 10)
+    if a % 10 > 0 {
+        kit.put(mut out, ".")
+        std.text.push_i64(mut out, a % 10)
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("in")
+    let s: view str = text.trim(input)
+    let (words, sounds) = count_words(s)
+    let (sentences, paragraphs) = count_breaks(s)
+    let ease = 0.0
+    let grade = 0.0
+    if words > 0 && sentences > 0 {
+        let length = words.to_f64() / sentences.to_f64()
+        let weight = sounds.to_f64() / words.to_f64()
+        ease = 206.835 - 1.015 * length - 84.6 * weight
+        grade = 0.39 * length + 11.8 * weight - 15.59
+    }
+    let e = tenths(ease)
+    let label = if e >= 800 { "Easy" } else if e >= 600 { "Standard" } else if e >= 300 { "Difficult" } else { "Very difficult" }
+    kit.blocks([
+        .Metrics([
+            ("Words", "$words"),
+            ("Sentences", "$sentences"),
+            ("Paragraphs", "$paragraphs"),
+            ("Reading time", "${show(tenths(words.to_f64() / 200.0))} min"),
+            ("Reading ease", show(e)),
+            ("Grade level", show(std.num.max(tenths(grade), 0))),
+        ]),
+        .Note { text: "Overall: $label", tone: "good" },
+    ])
+}

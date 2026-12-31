@@ -1,0 +1,71 @@
+namespace text.lorem
+
+pub fn spec() -> kit.Spec {
+    let f = text.count("count", "Paragraph count", "3")
+    f.optional = true
+    text.button([move f], "Generate")
+}
+
+priv const WORDS: str = "lorem ipsum dolor sit amet consectetur adipiscing elit integer viverra phasellus ornare placerat volutpat fermentum ultricies facilisi dictum scelerisque tempor"
+
+/// SplitMix64 over the page's random seed.
+priv struct Dice { state: u64 }
+
+@overflow(wrap)
+priv fn roll(mut d: Dice, sides: u64) -> u64 {
+    // Values past the last full multiple of `sides` would favour low results, so they roll again.
+    let fair = std.u64.MAX - std.u64.MAX % sides
+    while true {
+        d.state += 0x9E3779B97F4A7C15
+        let z = d.state
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+        z = z ^ (z >> 31)
+        if z < fair { return z % sides }
+    }
+    0
+}
+
+/// `parseInt(text, 10) || 1`, at least 1.
+priv fn wanted(s: str) -> u64 {
+    let t: view str = text.trim(s)
+    let n: u64 = 0
+    for k in 0..t.len() {
+        let b = t.byte(k)
+        if k == 0 && b == '+' { continue }
+        if !std.text.is_ascii_digit(b) { break }
+        if n < 1_000_000 { n = n * 10 + (b - '0').to_u64() }
+    }
+    std.num.max(n, 1)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let count = wanted(i.get("count"))
+    if count > 1000 { fail .Msg("Generate at most 1,000 paragraphs at a time.") }
+    let dice = Dice { state: 0 }
+    for b in i.env.seed {
+        dice.state = dice.state ^ b.to_u64()
+        let _ = roll(mut dice, 2)
+        dice.state = dice.state.rotate_left(8)
+    }
+    let words = text.cut(WORDS, " ")
+    let out = ""
+    for p in 0..count {
+        if p > 0 { kit.put(mut out, "\n\n") }
+        for s in 0..3 + p % 3 {
+            if s > 0 { kit.put(mut out, " ") }
+            for w in 0..8 + roll(mut dice, 9) {
+                let word: view str = words[roll(mut dice, words.len())]
+                if w > 0 {
+                    kit.put(mut out, " ")
+                    kit.put(mut out, word)
+                } else {
+                    out.push_byte(std.text.ascii_upper(word.byte(0)))
+                    kit.put(mut out, word[1..word.len()])
+                }
+            }
+            kit.put(mut out, ".")
+        }
+    }
+    kit.text(move out)
+}
