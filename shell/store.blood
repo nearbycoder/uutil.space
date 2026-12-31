@@ -83,7 +83,7 @@ priv fn runs(o: kit.JsonObj, key: str) -> Vec<Run> {
 pub fn read(raw: str, now_ms: i64) -> Store {
     let s = Store {}
     if raw.is_empty() || kit.js_len(raw) > 2_000_000 { return s }
-    let json = kit.parse_json(raw) catch { _ => return s }
+    let json = kit.parse_json(raw) catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => return s }
     let .Obj(o) = json else { return s }
     s.favorites = ids(o, "favorites", 100)
     s.recent = ids(o, "recent", 12)
@@ -115,8 +115,8 @@ pub fn Run.json(r: Run) -> kit.Json {
     o.set("id", .Str(r.id.clone()))
     o.set("name", .Str(r.name.clone()))
     o.set("toolId", .Str(r.tool.clone()))
-    o.set("fields", .Arr(r.fields.clone()))
     o.set("created", .Num(r.created))
+    o.set("fields", .Arr(r.fields.clone()))
     .Obj(move o)
 }
 

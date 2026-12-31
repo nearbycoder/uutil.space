@@ -36,9 +36,11 @@ let toastTimer;
 function toast(text) {
 	const t = $("#toast");
 	t.textContent = text;
-	t.classList.add("on");
+	// A popover sits above an open dialog. Closing it first puts it on top again.
+	t.hidePopover();
+	t.showPopover();
 	clearTimeout(toastTimer);
-	toastTimer = setTimeout(() => t.classList.remove("on"), 3200);
+	toastTimer = setTimeout(() => t.hidePopover(), 3200);
 }
 async function copy(text, button) {
 	try {

@@ -2,7 +2,7 @@
   "id": "/",
   "short_name": "uutil",
   "name": "uutil.space — Everyday & Developer Tools",
-  "description": "Your local toolkit for everyday planning, shopping, budgets, and developer workflows.",
+  "description": "172 fast tools for text, data and numbers. Everything runs on your device.",
   "scope": "/",
   "icons": [
     {
@@ -18,6 +18,6 @@
   ],
   "start_url": "/",
   "display": "standalone",
-  "theme_color": "#111314",
-  "background_color": "#111314"
+  "theme_color": "#0a0a0a",
+  "background_color": "#0a0a0a"
 }

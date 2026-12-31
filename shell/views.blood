@@ -298,7 +298,7 @@ pub fn respond(i: kit.Input, action: str) -> Page {
     let p = Page {}
     let s = read(i.get("store"), i.env.now_ms)
     let view = i.get("view")
-    let cut = std.text.find(action, ":") catch { _ => action.len() }
+    let cut = std.text.find(action, ":") catch { std.NotFound { .. } => action.len() }
     let verb = action[0..cut].clone()
     let id = if cut < action.len() { action[cut + 1..action.len()].clone() } else { "" }
     let url = ""
@@ -312,7 +312,7 @@ pub fn respond(i: kit.Input, action: str) -> Page {
         ""
     } catch {
         kit.Fail.Msg(m) => move m,
-        kit.Fail.Need(_) => "",
+        kit.Fail.Need(what) => "This needs $what, which is unavailable here.",
     }
     if !problem.is_empty() { tell(mut p, "toast", problem) }
     if p.html.is_empty() {

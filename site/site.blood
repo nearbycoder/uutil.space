@@ -46,6 +46,22 @@ priv fn compact(src: str) -> str {
     out
 }
 
+priv fn tag_of(text: str) -> Vec<u8> {
+    let d = std.hash.blake3(std.bytes.of_str(text))
+    [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
+}
+
+/// A JavaScript array of strings.
+priv fn quoted(xs: [str]) -> str {
+    let out = "["
+    for n in 0..xs.len() {
+        if n > 0 { out.push(",") }
+        kit.push_json_str(mut out, xs[n])
+    }
+    out.push("]")
+    out
+}
+
 /// Text that goes into HTML.
 priv fn e(s: str) -> str {
     let h = ""
@@ -58,10 +74,10 @@ priv fn fill(template: str, slots: [(str, str)]) -> str {
     let out = ""
     let from: u64 = 0
     while from < template.len() {
-        let open = std.text.find_from(template, "{{", from) catch { _ => template.len() }
+        let open = std.text.find_from(template, "{{", from) catch { std.NotFound { .. } => template.len() }
         out.push(template[from..open])
         if open == template.len() { break }
-        let close = std.text.find_from(template, "}}", open) catch { _ => template.len() - 2 }
+        let close = std.text.find_from(template, "}}", open) catch { std.NotFound { .. } => template.len() - 2 }
         let name = template[open + 2..close]
         let known = false
         for s in slots { if s.0 == name { out.push(s.1); known = true } }
@@ -156,10 +172,14 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     }
 
     let base = fill(template, [
-        ("css", move css), ("font-text", move text), ("font-head", move head), ("font-stamp", move stamp),
-        ("app", move app), ("offline", move offline), ("shell", move shell),
+        ("css", move css), ("font-text", text.clone()), ("font-head", head.clone()), ("font-stamp", stamp.clone()),
+        ("app", app.clone()), ("offline", offline.clone()), ("shell", shell.clone()),
     ])
-    s.add_html("/", page(base, "/", "uutil.space | Everyday & Developer Tools", "${all.len()} fast tools for text, data and numbers. Everything runs on your device, works offline and needs no account.", "home", hero(all.len()), index_main(all), ""), opts)
+    let state = ""
+    let routes: Vec<str> = ["/"]
+    let home = page(base, "/", "uutil.space | Everyday & Developer Tools", "${all.len()} fast tools for text, data and numbers. Everything runs on your device, works offline and needs no account.", "home", hero(all.len()), index_main(all), "")
+    state.push(home)
+    s.add_html("/", move home, opts)
     s.add_html("/404.html", page(base, "/404.html", "Not found | uutil.space", "This page does not exist.", "lost", "", "<div class=band><div class=rail><h1>Not found</h1></div><div><p>there is no page here. the tool may have moved.</p><p><a class=link href=\"/\">see all ${all.len()} tools</a></p></div></div>", ""), web.build.PageOptions { in_sitemap: false, runtime: .Some(.SlotsPure) })
     let missing: u64 = 0
     for n in 0..all.len() {
@@ -169,8 +189,19 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
         let src = ""
         for w in wasm { if w.0 == b { src = w.1.clone() } }
         let route = "/tools/${t.id}"
-        s.add_html(route, page(base, route, "${t.name} | uutil.space", t.summary, "at-tool", "", tool_main(all, n, spec, src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n"), opts)
+        let html = page(base, route, "${t.name} | uutil.space", t.summary, "at-tool", "", tool_main(all, n, spec, src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n")
+        state.push(html)
+        routes.push(route.clone())
+        s.add_html(route, move html, opts)
     }
+    // The service worker's version changes whenever any page or file changes.
+    let sheets: Vec<str> = [text, head, stamp, app, offline, shell]
+    for w in wasm { sheets.push(w.1.clone()) }
+    for name in ["/icon.svg", "/manifest.json", "/app-icon-192.png"] { sheets.push(name.clone()) }
+    let sw = fill(std.sys.Fs.read_text("web/sw.js")?, [
+        ("hash", std.text.to_hex(tag_of(state))[0..12].clone()), ("files", quoted(sheets)), ("routes", quoted(routes)),
+    ])
+    s.add_raw("sw.js", compact(sw))
     let rep = s.build()?
     for w in rep.warnings { std.sys.Stdio.eprintln(w) }
     std.sys.Stdio.write_out("${all.len()} tools, $missing without a Blood port\n")?

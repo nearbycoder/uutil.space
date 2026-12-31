@@ -116,7 +116,7 @@ pub fn detect(text: str) -> Vec<(str, str)> {
     if is_token(v) { out.push(("jwt-debugger", "JWT-shaped token")) }
     if low.starts_with("http://") || low.starts_with("https://") { out.push(("url-parser", "Web URL")) }
     if is_stamp(v) { out.push(("unix-time-converter", "Unix timestamp")) }
-    let json = try { let _ = kit.strict_json(v)?; true } catch { _ => false }
+    let json = try { let _ = kit.strict_json(v)?; true } catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => false }
     if json { out.push(("json-format-validate", "Valid JSON")) }
     if has_percent(v) { out.push(("url-encode-decode", "Percent-encoded text")) }
     if is_base64(v) { out.push(("base64-string", "Possibly Base64")) }
