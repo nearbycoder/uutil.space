@@ -1,0 +1,490 @@
+/// JavaScript comments: which node each belongs to, and how it is printed.
+namespace format.js
+
+/// Where a comment stands: alone on its line, last on its line, or inside one.
+@derive(Copy, Eq)
+priv enum Place { Own, Last, Within }
+
+/// A comment between two children of the same parent, to be shared out later.
+@derive(Copy)
+priv struct Tie { c: u32, prev: u32, next: u32 }
+
+/// The function kinds.
+fn func(n: Node) -> bool { n.k == .Func || n.k == .FuncDecl || n.k == .Arrow || n.k == .Method || (n.k == .Prop && n.f & METHOD != 0) }
+
+fn blank_only(p: Js, a: u32, b: u32, more: u8) -> bool {
+    for i in a..b { if p.at(i) != ' ' && p.at(i) != '\t' && (more == 0 || (p.at(i) != more && p.at(i) != '\n')) { return false } }
+    true
+}
+
+/// Whether only spaces lie between `i` and a newline before it.
+fn Js.nl_before(p: Js, i: u32) -> bool {
+    let k = i
+    while k > 0 && (p.at(k - 1) == ' ' || p.at(k - 1) == '\t') { k -= 1 }
+    k > 0 && p.at(k - 1) == '\n'
+}
+
+fn Js.nl_after(p: Js, i: u32) -> bool {
+    let k = i
+    while p.at(k) == ' ' || p.at(k) == '\t' { k += 1 }
+    p.at(k) == '\n'
+}
+
+/// Whether the line before the one with `i` is blank.
+fn Js.gap_before(p: Js, i: u32) -> bool {
+    let k = i
+    while k > 0 && (p.at(k - 1) == ' ' || p.at(k - 1) == '\t') { k -= 1 }
+    k > 0 && p.at(k - 1) == '\n' && p.nl_before(k - 1)
+}
+
+/// Whether a blank line follows `i`, past separators and comments on the same line.
+fn Js.blank_after(p: Js, i: u32) -> bool {
+    let k = i
+    loop {
+        let c = p.at(k)
+        if c == ',' || c == ';' || c == ' ' || c == '\t' { k += 1 } else if c == '/' && p.at(k + 1) == '*' {
+            let e = format.chars.find(p.s, "*/", (k + 2).to_u64()).to_u32()
+            k = std.num.min(e + 2, p.end())
+        } else { break }
+    }
+    if p.at(k) == '/' && p.at(k + 1) == '/' { while k < p.end() && p.at(k) != '\n' { k += 1 } }
+    p.at(k) == '\n' && p.nl_after(k + 1)
+}
+
+fn Js.blank_next(p: Js, n: u32) -> bool { p.blank_after(p.n[n].b) || (p.n[n].end != p.n[n].b && p.blank_after(p.n[n].end)) }
+
+/// The first position after `i` that is not whitespace or a comment.
+fn Js.after(mut p: Js, i: u32) -> u32 {
+    let nl = false
+    p.gap(i, false, mut nl)
+}
+
+/// The position after the last character before comment `c` that is not whitespace or a comment.
+fn Js.before(p: Js, c: u32) -> u32 {
+    let k = p.notes[c].a
+    let i = c - 1
+    loop {
+        while k > 0 && format.chars.blank(p.s, (k - 1).to_u64()) == 1 { k -= 1 }
+        if i == 0 || p.notes[i].b != k { return k }
+        k = p.notes[i].a
+        i -= 1
+    }
+}
+
+/// Gives comment `c` to node `n`, in source order.
+fn Js.hang(mut p: Js, n: u32, c: u32, side: Side) {
+    p.notes[c].side = side
+    let at = p.n[n].note
+    if at == 0 || at > c {
+        p.notes[c].next = at
+        p.n[n].note = c
+        return
+    }
+    while p.notes[at].next != 0 && p.notes[at].next < c { at = p.notes[at].next }
+    p.notes[c].next = p.notes[at].next
+    p.notes[at].next = c
+}
+
+/// Puts a comment first in a block, class body or object.
+priv fn Js.hang_in(mut p: Js, n: u32, c: u32) {
+    let b = p.n[n]
+    if b.k != .Block && b.k != .Static && b.k != .Body { return p.hang(n, c, .Lead) }
+    for i in b.from..b.to { if p.n[p.items[i]].k != .Empty { return p.hang(p.items[i], c, .Lead) } }
+    p.hang(n, c, .Loose)
+}
+
+/// Whether an empty statement is printed.
+fn Js.solid(p: Js, n: u32) -> bool {
+    if p.n[n].k != .Empty { return true }
+    match p.n[p.n[n].up].k {
+        .If | .DoWhile | .For | .ForIn | .ForOf | .Label | .With | .While => true,
+        _ => false,
+    }
+}
+
+/// Attaches every comment to a node below `root`.
+fn Js.attach(mut p: Js, root: u32) {
+    let jobs: Vec<Tie> = [Tie { c: root, prev: 1, next: p.notes.len().to_u32() }]
+    let ties: Vec<Tie> = []
+    while !jobs.is_empty() {
+        let job = jobs[jobs.len() - 1]
+        jobs.truncate(jobs.len() - 1)
+        let kids = p.kids(p.n[job.c])
+        let k: u64 = 0
+        let prev: u32 = 0
+        let c = job.prev
+        while c < job.next {
+            let x = p.notes[c]
+            while k < kids.len() && (p.n[kids[k]].b <= x.a || !p.solid(kids[k])) {
+                if p.solid(kids[k]) { prev = kids[k] }
+                k += 1
+            }
+            let next = if k < kids.len() { kids[k] } else { 0 }
+            if next != 0 && p.n[next].a <= x.a {
+                let e = c + 1
+                while e < job.next && p.notes[e].a < p.n[next].b { e += 1 }
+                jobs.push(Tie { c: next, prev: c, next: e })
+                c = e
+                continue
+            }
+            let e = c + 1
+            while e < job.next && (next == 0 || p.notes[e].a < p.n[next].a) { e += 1 }
+            for i in c..e {
+                let q = prev
+                if p.n[job.c].k == .Template && q != 0 { for j in p.n[q].b..p.notes[c].a { if p.at(j) == '}' { q = 0 } } }
+                let nx = next
+                if p.n[job.c].k == .Template && nx != 0 { for j in p.notes[e - 1].b..p.n[nx].a { if p.at(j) == '{' { nx = 0 } } }
+                p.settle(i, job.c, q, nx, c, e, mut ties)
+            }
+            c = e
+        }
+    }
+    p.untie(mut ties)
+}
+
+priv fn Js.settle(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, from: u32, to: u32, mut ties: Vec<Tie>) {
+    let x = p.notes[c]
+    let a = x.a
+    let i = c
+    while prev != 0 && i > from && blank_only(p, p.notes[i - 1].b, a, 0) {
+        i -= 1
+        a = p.notes[i].a
+    }
+    let b = x.b
+    i = c
+    while next != 0 && i + 1 < to && blank_only(p, b, p.notes[i + 1].a, 0) {
+        i += 1
+        b = p.notes[i].b
+    }
+    let place: Place = if p.nl_before(a) { .Own } else if p.nl_after(b) { .Last } else { .Within }
+    if p.special(c, enc, prev, next, place) { return }
+    if place == .Within && prev != 0 && next != 0 {
+        if !ties.is_empty() && ties[ties.len() - 1].next != next { p.untie(mut ties) }
+        ties.push(Tie { c, prev, next })
+    } else if next != 0 && (place == .Own || prev == 0) { p.hang(next, c, .Lead) } else if prev != 0 { p.hang(prev, c, .Trail) } else { p.hang(enc, c, .Loose) }
+}
+
+priv fn Js.untie(mut p: Js, mut ties: Vec<Tie>) {
+    if ties.is_empty() { return }
+    let end = p.n[ties[0].next].a
+    let i = ties.len()
+    while i > 0 && blank_only(p, p.notes[ties[i - 1].c].b, end, '(') {
+        i -= 1
+        end = p.notes[ties[i].c].a
+    }
+    for k in 0..ties.len() { if k < i { p.hang(ties[k].prev, ties[k].c, .Trail) } else { p.hang(ties[k].next, ties[k].c, .Lead) } }
+    ties.clear()
+}
+
+/// The cases where plain position is not what a reader means. True when `c` found its node.
+priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Place) -> bool {
+    let x = p.notes[c]
+    let e = p.n[enc]
+    let pk = p.n[prev].k
+    let nk = p.n[next].k
+    let start = p.before(c)
+    let after = p.at(p.after(x.b))
+    let line = !x.block
+    let lone = line || (!p.nl(x.a, x.b) && place != .Within)
+    let list = e.to - e.from
+    if after == ')' && p.at(start - 1) == '(' && list == 0 && (func(e) || e.k == .Call || e.k == .New || e.k == .Import) && next != e.x {
+        p.hang(enc, c, .Loose)
+        return true
+    }
+    if place == .Last && next != 0 && x.block && p.casts_at(c) {
+        p.hang(next, c, .Lead)
+        return true
+    }
+    if e.k == .Cond && next != 0 && place != .Within && (prev == 0 || p.nl(p.n[prev].b, x.a)) {
+        p.hang(next, c, .Lead)
+        return true
+    }
+    if func(e) && place != .Within {
+        if (pk == .Name || pk == .Default || pk == .ObjPat || pk == .ArrPat || pk == .Rest) && after == ')' {
+            p.hang(prev, c, .Trail)
+            return true
+        }
+        if line && nk == .Block && e.k != .Arrow && p.after(x.b) == p.n[next].a {
+            p.hang_in(next, c)
+            return true
+        }
+    }
+    let hit: u32 = 0
+    let side: Side = .Lead
+    match e.k {
+        .Member => { if place == .Own && nk == .Name { hit = enc } },
+        .If | .While | .With => {
+            if next != 0 {
+                if after == ')' {
+                    hit = prev
+                    side = .Trail
+                } else if next == e.y { hit = next } else if e.k == .If && prev == e.y {
+                    if x.a >= p.after(p.n[prev].end) { hit = next } else {
+                        let own = pk != .Block && lone && !p.nl(p.n[prev].b, x.a)
+                        hit = if own { prev } else { enc }
+                        side = if own { .Trail } else { .Loose }
+                    }
+                }
+            }
+        },
+        .Switch => {
+            if list == 0 && after == '}' {
+                hit = enc
+                side = .Loose
+            }
+        },
+        .Try | .Catch => {
+            if place != .Within {
+                if next == 0 { return false }
+                if e.k == .Catch && prev != 0 {
+                    p.hang(prev, c, .Trail)
+                    return true
+                }
+                if nk == .Block || nk == .Catch {
+                    p.hang_in(if nk == .Catch { p.n[next].y } else { next }, c)
+                    return true
+                }
+            }
+        },
+        .Class | .ClassDecl => {
+            if place != .Within {
+                if e.w != 0 && nk != .At {
+                    hit = p.items[p.n[e.w].to - 1]
+                    side = .Trail
+                } else if next == e.z {
+                    p.hang_in(next, c)
+                    return true
+                } else if next != 0 && next == e.y && prev == e.x && prev != 0 {
+                    hit = prev
+                    side = .Trail
+                }
+            }
+        },
+        .For | .ForIn | .ForOf => { if next == (if e.k == .For { e.w } else { e.z }) && p.at(start - 1) == ')' { hit = next } },
+        .Program => {
+            if list == 0 {
+                hit = enc
+                if c + 1 == p.notes.len().to_u32() { side = .Loose }
+            }
+        },
+        .ImportSpec | .ExportSpec => { if place != .Within { hit = enc } },
+        .Default => { if place == .Own { hit = enc } },
+        .Label => { if place != .Within { hit = enc } },
+        _ => {},
+    }
+    if hit == 0 && place != .Within && (pk == .ImportSpec || pk == .ExportSpec) && p.nl_after(x.b) {
+        hit = prev
+        side = .Trail
+    }
+    if hit == 0 && (e.k == .Method || e.k == .Field) {
+        if place == .Within && prev != 0 && next == 0 {
+            hit = if after == '(' { prev } else { enc }
+            side = .Trail
+        } else if pk == .At && (line || place == .Own) {
+            hit = prev
+            side = .Trail
+        }
+    }
+    if hit == 0 && place == .Last {
+        if (e.k == .Call || e.k == .New) && prev == e.x && list > 0 && p.after(p.n[prev].b) < x.a { hit = p.items[e.from] }
+        if e.k == .Prop && e.f & METHOD == 0 { hit = enc }
+        if (e.k == .Decl || e.k == .Assign) && next != 0 && (nk == .Object || nk == .Array || nk == .Template || nk == .Tagged || x.block) { hit = next }
+        if e.k == .Case && e.x == 0 && next != 0 && next == p.items[e.from] {
+            if nk == .Block && line {
+                p.hang_in(next, c)
+                return true
+            }
+            hit = enc
+            side = .Loose
+        }
+        if next == 0 && e.k == .Unary && (pk == .Logical || pk == .Binary) {
+            let r = p.n[prev].y
+            if p.nl(p.n[e.x].a, p.n[r].a) && lone && !p.nl(p.n[r].a, x.a) {
+                hit = r
+                side = .Trail
+            }
+        }
+        if e.k == .Arrow && next != 0 && prev != 0 && start >= 2 && p.op_at(start - 2, start) == ARROW {
+            p.hang_in(next, c)
+            return true
+        }
+    }
+    if hit == 0 && place == .Within {
+        if e.k == .Arrow && p.op_at(p.after(x.b), p.after(x.b) + 2) == ARROW {
+            hit = enc
+            side = .Arrow
+        } else if after == '(' && prev != 0 && func(e) && e.k != .Arrow {
+            hit = prev
+            side = .Trail
+        }
+    }
+    if hit == 0 && place != .Own && next == 0 && prev != 0 {
+        if e.k == .Expr && e.x == prev {
+            hit = enc
+            side = .Trail
+        } else if (pk == .Seq || pk == .Assign) && ((e.k == .Arrow && e.y == prev) || (e.k == .Decl && e.y == prev) || (e.k == .Return && e.x == prev) || (e.k == .Assign && e.y == prev)) {
+            hit = if pk == .Seq { p.items[p.n[prev].to - 1] } else { p.n[prev].y }
+            side = .Trail
+        }
+    }
+    if hit == 0 { return false }
+    p.hang(hit, c, side)
+    true
+}
+
+/// Whether comment `c` is a JSDoc cast.
+priv fn Js.casts_at(p: Js, c: u32) -> bool {
+    let x = p.notes[c]
+    let s = p.cut(x.a, x.b)
+    p.at(x.a + 2) == '*' && (s.contains("@type") || s.contains("@satisfies"))
+}
+
+/// Whether `n` has a comment on `side`; `line` asks for a line comment.
+fn Js.noted(p: Js, n: u32, side: Side, line: bool) -> bool {
+    let c = p.n[n].note
+    while c != 0 {
+        if p.notes[c].side == side && !(line && p.notes[c].block) { return true }
+        c = p.notes[c].next
+    }
+    false
+}
+
+/// Whether `n` has any comment.
+fn Js.has_note(p: Js, n: u32) -> bool { p.n[n].note != 0 }
+
+/// Whether a comment asks to leave `n` alone.
+fn Js.ignored(p: Js, n: u32) -> bool {
+    let c = p.n[n].note
+    while c != 0 {
+        if p.skips(c) { return true }
+        c = p.notes[c].next
+    }
+    false
+}
+
+fn Js.skips(p: Js, c: u32) -> bool {
+    let x = p.notes[c]
+    format.chars.trimmed(p.cut(x.a + 2, if x.block { x.b - 2 } else { x.b })) == "prettier-ignore"
+}
+
+/// Whether every line of a block comment starts with a star.
+fn Js.starry(p: Js, c: u32) -> bool {
+    let x = p.notes[c]
+    if !x.block || !p.nl(x.a, x.b) { return false }
+    for i in x.a..x.b {
+        if p.at(i) != '\n' { continue }
+        let k = i + 1
+        while p.at(k) == ' ' || p.at(k) == '\t' { k += 1 }
+        if p.at(k) != '*' { return false }
+    }
+    true
+}
+
+fn Js.note_doc(mut p: Js, c: u32) -> u32 {
+    let x = p.notes[c]
+    if !x.block {
+        let (_a, b) = format.chars.trim(p.s, x.a.to_u64(), x.b.to_u64())
+        return p.d.src(x.a, b.to_u32())
+    }
+    if !p.starry(c) { return p.d.lines(x.a, x.b, format.doc.LITERAL) }
+    let out: Vec<u32> = []
+    let i = x.a
+    while i < x.b {
+        let e = i
+        while e < x.b && p.at(e) != '\n' { e += 1 }
+        let (a, b) = format.chars.trim(p.s, i.to_u64(), e.to_u64())
+        if i > x.a {
+            out.push(format.doc.HARD)
+            out.push(format.doc.SPACE)
+        }
+        out.push(p.d.src(a.to_u32(), b.to_u32()))
+        i = e + 1
+    }
+    p.d.cat(out)
+}
+
+/// Whether a comment before `n` ends its line, or (with `deep`) spans several.
+fn Js.lead_breaks(p: Js, n: u32, deep: bool) -> bool {
+    let c = p.n[n].note
+    while c != 0 {
+        let x = p.notes[c]
+        if x.side == .Lead && (p.nl_after(x.b) || (deep && p.nl(x.a, x.b))) { return true }
+        c = x.next
+    }
+    false
+}
+
+/// `doc` between the comments before and after `n`.
+fn Js.with_notes(mut p: Js, n: u32, doc: u32) -> u32 {
+    if p.n[n].note == 0 { return doc }
+    p.d.cat([p.leading(n), doc, p.trailing(n)])
+}
+
+fn Js.leading(mut p: Js, n: u32) -> u32 {
+    let out: Vec<u32> = []
+    let c = p.n[n].note
+    while c != 0 {
+        let x = p.notes[c]
+        if x.side == .Lead {
+            out.push(p.note_doc(c))
+            let ends = p.nl_after(x.b)
+            out.push(if !x.block { format.doc.HARD } else if !ends { format.doc.SPACE } else if p.nl_before(x.a) { format.doc.HARD } else { format.doc.LINE })
+            if ends {
+                let k = x.b
+                while p.at(k) != '\n' { k += 1 }
+                if p.nl_after(k + 1) { out.push(format.doc.HARD) }
+            }
+        }
+        c = x.next
+    }
+    p.d.cat(out)
+}
+
+fn Js.trailing(mut p: Js, n: u32) -> u32 {
+    let out: Vec<u32> = []
+    let c = p.n[n].note
+    let held = false
+    let block = false
+    while c != 0 {
+        let x = p.notes[c]
+        if x.side == .Trail {
+            let doc = p.note_doc(c)
+            if (held && !block) || p.nl_before(x.a) {
+                let y = p.d.cat([format.doc.HARD, if p.gap_before(x.a) { format.doc.HARD } else { format.doc.NIL }, doc])
+                out.push(p.d.suffix(y))
+                held = true
+            } else {
+                let y = p.d.cat([format.doc.SPACE, doc])
+                if !x.block || held {
+                    out.push(p.d.suffix(y))
+                    out.push(format.doc.BREAK)
+                    held = true
+                } else { out.push(y) }
+            }
+            block = x.block
+        }
+        c = x.next
+    }
+    p.d.cat(out)
+}
+
+/// Comments inside `n` that belong to none of its children.
+fn Js.loose(mut p: Js, n: u32, side: Side) -> u32 {
+    let out: Vec<u32> = []
+    let c = p.n[n].note
+    while c != 0 {
+        if p.notes[c].side == side {
+            if !out.is_empty() { out.push(format.doc.HARD) }
+            out.push(p.note_doc(c))
+        }
+        c = p.notes[c].next
+    }
+    p.d.cat(out)
+}
+
+/// The inside of empty brackets.
+fn Js.hollow(mut p: Js, n: u32) -> u32 {
+    if !p.noted(n, .Loose, false) { return format.doc.NIL }
+    let x = p.d.cat([format.doc.SOFT, p.loose(n, .Loose)])
+    p.d.cat([p.d.indent(x), if p.noted(n, .Loose, true) { format.doc.HARD } else { format.doc.SOFT }])
+}

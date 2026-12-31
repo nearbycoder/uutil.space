@@ -22,9 +22,10 @@ pub const HARD_ONLY: u32 = 8
 @derive(Copy, Eq)
 priv enum K { Text, Line, Cat, Fill, Group, Indent, Root, IfBreak, IndentIf, Suffix, Boundary }
 
+/// `brk`: breaks, and so do the groups around it. `wide`: holds something that always breaks.
 /// `a`, `b` and `c` depend on `k`: a range of `pool` or `kids`, or child documents.
 @derive(Copy)
-priv struct Node { k: K, brk: bool, a: u32, b: u32 = 0, c: u32 = 0 }
+priv struct Node { k: K, brk: bool, wide: bool = false, a: u32, b: u32 = 0, c: u32 = 0 }
 
 pub struct Docs {
     priv nodes: Vec<Node>
@@ -41,9 +42,9 @@ pub fn Docs.over(move src: str) -> Docs {
         Node { k: .Text, brk: false, a: 0 },
         Node { k: .Line, brk: false, a: 0 },
         Node { k: .Line, brk: false, a: 1 },
-        Node { k: .Line, brk: true, a: 2 },
-        Node { k: .Line, brk: true, a: 3 },
-        Node { k: .Text, brk: true, a: 0 },
+        Node { k: .Line, brk: true, wide: true, a: 2 },
+        Node { k: .Line, brk: true, wide: true, a: 3 },
+        Node { k: .Text, brk: true, wide: true, a: 0 },
         Node { k: .Boundary, brk: false, a: 0 },
         Node { k: .Text, brk: false, a: at, b: at + 1, c: 1 },
         Node { k: .Line, brk: false, a: 2 },
@@ -59,12 +60,24 @@ priv fn Docs.add(mut d: Docs, n: Node) -> u32 {
     (d.nodes.len() - 1).to_u32()
 }
 
-/// Columns a character takes in a monospace font.
-priv fn columns(c: u32) -> u32 {
-    if c < 0x300 { return 1 }
-    if c < 0x370 || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x20d0 && c <= 0x20ff) { return 0 }
+/// Adds a node that breaks when its child `a` does.
+priv fn Docs.wrap(mut d: Docs, n: Node) -> u32 {
+    let x = d.nodes[n.a]
+    d.add(Node { brk: x.brk, wide: x.wide, ..n })
+}
+
+/// Emoji shown two columns wide among narrow symbols.
+priv const PICTURES: str = "⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛹⛺⛽✅✊✋✌✍✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕"
+
+/// Columns the character `c`, which ends at `end`, takes in a monospace font.
+priv fn columns(c: u32, s: str, end: u32) -> u32 {
+    if c < 0xa0 || (c >= 0x300 && c < 0x370) { return 0 }
     if c < 0x1100 { return 1 }
-    let wide = c < 0x1160 || (c >= 0x2e80 && c < 0xa4d0 && c != 0x303f) || (c >= 0xac00 && c < 0xd7a4) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe30 && c < 0xfe70) || (c >= 0xff00 && c < 0xff61) || (c >= 0xffe0 && c < 0xffe7) || (c >= 0x1f300 && c < 0x1f650) || (c >= 0x1f680 && c < 0x1f700) || (c >= 0x1f900 && c < 0x1fb00) || c >= 0x20000
+    if c >= 0x2300 && c < 0x2b56 {
+        let mark = format.chars.cut(s, (end - 3).to_u64(), end.to_u64())
+        return if PICTURES.contains(mark) { 2 } else { 1 }
+    }
+    let wide = c < 0x1160 || (c >= 0x2e80 && c < 0xa4c7) || (c >= 0xac00 && c < 0xd7a4) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe10 && c < 0xfe6c) || (c >= 0xff01 && c < 0xff61) || (c >= 0xffe0 && c < 0xffe7) || (c >= 0x16fe0 && c < 0x1b300) || (c >= 0x1f300 && c < 0x1f650) || (c >= 0x1f680 && c < 0x1f700) || (c >= 0x1f7e0 && c < 0x1fb00) || c >= 0x20000
     if wide { 2 } else { 1 }
 }
 
@@ -72,12 +85,27 @@ priv fn columns(c: u32) -> u32 {
 pub fn width(s: str, a: u32, b: u32) -> u32 {
     let n: u32 = 0
     let c: u32 = 0
+    let last: u32 = 0
+    let joined = false
     for i in a..b {
         let x = s.byte(i.to_u64()).to_u32()
-        if x < 128 { n += 1; continue }
+        if x < 128 {
+            last = if x > 31 && x != 127 { 1 } else { 0 }
+            n += last
+            continue
+        }
         if x >= 192 { c = if x >= 240 { x & 7 } else if x >= 224 { x & 15 } else { x & 31 } } else { c = (c << 6) | (x & 63) }
-        let last = i + 1 >= b || (s.byte(i.to_u64() + 1) & 192) != 128
-        if last { n += columns(c) }
+        if i + 1 < b && (s.byte(i.to_u64() + 1) & 192) == 128 { continue }
+        let glued = last == 2 && (joined || (c >= 0x1f3fb && c < 0x1f400))
+        joined = c == 0x200d && last == 2
+        if glued || joined || c == 0x20e3 { continue }
+        if c == 0xfe0f {
+            if last == 1 { n += 1 }
+            last = 2
+            continue
+        }
+        last = columns(c, s, i + 1)
+        n += last
     }
     n
 }
@@ -115,15 +143,17 @@ pub fn Docs.lines(mut d: Docs, a: u32, b: u32, nl: u32) -> u32 {
 priv fn Docs.list(mut d: Docs, k: K, xs: [u32]) -> u32 {
     let a = d.kids.len().to_u32()
     let brk = false
+    let wide = false
     for x in xs {
         if x == NIL && k == .Cat { continue }
         d.kids.push(x)
         if d.nodes[x].brk { brk = true }
+        if d.nodes[x].wide { wide = true }
     }
     let b = d.kids.len().to_u32()
     if a == b { return NIL }
     if a + 1 == b && k == .Cat { return d.kids[a] }
-    d.add(Node { k, brk, a, b })
+    d.add(Node { k, brk, wide, a, b })
 }
 
 @inline(never)
@@ -147,7 +177,16 @@ pub fn Docs.group(mut d: Docs, x: u32) -> u32 { d.group_if(x, false) }
 /// A group that is broken from the start when `brk` holds.
 pub fn Docs.group_if(mut d: Docs, x: u32, brk: bool) -> u32 {
     let b = brk || d.nodes[x].brk
-    d.add(Node { k: .Group, brk: b, a: x })
+    let wide = brk || d.nodes[x].wide
+    d.add(Node { k: .Group, brk: b, wide, a: x })
+}
+
+/// A group to be filled in later, so that its contents can ask whether it is broken.
+pub fn Docs.slot(mut d: Docs) -> u32 { d.add(Node { k: .Group, brk: false, a: NIL }) }
+
+pub fn Docs.fill_slot(mut d: Docs, g: u32, x: u32, brk: bool) {
+    let n = d.nodes[x]
+    d.nodes[g] = Node { k: .Group, brk: brk || n.brk, wide: brk || n.wide, a: x }
 }
 
 /// Tries each layout in turn and keeps the first that fits, else the last.
@@ -155,7 +194,8 @@ pub fn Docs.choose(mut d: Docs, xs: [u32]) -> u32 {
     let a = d.kids.len().to_u32()
     for x in xs { d.kids.push(x) }
     let b = d.kids.len().to_u32()
-    d.add(Node { k: .Group, brk: false, a: xs[0], b: a, c: b })
+    let wide = d.nodes[xs[0]].wide
+    d.add(Node { k: .Group, brk: false, wide, a: xs[0], b: a, c: b })
 }
 
 @inline(never)
@@ -163,36 +203,72 @@ pub fn Docs.indent(mut d: Docs, x: u32) -> u32 { d.align(2, x) }
 
 pub fn Docs.align(mut d: Docs, n: u32, x: u32) -> u32 {
     if x == NIL { return NIL }
-    let brk = d.nodes[x].brk
-    d.add(Node { k: .Indent, brk, a: x, b: n })
+    d.wrap(Node { k: .Indent, brk: false, a: x, b: n })
 }
 
 /// Prints `x` without any indentation of its own.
 pub fn Docs.root(mut d: Docs, x: u32) -> u32 {
-    let brk = d.nodes[x].brk
-    d.add(Node { k: .Root, brk, a: x })
+    d.wrap(Node { k: .Root, brk: false, a: x })
 }
 
 /// `x` when `group` (or the enclosing group, for `NIL`) is broken, else `flat`.
 pub fn Docs.if_break(mut d: Docs, x: u32, flat: u32, group: u32) -> u32 {
     let brk = d.nodes[x].brk || d.nodes[flat].brk
-    d.add(Node { k: .IfBreak, brk, a: x, b: flat, c: group })
+    let wide = d.nodes[x].wide || d.nodes[flat].wide
+    d.add(Node { k: .IfBreak, brk, wide, a: x, b: flat, c: group })
 }
 
 /// Indents `x` when `group` is broken.
 pub fn Docs.indent_if(mut d: Docs, x: u32, group: u32) -> u32 {
-    let brk = d.nodes[x].brk
-    d.add(Node { k: .IndentIf, brk, a: x, c: group })
+    d.wrap(Node { k: .IndentIf, brk: false, a: x, c: group })
 }
 
 /// Holds `x` back until just before the next newline.
-pub fn Docs.suffix(mut d: Docs, x: u32) -> u32 { d.add(Node { k: .Suffix, brk: false, a: x }) }
+pub fn Docs.suffix(mut d: Docs, x: u32) -> u32 { d.wrap(Node { k: .Suffix, brk: false, a: x }) }
 
 /// Whether `x` must span several lines.
-pub fn Docs.breaks(d: Docs, x: u32) -> bool { d.nodes[x].brk }
+pub fn Docs.breaks(d: Docs, x: u32) -> bool { d.nodes[x].wide }
 
-/// Whether `x` is a group already known to be broken.
 pub fn Docs.is_group(d: Docs, x: u32) -> bool { d.nodes[x].k == .Group }
+
+/// Whether `x` has any place to break.
+pub fn Docs.has_line(d: Docs, x: u32) -> bool {
+    let n = d.nodes[x]
+    match n.k {
+        .Line => true,
+        .Text | .Boundary => false,
+        .Cat | .Fill => {
+            for i in n.a..n.b { if d.has_line(d.kids[i]) { return true } }
+            false
+        },
+        .IfBreak => d.has_line(n.a) || d.has_line(n.b),
+        _ => d.has_line(n.a),
+    }
+}
+
+/// `x` on one line, whatever its groups decide.
+pub fn Docs.flat(mut d: Docs, x: u32) -> u32 {
+    let n = d.nodes[x]
+    match n.k {
+        .Line => if n.a == 0 { SPACE } else if n.a == 1 { NIL } else { x },
+        .Text | .Boundary => x,
+        .Cat | .Fill => {
+            let out: Vec<u32> = []
+            for i in n.a..n.b { out.push(d.flat(d.kids[i])) }
+            d.list(n.k, out)
+        },
+        .IfBreak => d.flat(n.b),
+        .Group => {
+            if n.c > n.b { return d.flat(n.a) }
+            let y = d.flat(n.a)
+            d.group_if(y, n.brk)
+        },
+        _ => {
+            let y = d.flat(n.a)
+            d.add(Node { a: y, ..n })
+        },
+    }
+}
 
 @derive(Copy)
 priv struct Cmd { ind: u32, brk: bool, doc: u32, off: u32 = 0 }

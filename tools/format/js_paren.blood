@@ -1,0 +1,269 @@
+/// JavaScript: questions about the tree, above all where parentheses are needed.
+namespace format.js
+
+fn binary(k: K) -> bool { k == .Binary || k == .Logical }
+
+fn lambda(k: K) -> bool { k == .Func || k == .Arrow }
+
+/// Names of the parts `Js.up_is` can ask about: `x` and `y` of the parent, or its list.
+fn Js.up(p: Js, n: u32) -> Node { p.n[p.n[n].up] }
+
+/// Whether two operators of one level can share a flat chain.
+fn flattens(a: u32, b: u32) -> bool {
+    let s = strength(a)
+    if s != strength(b) || s == 12 || s == 7 || s == 9 { return false }
+    s != 11 || (a == b && a != 0x25)
+}
+
+/// Whether `a` starts the text of its parent `e`.
+fn Js.leads(p: Js, a: u32, e: Node) -> bool {
+    match e.k {
+        .Binary | .Logical | .Assign | .Cond => e.x == a,
+        .Member => e.x == a,
+        .Call | .Tagged => e.x == a && p.n[a].k != .Func,
+        .Update => e.f & PREFIX == 0,
+        .Seq => p.items[e.from] == a,
+        _ => false,
+    }
+}
+
+/// The outermost expression whose text starts with `n`.
+fn Js.head(p: Js, n: u32) -> u32 {
+    let a = n
+    while p.n[a].up != 0 && p.leads(a, p.up(a)) { a = p.n[a].up }
+    a
+}
+
+/// The first operand of `n`, or 0.
+fn Js.first(p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    match e.k {
+        .Binary | .Logical | .Assign | .Cond | .Member | .Call | .Tagged => e.x,
+        .Update => if e.f & PREFIX == 0 { e.x } else { 0 },
+        .Seq => p.items[e.from],
+        _ => 0,
+    }
+}
+
+/// Whether the whole of `export default <n>` needs parentheses so as not to start a declaration.
+fn Js.exports_value(mut p: Js, n: u32) -> bool {
+    let a = n
+    loop {
+        let k = p.n[a].k
+        if k == .Func || k == .Class { return a == n || !p.parens(a) }
+        let b = p.first(a)
+        if b == 0 || (a != n && p.parens(a)) { return false }
+        a = b
+    }
+}
+
+/// Whether a returned value starts with a comment that would end the statement.
+fn Js.lead_apart(p: Js, n: u32) -> bool {
+    if p.lead_breaks(n, p.n[n].k != .Elem) { return true }
+    let a = p.first(n)
+    while a != 0 {
+        if p.lead_breaks(a, false) { return true }
+        a = p.first(a)
+    }
+    false
+}
+
+fn Js.named(p: Js, n: u32, w: str) -> bool { p.n[n].k == .Name && p.same(p.n[n].a, p.n[n].b, w) }
+
+fn Js.plain_decorator(p: Js, n: u32) -> bool {
+    let a = n
+    if p.n[a].k == .Call && p.n[a].f & OPTIONAL == 0 { a = p.n[a].x }
+    while p.n[a].k == .Member && p.n[a].f & (COMPUTED | OPTIONAL) == 0 && p.n[p.n[a].y].k == .Name { a = p.n[a].x }
+    p.n[a].k == .Name
+}
+
+/// Whether expression `n` must stand in parentheses.
+fn Js.parens(mut p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    let u = p.up(n)
+    let k = u.k
+    match e.k {
+        .Name | .Word | .This | .Super | .Regex | .Big | .Template | .Array | .Private | .Meta | .Paren | .ObjPat | .ArrPat | .Default | .Rest | .Prop | .Spread | .Box | .Text | .Hollow | .Open | .Close | .Attr | .AttrSpread => {
+            if e.k != .Name || e.b - e.a > 9 { return false }
+            if u.k == .ForOf && u.x == n { return p.named(n, "let") || (p.named(n, "async") && u.f & AWAIT == 0) }
+            if !p.named(n, "let") { return false }
+            let top = p.head(n)
+            let t = p.up(top)
+            if (t.k == .ForIn || t.k == .ForOf) && t.x == top { return true }
+            return k == .Member && u.x == n && u.f & COMPUTED != 0 && (t.k == .Expr || (t.k == .For && t.x == top))
+        },
+        .Object | .Func | .Class => {
+            let top = p.head(n)
+            let t = p.up(top)
+            if t.k == .Expr { return true }
+            if e.k == .Object && t.k == .Arrow && t.y == top && p.n[top].k != .Seq && p.n[top].k != .Assign { return true }
+        },
+        _ => {},
+    }
+    if k == .Paren { return false }
+    if (k == .Return || k == .Throw) && (e.k == .Seq || e.k == .Assign) && p.lead_apart(n) { return false }
+    if (k == .Class || k == .ClassDecl) && u.y == n {
+        match e.k {
+            .Arrow | .Assign | .Await | .Binary | .Logical | .Cond | .New | .Object | .Seq | .Tagged | .Unary | .Update | .Yield => return true,
+            .Class => { if e.w != 0 { return true } },
+            _ => {},
+        }
+    }
+    if k == .ExportDefault && p.exports_value(n) { return true }
+    if k == .At && !p.plain_decorator(n) { return true }
+    if k == .Decl && u.y == n {
+        let v = p.n[u.up]
+        if p.n[v.up].k == .ForIn && p.n[p.n[v.up].x].a == v.a { return true }
+    }
+    let callee = (k == .Call || k == .New) && u.x == n
+    let object = k == .Member && u.x == n
+    match e.k {
+        .Update | .Unary => {
+            if k == .Unary { return e.f & PREFIX != 0 && ((e.op & 255 == 0x2b && u.op == 0x2b) || (e.op & 255 == 0x2d && u.op == 0x2d)) }
+            object || k == .Tagged || callee || (k == .Binary && u.x == n && (u.op == 0x2a2a || (e.k == .Unary && strength(u.op) == 8 && u.op > 0x6900)))
+        },
+        .Binary | .Logical => {
+            if k == .Update { return true }
+            if e.op == 0x696e {
+                let a = n
+                while a != 0 {
+                    let up = p.n[a].up
+                    if p.n[up].k == .For && p.n[up].x == a { return true }
+                    a = up
+                }
+            }
+            match k {
+                .Cond => e.op == 0x3f3f,
+                .Tagged | .AttrSpread | .Spread | .Await => true,
+                .Unary => !p.has_note(n),
+                .Member => object,
+                .Call | .New => callee,
+                .Class | .ClassDecl => u.y == n,
+                .Logical | .Binary => {
+                    if k == .Logical && e.k == .Logical { return e.op != u.op }
+                    let a = strength(e.op)
+                    let b = strength(u.op)
+                    b > a || (b == a && u.y == n) || (a == b && !flattens(u.op, e.op)) || (b < a && e.op == 0x25 && b == 10) || b == 9 || (b >= 4 && b <= 6)
+                },
+                _ => false,
+            }
+        },
+        .Seq => k != .For,
+        .Yield | .Await => {
+            if k == .Await && e.k == .Yield { return true }
+            k == .Tagged || k == .Unary || k == .Logical || k == .Spread || object || callee || (k == .Cond && u.x == n) || k == .Binary
+        },
+        .Assign => {
+            if k == .Assign { return false }
+            if k == .For && u.x == n || k == .For && u.z == n { return false }
+            if k == .Expr { return p.n[e.x].k == .ObjPat }
+            if k == .Seq {
+                let v = p.n[u.up]
+                return !(v.k == .For && (v.x == e.up || v.z == e.up))
+            }
+            true
+        },
+        .Cond => k == .Tagged || k == .Unary || k == .Spread || binary(k) || k == .Await || k == .AttrSpread || callee || object || (k == .Cond && u.x == n),
+        .Func => callee || k == .Tagged,
+        .Arrow => k == .Tagged || k == .Unary || binary(k) || k == .Await || callee || object || (k == .Cond && u.x == n),
+        .Class => k == .New && callee,
+        .Num => object,
+        .Str => k == .Expr && (p.n[u.up].k == .Program || p.n[u.up].k == .Block),
+        .Member | .Call | .Tagged | .Import => {
+            if e.f & CHAIN != 0 && (callee || object || k == .Tagged) && u.f & CHAIN == 0 { return true }
+            if k != .New || !callee { return false }
+            let a = n
+            loop {
+                match p.n[a].k {
+                    .Call | .Import => return true,
+                    .Member | .Tagged => { a = p.n[a].x },
+                    _ => return false,
+                }
+            }
+        },
+        .Elem => {
+            if callee || (k == .Binary && u.x == n && u.op == LT) { return true }
+match k {
+                .Array | .Arrow | .Assign | .Default | .Binary | .Logical | .Cond | .Expr | .Attr | .Elem | .Box | .Call | .New | .Return | .Throw | .Prop | .Decl | .Yield | .ExportDefault => false,
+                _ => true,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Whether `n` is short and simple enough to stay with a call when lines are tight.
+fn Js.simple_arg(p: Js, n: u32, depth: u32) -> bool {
+    if depth == 0 { return false }
+    let e = p.n[n]
+    match e.k {
+        .Regex => p.regex_width(e) <= 5,
+        .Num | .Str | .Word | .Big | .Name | .This | .Super | .Private => true,
+        .Template => {
+            if p.nl(e.a, e.b) && p.quasi_breaks(e) { return false }
+            p.all_simple(e, depth - 1)
+        },
+        .Object => {
+            for i in e.from..e.to {
+                let c = p.n[p.items[i]]
+                if c.k != .Prop || c.f & (COMPUTED | METHOD) != 0 || (c.f & SHORT == 0 && !p.simple_arg(c.y, depth - 1)) { return false }
+            }
+            true
+        },
+        .Array => p.all_simple(e, depth - 1),
+        .Import => e.to - e.from <= depth && p.all_simple(e, depth - 1),
+        .Call | .New => p.simple_arg(e.x, depth) && e.to - e.from <= depth && p.all_simple(e, depth - 1),
+        .Member => p.simple_arg(e.x, depth) && p.simple_arg(e.y, depth),
+        .Unary => e.op < 256 && p.simple_arg(e.x, depth),
+        .Update => p.simple_arg(e.x, depth),
+        _ => false,
+    }
+}
+
+fn Js.all_simple(p: Js, e: Node, depth: u32) -> bool {
+    for i in e.from..e.to { if p.items[i] != 0 && !p.simple_arg(p.items[i], depth) { return false } }
+    true
+}
+
+/// Length of the pattern of a regular expression.
+fn Js.regex_width(p: Js, e: Node) -> u32 {
+    let k = e.b
+    while p.at(k - 1) != '/' { k -= 1 }
+    format.doc.width(p.s, e.a + 1, k - 1)
+}
+
+/// Whether the literal text of a template spans lines.
+fn Js.quasi_breaks(p: Js, e: Node) -> bool {
+    let from = e.a
+    for i in e.from..e.to {
+        let c = p.n[p.items[i]]
+        let k = from
+        while k < c.a {
+            if p.at(k) == '$' && p.at(k + 1) == '{' && (k == 0 || p.at(k - 1) != '\\') { break }
+            if p.at(k) == '\n' { return true }
+            k += 1
+        }
+        from = c.b
+        while from < e.b && p.at(from) != '}' { from += 1 }
+    }
+    p.nl(from, e.b)
+}
+
+fn signed(p: Js, n: u32) -> bool { p.n[n].k == .Unary && (p.n[n].op == 0x2b || p.n[n].op == 0x2d) && p.n[p.n[n].x].k == .Num }
+
+fn Js.width(p: Js, n: u32) -> u32 { format.doc.width(p.s, p.n[n].a, p.n[n].b) }
+
+/// Whether `n` is an argument so short that breaking before it gains nothing.
+fn Js.short(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    if e.note != 0 { return false }
+    match e.k {
+        .This | .Num | .Word | .Big => true,
+        .Name | .Str => p.width(n) <= 20,
+        .Regex => p.regex_width(e) <= 20,
+        .Template => e.from == e.to && p.width(n) <= 22 && !p.nl(e.a, e.b),
+        .Unary => p.short(e.x),
+        .Call => e.from == e.to && p.n[e.x].k == .Name && p.width(e.x) <= 18,
+        _ => false,
+    }
+}

@@ -1,0 +1,358 @@
+/// JavaScript: tokens, comments and the syntax tree.
+namespace format.js
+
+/// Names follow ESTree, shortened. `Kids` holds a second list of its parent.
+@derive(Copy, Eq)
+enum K {
+    None, Kids
+    Name, Private, Word, This, Super, Num, Big, Str, Regex, Template, Tagged, Array, Object, Prop, Spread, Func, Arrow, Class
+    Unary, Update, Binary, Logical, Assign, Cond, Call, New, Import, Member, Seq, Yield, Await, Paren, Meta
+    Elem, Open, Close, Attr, AttrSpread, Box, Hollow, Text
+    ObjPat, ArrPat, Default, Rest
+    Program, Block, Static, Empty, Expr, Directive, Var, Decl, If, For, ForIn, ForOf, While, DoWhile, With, Return, Throw
+    Break, Continue, Label, Try, Catch, Switch, Case, Debugger, FuncDecl, ClassDecl, Body, Method, Field
+    ImportDecl, ImportSpec, Export, ExportDefault, ExportAll, ExportSpec, At
+}
+
+const COMPUTED: u32 = 1
+const OPTIONAL: u32 = 2
+/// Part of an optional chain.
+const CHAIN: u32 = 4
+const ASYNC: u32 = 8
+const GEN: u32 = 16
+const SHORT: u32 = 32
+const METHOD: u32 = 64
+const GET: u32 = 128
+const SET: u32 = 256
+const STATIC: u32 = 512
+/// Written in parentheses.
+const PAREN: u32 = 1024
+const PREFIX: u32 = 2048
+/// A default or namespace specifier, or a self-closing tag.
+const LONE: u32 = 4096
+/// Set while printing: laid out as a member chain.
+const LINKED: u32 = 8192
+const AWAIT: u32 = 16384
+
+const LP: u32 = 40
+const RP: u32 = 41
+const STAR: u32 = 42
+const COMMA: u32 = 44
+const DOT: u32 = 46
+const SLASH: u32 = 47
+const COLON: u32 = 58
+const SEMI: u32 = 59
+const LT: u32 = 60
+const EQ: u32 = 61
+const GT: u32 = 62
+const ASK: u32 = 63
+const LB: u32 = 91
+const RB: u32 = 93
+const TICK: u32 = 96
+const LC: u32 = 123
+const RC: u32 = 125
+const ARROW: u32 = 0x3d3e
+const DOTS: u32 = 0x2e2e2e
+const ASK_DOT: u32 = 0x3f2e
+
+/// `a..b` is the source range. `x`, `y`, `z`, `w` are children and `from..to` a list in `items`; 0 means none.
+/// Functions: `x` the name or key, the list the parameters, `y` the body, `w` decorators.
+@derive(Copy)
+struct Node {
+    k: K, f: u32 = 0, a: u32, b: u32 = 0
+    /// End of the whole node; `b` leaves out the semicolon of a statement.
+    end: u32 = 0
+    x: u32 = 0, y: u32 = 0, z: u32 = 0, w: u32 = 0, from: u32 = 0, to: u32 = 0
+    /// The operator, as `op_at` packs it.
+    op: u32 = 0
+    up: u32 = 0
+    /// First comment.
+    note: u32 = 0
+    /// Printed document plus one.
+    doc: u32 = 0
+    height: u32 = 0
+}
+
+@derive(Copy, Eq)
+enum T { End, Name, Private, Num, Str, Op, Regex, Chunk, Text }
+
+/// `nl`: a newline comes before it. `soft`: an inserted semicolon follows. `stop`: a semicolon that ends a statement.
+@derive(Copy)
+struct Tok { k: T, a: u32, b: u32, op: u32 = 0, nl: bool = false, soft: bool = false, stop: bool = false }
+
+@derive(Copy, Eq)
+enum Side { Lead, Trail, Loose, Arrow }
+
+/// A comment, linked to the next one of the same node.
+@derive(Copy)
+struct Note { a: u32, b: u32, block: bool, side: Side = .Loose, next: u32 = 0 }
+
+/// Node 0 and note 0 stand for "none".
+struct Js {
+    s: str
+    n: Vec<Node>
+    items: Vec<u32> = [0]
+    notes: Vec<Note>
+    toks: Vec<Tok> = []
+    cur: Tok
+    d: format.doc.Docs
+    deep: u32 = 0
+    /// Position of a shorthand default (`{a = 1}`) not yet seen to be a pattern, plus one.
+    cover: u32 = 0
+    no_in: bool = false
+    /// An operand already parsed, and where the current expression began.
+    seed: u32 = 0
+    start: u32 = 0
+    /// Inside an async function, a generator, or any function.
+    asy: bool = false
+    gen: bool = false
+    fun: bool = false
+    /// Parameters that had to stay on one line do not.
+    bail: bool = false
+}
+
+fn Js.over(move s: str, move d: format.doc.Docs) -> Js {
+    Js { s: move s, n: [Node { k: .None, a: 0 }], notes: [Note { a: 0, b: 0, block: false }], cur: Tok { k: .End, a: 0, b: 0 }, d: move d }
+}
+
+fn Js.oops(p: Js, i: u32, what: str) -> kit.Fail { .Msg("$what at ${kit.position(p.s, std.num.min(i.to_u64(), p.s.len()))}.") }
+
+fn Js.odd(p: Js) -> kit.Fail { if p.cur.k == .End { p.oops(p.cur.a, "Unexpected end of input") } else { p.oops(p.cur.a, "Unexpected token") } }
+
+fn Js.at(p: Js, i: u32) -> u8 { if i.to_u64() < p.s.len() { p.s.byte(i.to_u64()) } else { 0 } }
+
+@inline(never)
+fn Js.cut(p: Js, a: u32, b: u32) -> str { format.chars.cut(p.s, a.to_u64(), b.to_u64()) }
+
+/// Whether `s[a..b]` is `w`.
+@inline(never)
+fn Js.same(p: Js, a: u32, b: u32, w: str) -> bool { (b - a).to_u64() == w.len() && format.chars.starts(p.s, a.to_u64(), w) }
+
+fn Js.end(p: Js) -> u32 { p.s.len().to_u32() }
+
+/// Whether `s[a..b]` holds a newline.
+fn Js.nl(p: Js, a: u32, b: u32) -> bool {
+    for i in a..b { if p.at(i) == '\n' { return true } }
+    false
+}
+
+/// The position after whitespace and comments from `i`; whether a newline came by goes to `nl`.
+fn Js.gap(mut p: Js, i: u32, keep: bool, mut nl: bool) -> u32 {
+    let k = i
+    loop {
+        let c = p.at(k)
+        if c == '\n' { nl = true }
+        let n = format.chars.blank(p.s, k.to_u64()).to_u32()
+        if n > 0 {
+            if n == 3 && c == 0xe2 && p.at(k + 1) == 0x80 && (p.at(k + 2) & 0xfe) == 0xa8 { nl = true }
+            k += n
+            continue
+        }
+        let line = (c == '/' && p.at(k + 1) == '/') || (c == '#' && k == 0 && p.at(1) == '!')
+        if !line && !(c == '/' && p.at(k + 1) == '*') { return k }
+        let e = format.chars.find(p.s, if line { "\n" } else { "*/" }, (k + if line { 1 } else { 2 }).to_u64()).to_u32()
+        if !line {
+            if e >= p.end() { return k }
+            e += 2
+            if p.nl(k, e) { nl = true }
+        }
+        if keep { p.notes.push(Note { a: k, b: e, block: !line }) }
+        k = e
+    }
+}
+
+/// Up to four bytes from `a` as one number.
+fn Js.op_at(p: Js, a: u32, b: u32) -> u32 {
+    let v: u32 = 0
+    for i in a..std.num.min(b, a + 4) { v = v << 8 | p.at(i).to_u32() }
+    v
+}
+
+fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The end of the name at `i`, escapes included; `i` when there is none.
+fn Js.name_end(p: Js, i: u32) -> u32 {
+    let k = i
+    loop {
+        let c = p.at(k)
+        if c == '\\' && p.at(k + 1) == 'u' {
+            k += 2
+            if p.at(k) == '{' { while k < p.end() && p.at(k) != '}' && p.at(k) != '\n' { k += 1 } }
+            continue
+        }
+        if !format.chars.word(c) || (k == i && digit(c)) || format.chars.blank(p.s, k.to_u64()) > 0 { return k }
+        k += 1
+    }
+}
+
+fn Js.number_end(p: Js, i: u32) -> u32 {
+    let k = i
+    let hex = p.at(i) == '0' && format.chars.word(p.at(i + 1)) && !digit(p.at(i + 1)) && (p.at(i + 1) | 32) != 'e'
+    let dot = false
+    let exp = false
+    loop {
+        let c = p.at(k)
+        if c == '.' && !dot && !hex && !exp { dot = true } else if !hex && !exp && (c | 32) == 'e' {
+            exp = true
+            if p.at(k + 1) == '-' || p.at(k + 1) == '+' { k += 1 }
+        } else if !format.chars.word(c) || c >= 128 { return k }
+        k += 1
+    }
+}
+
+/// The token from `i`, which is not whitespace. A slash is always an operator here.
+fn Js.lex(p: Js, i: u32) -> Tok fails { kit.Fail } {
+    let c = p.at(i)
+    if i >= p.end() { return Tok { k: .End, a: i, b: i } }
+    if digit(c) || (c == '.' && digit(p.at(i + 1))) {
+        let e = p.number_end(i)
+        let tail = p.at(e - 1)
+        let hex = p.at(i) == '0' && (p.at(i + 1) | 32) == 'x'
+        let odd = p.name_end(e) > e
+        for k in i..e {
+            let x = p.at(k)
+            if !hex && std.text.is_ascii_alnum(x) && !digit(x) && !((x == 'n' && k + 1 == e) || (x | 32) == 'e' || (k == i + 1 && c == '0' && ((x | 32) == 'b' || (x | 32) == 'o'))) { odd = true }
+        }
+        if odd || tail == '_' { fail p.oops(i, "Invalid number") }
+        return Tok { k: .Num, a: i, b: e }
+    }
+    let e = p.name_end(i)
+    if e > i { return Tok { k: .Name, a: i, b: e } }
+    if c == '#' && p.name_end(i + 1) > i + 1 { return Tok { k: .Private, a: i, b: p.name_end(i + 1) } }
+    if c == '"' || c == '\'' {
+        let k = i + 1
+        while k < p.end() && p.at(k) != '\n' {
+            if p.at(k) == c { return Tok { k: .Str, a: i, b: k + 1 } }
+            k += if p.at(k) == '\\' { 2 } else { 1 }
+        }
+        fail p.oops(i, "Unterminated string")
+    }
+    if c == '/' && p.at(i + 1) == '*' { fail p.oops(i, "Unterminated comment") }
+    let n: u32 = 1
+    let d = p.at(i + 1)
+    match c {
+        '{' | '}' | '(' | ')' | '[' | ']' | ';' | ',' | '~' | ':' | '`' | '@' => {},
+        '.' => { if d == '.' && p.at(i + 2) == '.' { n = 3 } },
+        '?' => {
+            if d == '?' { n = if p.at(i + 2) == '=' { 3 } else { 2 } }
+            if d == '.' && !digit(p.at(i + 2)) { n = 2 }
+        },
+        '=' | '!' => {
+            if d == '=' { n = if p.at(i + 2) == '=' { 3 } else { 2 } }
+            if d == '>' && c == '=' { n = 2 }
+        },
+        '+' | '-' | '&' | '|' | '*' | '<' | '>' | '/' | '%' | '^' => {
+            if d == c && c != '/' && c != '%' && c != '^' {
+                n = 2
+                if c == '>' && p.at(i + 2) == '>' { n = 3 }
+                if c != '+' && c != '-' && p.at(i + n) == '=' { n += 1 }
+            } else if d == '=' { n = 2 }
+        },
+        _ => fail p.oops(i, "Unexpected character"),
+    }
+    Tok { k: .Op, a: i, b: i + n, op: p.op_at(i, i + n) }
+}
+
+/// Reads the token after `i` into `cur`.
+fn Js.next_from(mut p: Js, i: u32) fails { kit.Fail } {
+    let nl = false
+    let k = p.gap(i, true, mut nl)
+    p.cur = p.lex(k)?
+    p.cur.nl = nl
+}
+
+/// Takes `cur` and reads the next token.
+@inline(never)
+fn Js.step(mut p: Js) fails { kit.Fail } {
+    p.toks.push(p.cur)
+    p.next_from(p.cur.b)?
+}
+
+/// The token after `cur`, which stays.
+fn Js.peek(mut p: Js) -> Tok {
+    let nl = false
+    let k = p.gap(p.cur.b, false, mut nl)
+    let t = try { p.lex(k)? }
+    match t {
+        .Ok(x) => Tok { nl, ..x },
+        .Err(_) => Tok { k: .End, a: k, b: k, nl },
+    }
+}
+
+/// End of the last token taken.
+fn Js.last(p: Js) -> u32 { if p.toks.is_empty() { 0 } else { p.toks[p.toks.len() - 1].b } }
+
+fn Js.is(p: Js, op: u32) -> bool { p.cur.k == .Op && p.cur.op == op }
+
+/// Whether `cur` is the bare word `w`.
+fn Js.word(p: Js, w: str) -> bool { p.cur.k == .Name && p.same(p.cur.a, p.cur.b, w) }
+
+fn Js.eat(mut p: Js, op: u32) -> bool fails { kit.Fail } {
+    if !p.is(op) { return false }
+    p.step()?
+    true
+}
+
+fn Js.eat_word(mut p: Js, w: str) -> bool fails { kit.Fail } {
+    if !p.word(w) { return false }
+    p.step()?
+    true
+}
+
+@inline(never)
+fn Js.need(mut p: Js, op: u32) fails { kit.Fail } { if !p.eat(op)? { fail p.odd() } }
+
+fn Js.need_word(mut p: Js, w: str) fails { kit.Fail } { if !p.eat_word(w)? { fail p.odd() } }
+
+/// Adds a node that ends with the last token taken.
+@inline(never)
+fn Js.add(mut p: Js, n: Node) -> u32 {
+    let id = p.n.len().to_u32()
+    let h: u32 = 0
+    for c in p.kids(n) {
+        p.n[c].up = id
+        h = std.num.max(h, p.n[c].height)
+    }
+    p.n[0].up = 0
+    let end = std.num.max(p.last(), n.a)
+    let b = match n.k {
+        .If => p.n[if n.z != 0 { n.z } else { n.y }].b,
+        .While | .With | .Label => p.n[n.y].b,
+        .ForIn | .ForOf => p.n[n.z].b,
+        .For => p.n[n.w].b,
+        .Method | .Field | .Program => end,
+        _ => if n.k != .Case && p.toks[p.toks.len() - 1].stop { p.toks[p.toks.len() - 2].b } else { end },
+    }
+    p.n.push(Node { b, end, height: h + 1, ..n })
+    id
+}
+
+/// The children of `n` in source order, with nested lists laid open.
+fn Js.kids(p: Js, n: Node) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in [n.x, n.y, n.z, n.w] { if c != 0 { if p.n[c].k == .Kids { for i in p.n[c].from..p.n[c].to { out.push(p.items[i]) } } else { out.push(c) } } }
+    for i in n.from..n.to { if p.items[i] != 0 { out.push(p.items[i]) } }
+    for i in 1..out.len() {
+        let j = i
+        while j > 0 && p.n[out[j]].a < p.n[out[j - 1]].a {
+            let t = out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = t
+            j -= 1
+        }
+    }
+    move out
+}
+
+/// Stores a list and returns its range.
+fn Js.list(mut p: Js, xs: [u32]) -> (u32, u32) {
+    let a = p.items.len().to_u32()
+    for x in xs { p.items.push(x) }
+    (a, p.items.len().to_u32())
+}
+
+/// Adds `n` with the children `xs`.
+fn Js.add_list(mut p: Js, n: Node, xs: [u32]) -> u32 {
+    let (from, to) = p.list(xs)
+    p.add(Node { from, to, ..n })
+}

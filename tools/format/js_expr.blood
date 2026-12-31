@@ -1,0 +1,754 @@
+/// JavaScript expressions.
+namespace format.js
+
+const RESERVED: str = "break case catch class const continue debugger default delete do else enum export extends finally for function if import in instanceof new null return super switch this throw true false try typeof var void while with"
+
+/// Binding strength of a binary operator, 0 for anything else.
+fn strength(op: u32) -> u32 {
+    match op {
+        0x3f3f => 1,
+        0x7c7c => 2,
+        0x2626 => 3,
+        0x7c => 4,
+        0x5e => 5,
+        0x26 => 6,
+        0x3d3d | 0x3d3d3d | 0x213d | 0x213d3d => 7,
+        0x3c | 0x3e | 0x3c3d | 0x3e3d | 0x696e | 0x696e7374 => 8,
+        0x3e3e | 0x3c3c | 0x3e3e3e => 9,
+        0x2b | 0x2d => 10,
+        0x2a | 0x2f | 0x25 => 11,
+        0x2a2a => 12,
+        _ => 0,
+    }
+}
+
+/// The binary operator at `cur`, or 0.
+fn Js.binary_op(p: Js) -> u32 {
+    if p.cur.k == .Op { return p.cur.op }
+    if (p.word("in") && !p.no_in) || p.word("instanceof") { return p.op_at(p.cur.a, p.cur.b) }
+    0
+}
+
+fn Js.enter(mut p: Js) fails { kit.Fail } {
+    p.deep += 1
+    if p.deep > 200 { fail p.oops(p.cur.a, "The code is nested too deeply") }
+}
+
+fn Js.expr(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let first = p.assign()?
+    if !p.is(COMMA) { return first }
+    let xs: Vec<u32> = [first]
+    while p.eat(COMMA)? { xs.push(p.assign()?) }
+    p.add_list(Node { k: .Seq, a }, xs)
+}
+
+/// An expression where `in` is an operator again.
+fn Js.inner(mut p: Js, list: bool) -> u32 fails { kit.Fail } {
+    let old = p.no_in
+    p.no_in = false
+    let x = if list { p.expr()? } else { p.assign()? }
+    p.no_in = old
+    x
+}
+
+fn Js.assign(mut p: Js) -> u32 fails { kit.Fail } {
+    p.enter()?
+    let x = p.assign_deep()?
+    p.deep -= 1
+    x
+}
+
+fn Js.assign_deep(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.start = a
+    if p.cur.k == .Name {
+        if p.gen && p.word("yield") { return p.yielded()? }
+        let t = p.peek()
+        if t.op == ARROW && !t.nl && !p.keyword() {
+            let x = p.name()?
+            return p.arrow(a, [x], 0)?
+        }
+        if !t.nl && p.word("async") && (t.op == LP || (t.k == .Name && !p.same(t.a, t.b, "function"))) {
+            let callee = p.name()?
+            if p.cur.k == .Name {
+                if p.keyword() || p.peek().op != ARROW { fail p.odd() }
+                let x = p.name()?
+                return p.arrow(a, [x], ASYNC)?
+            }
+            p.need(LP)?
+            let xs = p.arguments()?
+            if p.is(ARROW) && !p.cur.nl {
+                for x in xs { p.pattern(x)? }
+                return p.arrow(a, xs, ASYNC)?
+            }
+            for x in xs { if p.n[x].k == .Rest { p.n[x].k = .Spread } }
+            p.seed = p.add_list(Node { k: .Call, a, x: callee }, xs)
+        }
+    }
+    if p.is(LP) {
+        let x = p.paren()?
+        if p.n[x].k == .Arrow && p.n[x].f & PAREN == 0 { return x }
+        p.seed = x
+    }
+    let x = p.binary(1, a)?
+    if p.is(ASK) {
+        p.step()?
+        let y = p.inner(false)?
+        p.need(COLON)?
+        let z = p.assign()?
+        return p.add(Node { k: .Cond, a, x, y, z })
+    }
+    let op = p.cur.op
+    if p.cur.k == .Op && op != EQ && (op & 255 != EQ || strength(op) > 0) { return x }
+    if p.cur.k != .Op { return x }
+    if op == EQ { p.pattern(x)? } else if p.n[x].k != .Name && p.n[x].k != .Member && p.n[x].k != .Paren { fail p.oops(a, "Invalid assignment target") }
+    p.step()?
+    let y = p.assign()?
+    p.add(Node { k: .Assign, a, x, y, op })
+}
+
+fn Js.yielded(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.step()?
+    let star = !p.cur.nl && p.eat(STAR)?
+    let bare = p.cur.nl || p.cur.k == .End || p.word("in") || p.word("of") || (p.cur.k == .Op && (p.is(RP) || p.is(RB) || p.is(RC) || p.is(COMMA) || p.is(SEMI) || p.is(COLON)))
+    let x = if bare && !star { 0 } else { p.assign()? }
+    p.add(Node { k: .Yield, a, x, f: if star { GEN } else { 0 } })
+}
+
+/// The rest of an arrow function from `=>`.
+fn Js.arrow(mut p: Js, a: u32, params: [u32], f: u32) -> u32 fails { kit.Fail } {
+    let (from, to) = p.list(params)
+    p.need(ARROW)?
+    let y = p.body(f, true)?
+    p.add(Node { k: .Arrow, a, y, from, to, f })
+}
+
+/// A function body. `loose` also accepts a bare expression.
+fn Js.body(mut p: Js, f: u32, loose: bool) -> u32 fails { kit.Fail } {
+    let old = (p.asy, p.gen, p.fun, p.no_in)
+    p.asy = f & ASYNC != 0
+    p.gen = f & GEN != 0
+    p.fun = true
+    let cover = p.cover
+    p.cover = 0
+    let y = if loose && !p.is(LC) { p.assign()? } else {
+        p.no_in = false
+        p.block(true)?
+    }
+    p.asy = old.0
+    p.gen = old.1
+    p.fun = old.2
+    p.no_in = old.3
+    p.cover = cover
+    y
+}
+
+/// Operators at least as strong as `min`, after the operand that starts at `a`.
+fn Js.binary(mut p: Js, min: u32, a: u32) -> u32 fails { kit.Fail } {
+    let x = p.unary()?
+    loop {
+        let op = p.binary_op()
+        let s = strength(op)
+        if s < min || s == 0 { return x }
+        p.step()?
+        let y = p.binary(if s == 12 { s } else { s + 1 }, p.cur.a)?
+        x = p.joined(a, x, y, op)
+    }
+}
+
+/// `x op y`, with nested uses of one logical operator leaning left.
+fn Js.joined(mut p: Js, a: u32, x: u32, y: u32, op: u32) -> u32 {
+    let n = p.n[y]
+    if n.k != .Logical || n.op != op { return p.add(Node { k: if strength(op) < 4 { .Logical } else { .Binary }, a, x, y, op }) }
+    let left = p.joined(a, x, n.x, op)
+    p.n[left].b = p.n[n.x].b
+    p.joined(a, left, n.y, op)
+}
+
+fn Js.unary(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let op = p.cur.op
+    let k: K = .None
+    if p.seed == 0 {
+        if p.cur.k == .Op {
+            if op == 0x2b2b || op == 0x2d2d { k = .Update } else if op == 0x21 || op == 0x7e || op == 0x2b || op == 0x2d { k = .Unary }
+        } else if p.word("typeof") || p.word("void") || p.word("delete") {
+            k = .Unary
+            op = p.op_at(a, p.cur.b)
+        } else if p.word("await") {
+            let t = p.peek()
+            if p.asy || (!p.fun && t.k != .End && (t.k != .Op || t.op == LP || t.op == LB || t.op == LC || t.op == TICK || t.op == SLASH || t.op == LT || t.op == 0x2b || t.op == 0x2d || t.op == 0x21) && !p.same(t.a, t.b, "in") && !p.same(t.a, t.b, "of") && !p.same(t.a, t.b, "instanceof")) { k = .Await }
+        }
+    }
+    if k != .None {
+        p.enter()?
+        p.step()?
+        let x = p.unary()?
+        p.deep -= 1
+        return p.add(Node { k, a, x, op, f: PREFIX })
+    }
+    let from = if p.seed != 0 { p.n[p.seed].a } else { a }
+    let base = if p.seed != 0 { p.seed } else { p.primary()? }
+    p.seed = 0
+    let x = p.trail(base, from, true)?
+    if p.cur.k == .Op && !p.cur.nl && (p.cur.op == 0x2b2b || p.cur.op == 0x2d2d) {
+        op = p.cur.op
+        p.step()?
+        return p.add(Node { k: .Update, a: from, x, op })
+    }
+    x
+}
+
+/// Member accesses, templates and, when `calls` holds, calls after `base`.
+fn Js.trail(mut p: Js, base: u32, a: u32, calls: bool) -> u32 fails { kit.Fail } {
+    let x = base
+    loop {
+        if p.cur.k != .Op { return x }
+        let f = if p.n[x].f & PAREN == 0 { p.n[x].f & CHAIN } else { 0 }
+        let op = p.cur.op
+        if op == ASK_DOT {
+            if !calls { fail p.odd() }
+            p.step()?
+            f = CHAIN | OPTIONAL
+            op = if p.is(LP) || p.is(LB) || p.is(TICK) { p.cur.op } else { DOT }
+        } else if op == DOT { p.step()? }
+        if op == DOT {
+            let y = if p.cur.k == .Private { p.leaf(.Private)? } else { p.any_name()? }
+            x = p.add(Node { k: .Member, a, x, y, f })
+        } else if op == LB {
+            p.step()?
+            let y = p.inner(true)?
+            p.need(RB)?
+            x = p.add(Node { k: .Member, a, x, y, f: f | COMPUTED })
+        } else if op == LP && calls {
+            p.step()?
+            let xs = p.arguments()?
+            for y in xs { if p.n[y].k == .Rest { p.n[y].k = .Spread } }
+            x = p.add_list(Node { k: .Call, a, x, f }, xs)
+        } else if op == TICK {
+            let y = p.template()?
+            x = p.add(Node { k: .Tagged, a, x, y })
+        } else { return x }
+    }
+}
+
+/// Arguments up to and with the closing parenthesis. `...` gives a `Rest`.
+fn Js.arguments(mut p: Js) -> Vec<u32> fails { kit.Fail } {
+    let xs: Vec<u32> = []
+    while !p.is(RP) {
+        if p.is(DOTS) { xs.push(p.spread(.Rest)?) } else { xs.push(p.inner(false)?) }
+        if !p.is(RP) { p.need(COMMA)? }
+    }
+    p.step()?
+    move xs
+}
+
+fn Js.spread(mut p: Js, k: K) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.step()?
+    let x = p.inner(false)?
+    p.add(Node { k, a, x })
+}
+
+/// Parentheses: one expression, a sequence, or the parameters of an arrow function.
+fn Js.paren(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let start = p.start
+    let cast = p.casts(a)
+    p.step()?
+    let inner = p.cur.a
+    let xs = p.arguments()?
+    if p.is(ARROW) && !p.cur.nl {
+        if start != a { fail p.odd() }
+        for x in xs { p.pattern(x)? }
+        return p.arrow(a, xs, 0)?
+    }
+    for x in xs { if p.n[x].k == .Rest { fail p.oops(p.n[x].a, "Unexpected token") } }
+    let n = p.toks.len()
+    if xs.is_empty() || p.toks[n - 2].op == COMMA { fail p.odd() }
+    let x = xs[0]
+    if xs.len() > 1 {
+        x = p.add_list(Node { k: .Seq, a: inner }, xs)
+        p.n[x].b = p.toks[n - 2].b
+    }
+    p.n[x].f = p.n[x].f | PAREN
+    if cast { x = p.add(Node { k: .Paren, a, x }) }
+    x
+}
+
+/// Whether the comment just before `a` is a JSDoc cast, whose parentheses must stay.
+fn Js.casts(p: Js, a: u32) -> bool {
+    let c = p.notes[p.notes.len() - 1]
+    if !c.block || p.at(c.a + 2) != '*' || c.b > a || format.chars.skip(p.s, c.b.to_u64()) != a.to_u64() { return false }
+    let s = p.cut(c.a, c.b)
+    s.contains("@type") || s.contains("@satisfies")
+}
+
+/// Whether `cur` is a reserved word.
+fn Js.keyword(p: Js) -> bool { p.cur.b - p.cur.a < 11 && format.chars.listed(RESERVED, p.cut(p.cur.a, p.cur.b)) }
+
+/// A node that is the current token.
+fn Js.leaf(mut p: Js, k: K) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.step()?
+    p.add(Node { k, a })
+}
+
+/// Any name, reserved words included.
+fn Js.any_name(mut p: Js) -> u32 fails { kit.Fail } {
+    if p.cur.k != .Name { fail p.odd() }
+    p.leaf(.Name)?
+}
+
+fn Js.name(mut p: Js) -> u32 fails { kit.Fail } {
+    if p.keyword() { fail p.odd() }
+    p.any_name()?
+}
+
+/// Turns an expression that proved to be an assignment target into a pattern.
+fn Js.pattern(mut p: Js, x: u32) fails { kit.Fail } {
+    let n = p.n[x]
+    if p.cover > n.a && p.cover <= n.b { p.cover = 0 }
+    match n.k {
+        .Name | .Member | .Paren | .ObjPat | .ArrPat | .Default | .None => return,
+        .Object => {
+            p.n[x].k = .ObjPat
+            for i in n.from..n.to {
+                let c = p.items[i]
+                if p.n[c].f & METHOD != 0 { fail p.oops(n.a, "Invalid assignment target") }
+                if p.n[c].k == .Spread { p.pattern(c)? } else { p.pattern(p.n[c].y)? }
+            }
+        },
+        .Array => {
+            p.n[x].k = .ArrPat
+            for i in n.from..n.to { p.pattern(p.items[i])? }
+        },
+        .Spread | .Rest => {
+            p.n[x].k = .Rest
+            p.pattern(n.x)?
+        },
+        .Assign => {
+            if n.op != EQ || n.f & PAREN != 0 { fail p.oops(n.a, "Invalid assignment target") }
+            p.n[x].k = .Default
+        },
+        _ => fail p.oops(n.a, "Invalid assignment target"),
+    }
+}
+
+/// A name or destructuring pattern, with a default when one follows and `init` holds.
+fn Js.binding(mut p: Js, init: bool) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    if p.is(DOTS) {
+        p.step()?
+        let x = p.binding(false)?
+        return p.add(Node { k: .Rest, a, x })
+    }
+    let x = if p.is(LB) || p.is(LC) { p.primary()? } else { p.name()? }
+    p.pattern(x)?
+    if !init || !p.eat(EQ)? { return x }
+    let y = p.inner(false)?
+    p.add(Node { k: .Default, a, x, y })
+}
+
+/// Parameters from the opening parenthesis to the closing one.
+fn Js.params(mut p: Js) -> Vec<u32> fails { kit.Fail } {
+    p.need(LP)?
+    let xs: Vec<u32> = []
+    while !p.is(RP) {
+        xs.push(p.binding(true)?)
+        if !p.is(RP) { p.need(COMMA)? }
+    }
+    p.step()?
+    move xs
+}
+
+/// `function` from the keyword, `async` before it already taken when `f` says so.
+fn Js.function(mut p: Js, k: K, a: u32) -> u32 fails { kit.Fail } {
+    let f = if p.eat_word("async")? { ASYNC } else { 0 }
+    p.step()?
+    if p.eat(STAR)? { f = f | GEN }
+    let x = if p.cur.k == .Name { p.name()? } else { 0 }
+    let xs = p.params()?
+    let (from, to) = p.list(xs)
+    let y = p.body(f, false)?
+    p.add(Node { k, a, x, y, from, to, f })
+}
+
+fn Js.primary(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    match p.cur.k {
+        .Num => return p.leaf(if p.at(p.cur.b - 1) == 'n' { .Big } else { .Num })?,
+        .Str => return p.leaf(.Str)?,
+        .Private => return p.leaf(.Private)?,
+        .Name => {
+            let next = p.peek()
+            if p.word("function") || (p.word("async") && !next.nl && next.k == .Name && p.same(next.a, next.b, "function")) { return p.function(.Func, a)? }
+            if p.word("class") { return p.class(.Class, 0, a)? }
+            if p.word("new") { return p.created()? }
+            if p.word("import") && (next.op == LP || next.op == DOT) {
+                let x = p.leaf(.Word)?
+                if p.eat(DOT)? {
+                    let y = p.any_name()?
+                    x = p.add(Node { k: .Meta, a, x, y })
+                    if p.same(p.n[y].a, p.n[y].b, "meta") { return x }
+                }
+                p.need(LP)?
+                let xs = p.arguments()?
+                return p.add_list(Node { k: .Import, a, x }, xs)
+            }
+            if p.word("this") { return p.leaf(.This)? }
+            if p.word("super") { return p.leaf(.Super)? }
+            if p.word("null") || p.word("true") || p.word("false") { return p.leaf(.Word)? }
+            return p.name()?
+        },
+        _ => {},
+    }
+    if p.cur.k != .Op { fail p.odd() }
+    match p.cur.op {
+        LP => p.paren()?,
+        LB => p.array()?,
+        LC => p.object()?,
+        TICK => p.template()?,
+        LT => p.element(true)?,
+        64 => {
+            let w = p.decorators()?
+            p.class(.Class, w, a)?
+        },
+        SLASH | 0x2f3d => p.regex()?,
+        _ => fail p.odd(),
+    }
+}
+
+fn Js.regex(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let k = a + 1
+    let set = false
+    loop {
+        let c = p.at(k)
+        if c == '\n' || k >= p.end() { fail p.oops(a, "Unterminated regular expression") }
+        if c == '\\' { k += 1 } else if c == '[' { set = true } else if c == ']' { set = false } else if c == '/' && !set { break }
+        k += 1
+    }
+    k += 1
+    while std.text.is_ascii_alnum(p.at(k)) { k += 1 }
+    p.cur = Tok { k: .Regex, a, b: k, nl: p.cur.nl }
+    p.leaf(.Regex)?
+}
+
+/// A template literal; the list holds its expressions.
+fn Js.template(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let xs: Vec<u32> = []
+    let nl = p.cur.nl
+    loop {
+        let from = p.cur.a
+        let k = p.cur.b
+        while k < p.end() && p.at(k) != '`' && !(p.at(k) == '$' && p.at(k + 1) == '{') { k += if p.at(k) == '\\' { 2 } else { 1 } }
+        if k >= p.end() { fail p.oops(a, "Unterminated template") }
+        let last = p.at(k) == '`'
+        p.toks.push(Tok { k: .Chunk, a: from, b: k + if last { 1 } else { 2 }, nl })
+        nl = false
+        if last { break }
+        p.next_from(k + 2)?
+        xs.push(p.inner(true)?)
+        if !p.is(RC) { fail p.odd() }
+    }
+    let x = p.add_list(Node { k: .Template, a }, xs)
+    p.next_from(p.last())?
+    x
+}
+
+fn Js.array(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let xs: Vec<u32> = []
+    p.step()?
+    while !p.is(RB) {
+        if p.eat(COMMA)? {
+            xs.push(0)
+            continue
+        }
+        if p.is(DOTS) { xs.push(p.spread(.Spread)?) } else { xs.push(p.inner(false)?) }
+        if !p.is(RB) { p.need(COMMA)? }
+    }
+    p.step()?
+    p.add_list(Node { k: .Array, a }, xs)
+}
+
+fn Js.object(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let xs: Vec<u32> = []
+    p.step()?
+    while !p.is(RC) {
+        if p.is(DOTS) { xs.push(p.spread(.Spread)?) } else { xs.push(p.member(false, 0)?) }
+        if !p.is(RC) { p.need(COMMA)? }
+    }
+    p.step()?
+    p.add_list(Node { k: .Object, a }, xs)
+}
+
+/// Whether `cur` is the modifier `w` rather than a member of that name.
+fn Js.modifier(mut p: Js, w: str) -> bool {
+    if !p.word(w) { return false }
+    let t = p.peek()
+    if t.nl && (w == "async" || w == "accessor") { return false }
+    t.k != .End && (t.k != .Op || t.op == LB || t.op == STAR || (t.op == LC && w == "static"))
+}
+
+/// A property of an object or, when `inside` holds, of a class.
+fn Js.member(mut p: Js, inside: bool, w: u32) -> u32 fails { kit.Fail } {
+    let a = if w != 0 { p.n[w].a } else { p.cur.a }
+    let f: u32 = 0
+    if inside && p.modifier("static") {
+        p.step()?
+        f = STATIC
+        if p.is(LC) {
+            let y = p.body(0, false)?
+            p.n[y].k = .Static
+            p.n[y].a = a
+            return y
+        }
+    }
+    let op = if inside && p.modifier("accessor") { p.op_at(p.cur.a, p.cur.b) } else { 0 }
+    if op != 0 { p.step()? }
+    if p.modifier("async") {
+        p.step()?
+        f = f | ASYNC
+    }
+    if p.eat(STAR)? { f = f | GEN }
+    if f & (ASYNC | GEN) == 0 && (p.modifier("get") || p.modifier("set")) {
+        f = f | if p.word("get") { GET } else { SET }
+        p.step()?
+    }
+    let plain = p.cur.k == .Name && f == 0
+    let bad = plain && p.keyword()
+    let x: u32 = 0
+    if p.eat(LB)? {
+        x = p.inner(false)?
+        p.need(RB)?
+        f = f | COMPUTED
+    } else {
+        x = match p.cur.k {
+            .Name => p.leaf(.Name)?,
+            .Str => p.leaf(.Str)?,
+            .Num => p.leaf(if p.at(p.cur.b - 1) == 'n' { .Big } else { .Num })?,
+            .Private => {
+                if !inside { fail p.odd() }
+                p.leaf(.Private)?
+            },
+            _ => fail p.odd(),
+        }
+    }
+    if p.is(LP) {
+        let xs = p.params()?
+        let (from, to) = p.list(xs)
+        let y = p.body(f, false)?
+        return p.add(Node { k: if inside { .Method } else { .Prop }, a, x, y, w, from, to, f: f | METHOD })
+    }
+    if f & (ASYNC | GEN | GET | SET) != 0 { fail p.odd() }
+    if inside {
+        let old = (p.asy, p.gen, p.fun)
+        p.asy = false
+        p.gen = false
+        p.fun = true
+        let y = if p.eat(EQ)? { p.inner(false)? } else { 0 }
+        p.asy = old.0
+        p.gen = old.1
+        p.fun = old.2
+        p.semi()?
+        return p.add(Node { k: .Field, a, x, y, w, f, op })
+    }
+    if p.eat(COLON)? {
+        let y = p.inner(false)?
+        return p.add(Node { k: .Prop, a, x, y, f })
+    }
+    if !plain || bad { fail p.odd() }
+    if p.is(EQ) {
+        if p.cover == 0 { p.cover = p.cur.a + 1 }
+        p.step()?
+        let y = p.inner(false)?
+        x = p.add(Node { k: .Default, a, x, y })
+    }
+    p.add(Node { k: .Prop, a, y: x, f: SHORT })
+}
+
+fn Js.created(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.enter()?
+    let new = p.leaf(.Word)?
+    if p.eat(DOT)? {
+        let y = p.any_name()?
+        p.deep -= 1
+        return p.add(Node { k: .Meta, a, x: new, y })
+    }
+    let from = p.cur.a
+    p.start = 0
+    let base = if p.word("import") { fail p.odd() } else { p.primary()? }
+    let x = p.trail(base, from, false)?
+    p.deep -= 1
+    let xs: Vec<u32> = []
+    if p.eat(LP)? { xs = p.arguments()? }
+    for y in xs { if p.n[y].k == .Rest { p.n[y].k = .Spread } }
+    p.add_list(Node { k: .New, a, x }, xs)
+}
+
+/// Decorators, as a `Kids` node, or 0.
+fn Js.decorators(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let xs: Vec<u32> = []
+    while p.is(64) {
+        let from = p.cur.a
+        p.step()?
+        let at = p.cur.a
+        let base = p.primary()?
+        let x = p.trail(base, at, true)?
+        xs.push(p.add(Node { k: .At, a: from, x }))
+    }
+    if xs.is_empty() { 0 } else { p.add_list(Node { k: .Kids, a }, xs) }
+}
+
+/// `class` from the keyword; `w` holds its decorators and `a` where it starts.
+fn Js.class(mut p: Js, k: K, w: u32, a: u32) -> u32 fails { kit.Fail } {
+    p.need_word("class")?
+    let x = if p.cur.k == .Name && !p.word("extends") { p.name()? } else { 0 }
+    let y: u32 = 0
+    if p.eat_word("extends")? {
+        let from = p.cur.a
+        p.start = 0
+        let base = p.primary()?
+        y = p.trail(base, from, true)?
+    }
+    let from = p.cur.a
+    p.need(LC)?
+    let xs: Vec<u32> = []
+    while !p.is(RC) {
+        if p.is(SEMI) {
+            p.cur.stop = true
+            p.step()?
+            continue
+        }
+        let at = p.decorators()?
+        xs.push(p.member(true, at)?)
+    }
+    p.step()?
+    let z = p.add_list(Node { k: .Body, a: from }, xs)
+    p.add(Node { k, a, x, y, z, w })
+}
+
+/// Keeps only the first byte of an operator that JSX reads one at a time.
+fn Js.single(mut p: Js) {
+    if p.cur.k == .Op && (p.at(p.cur.a) == '>' || p.at(p.cur.a) == '<') {
+        p.cur.b = p.cur.a + 1
+        p.cur.op = p.at(p.cur.a).to_u32()
+    }
+}
+
+fn Js.tag_name(mut p: Js) -> u32 fails { kit.Fail } {
+    if p.cur.k != .Name { fail p.odd() }
+    let k = p.cur.b
+    while format.chars.word(p.at(k)) || p.at(k) == '-' || p.at(k) == ':' || p.at(k) == '.' { k += 1 }
+    p.cur.b = k
+    p.leaf(.Name)?
+}
+
+/// `{...}` in JSX from the brace, up to but without taking the closing brace.
+fn Js.box(mut p: Js, a: u32) -> u32 fails { kit.Fail } {
+    p.step()?
+    let from = p.last()
+    let k: K = .Box
+    if p.is(DOTS) {
+        k = .AttrSpread
+        p.step()?
+    }
+    let x = if p.is(RC) && k == .Box { p.add(Node { k: .Hollow, a: from }) } else { p.inner(true)? }
+    if !p.is(RC) { fail p.odd() }
+    if p.n[x].k == .Hollow { p.n[x].b = p.cur.a }
+    p.toks.push(p.cur)
+    p.add(Node { k, a, x })
+}
+
+/// A JSX element from its `<`. `outer` is off inside another element, where text follows.
+fn Js.element(mut p: Js, outer: bool) -> u32 fails { kit.Fail } {
+    p.enter()?
+    let a = p.cur.a
+    p.single()
+    p.step()?
+    p.single()
+    let name = if p.is(GT) { 0 } else { p.tag_name()? }
+    let xs: Vec<u32> = []
+    loop {
+        p.single()
+        if p.is(GT) || p.is(SLASH) { break }
+        let from = p.cur.a
+        if p.is(LC) {
+            xs.push(p.box(from)?)
+            p.next_from(p.last())?
+            continue
+        }
+        let x = p.tag_name()?
+        let y: u32 = 0
+        if p.is(EQ) {
+            let nl = false
+            let k = p.gap(p.cur.b, true, mut nl)
+            let c = p.at(k)
+            p.toks.push(p.cur)
+            if c == '"' || c == '\'' {
+                let e = k + 1
+                while e < p.end() && p.at(e) != c { e += 1 }
+                if e >= p.end() { fail p.oops(k, "Unterminated string") }
+                p.cur = Tok { k: .Str, a: k, b: e + 1 }
+                y = p.leaf(.Str)?
+            } else {
+                p.next_from(k)?
+                if p.is(LC) {
+                    y = p.box(k)?
+                    p.next_from(p.last())?
+                } else if c == '<' { y = p.element(true)? } else { fail p.odd() }
+            }
+        }
+        xs.push(p.add(Node { k: .Attr, a: from, x, y }))
+    }
+    let lone = p.eat(SLASH)?
+    p.single()
+    if !p.is(GT) { fail p.odd() }
+    p.toks.push(p.cur)
+    let x = p.add_list(Node { k: .Open, a, x: name, f: if lone { LONE } else { 0 } }, xs)
+    let y: u32 = 0
+    let kids: Vec<u32> = []
+    while !lone {
+        let i = p.last()
+        let k = i
+        while k < p.end() && p.at(k) != '<' && p.at(k) != '{' { k += 1 }
+        if k >= p.end() { fail p.oops(a, "This tag is not closed") }
+        if k > i {
+            p.toks.push(Tok { k: .Text, a: i, b: k })
+            kids.push(p.add(Node { k: .Text, a: i }))
+        }
+        p.next_from(k)?
+        if p.is(LC) {
+            kids.push(p.box(k)?)
+            continue
+        }
+        p.single()
+        if p.peek().op != SLASH {
+            kids.push(p.element(false)?)
+            continue
+        }
+        p.step()?
+        p.step()?
+        p.single()
+        let close = if p.is(GT) { 0 } else { p.tag_name()? }
+        let (n, m) = (p.n[name], p.n[close])
+        if !p.same(m.a, m.b, p.cut(n.a, n.b)) { fail p.oops(k, "This closing tag does not match") }
+        p.single()
+        if !p.is(GT) { fail p.odd() }
+        p.toks.push(p.cur)
+        y = p.add(Node { k: .Close, a: k, x: close })
+        break
+    }
+    let e = p.add_list(Node { k: .Elem, a, x, y }, kids)
+    if outer { p.next_from(p.last())? }
+    p.deep -= 1
+    e
+}

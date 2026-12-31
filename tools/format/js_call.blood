@@ -1,0 +1,523 @@
+/// JavaScript: prints parameters, arrow functions, calls and member chains.
+namespace format.js
+
+/// Whether the only parameter is a pattern that hugs its parentheses.
+fn Js.hugs(p: Js, e: Node) -> bool {
+    if e.to - e.from != 1 { return false }
+    let c = p.n[p.items[e.from]]
+    if c.note != 0 { return false }
+    if c.k == .ObjPat || c.k == .ArrPat { return true }
+    if c.k != .Default || (p.n[c.x].k != .ObjPat && p.n[c.x].k != .ArrPat) { return false }
+    let v = p.n[c.y]
+    v.k == .Name || ((v.k == .Object || v.k == .Array) && v.from == v.to)
+}
+
+/// Whether an arrow function is the callback of a curried call whose result gets a name.
+fn Js.curried(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    if e.k != .Arrow || p.n[e.y].k != .Block { return false }
+    let u = p.up(n)
+    if u.k != .Call || u.to - u.from != 1 || u.x == n || p.n[u.x].k != .Call { return false }
+    let f = p.n[p.n[u.x].x]
+    if f.k != .Name && !(f.k == .Member && f.f & COMPUTED == 0 && p.n[f.x].k == .Name && p.n[f.y].k == .Name) { return false }
+    let v = p.n[u.up]
+    if v.k == .Decl {
+        let w = p.n[v.up]
+        return v.y == e.up && w.op == 0x636f6e73 && w.to - w.from == 1
+    }
+    if v.k == .Assign { return v.y == e.up && p.n[v.x].k == .Member && p.named(p.n[v.x].x, "module") && p.named(p.n[v.x].y, "exports") }
+    v.k == .ExportDefault
+}
+
+/// Parameters with their parentheses. `expand` keeps them on one line, or sets `bail`.
+fn Js.params_doc(mut p: Js, n: u32, expand: bool) -> u32 {
+    let e = p.n[n]
+    let open = p.d.text("(")
+    let close = p.d.text(")")
+    if e.from == e.to { return p.cat([open, p.hollow(n), close]) }
+    let tests = p.n[e.up].k == .Call && e.k != .Prop && p.test_call(e.up)
+    let hug = p.hugs(e)
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        let c = p.items[i]
+        out.push(p.show(c))
+        if i + 1 == e.to { break }
+        out.push(p.d.text(","))
+        if tests || hug { out.push(format.doc.SPACE) } else if p.blank_next(c) {
+            out.push(format.doc.HARD)
+            out.push(format.doc.HARD)
+        } else { out.push(format.doc.LINE) }
+    }
+    let x = p.d.cat(out)
+    if expand && !p.curried(n) {
+        if p.d.breaks(x) { p.bail = true }
+        let y = p.cat([open, p.d.flat(x), close])
+        return p.d.group(y)
+    }
+    if hug || tests { return p.cat([open, x, close]) }
+    let last = p.n[p.items[e.to - 1]].k
+    p.cat([open, p.next_line(format.doc.SOFT, x), if last == .Rest { format.doc.NIL } else { p.comma() }, format.doc.SOFT, close])
+}
+
+/// A conditional body that reads better with its own parentheses.
+fn Js.cond_body(p: Js, n: u32) -> bool {
+    if p.n[n].k != .Cond { return false }
+    let a = n
+    while a != 0 {
+        if p.n[a].k == .Object { return false }
+        a = p.first(a)
+    }
+    true
+}
+
+/// Whether a multi-line template starts on the line of the code before it.
+fn Js.hanging(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    let t = if e.k == .Tagged { p.n[e.y] } else { e }
+    t.k == .Template && p.quasi_breaks(t) && !p.nl_before(e.a)
+}
+
+fn Js.arrow_doc(mut p: Js, n: u32, how: How) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let chain = how != .Last && p.n[e.y].k == .Arrow
+    let heads: Vec<u32> = []
+    let tails: Vec<u32> = []
+    let split = false
+    let c = n
+    loop {
+        let f = p.n[c]
+        let params = p.params_doc(c, how == .Last || how == .First)
+        let x = p.cat([if f.f & ASYNC != 0 { p.d.text("async ") } else { format.doc.NIL }, p.d.group(params)])
+        if p.noted(c, .Arrow, false) { x = p.cat([x, format.doc.SPACE, p.loose(c, .Arrow)]) }
+        if c != n {
+            x = p.cat([p.leading(c), x])
+            let y = p.trailing(c)
+            if y != format.doc.NIL { tails.push(y) }
+        }
+        heads.push(x)
+        if chain && !p.names_only(f) { split = true }
+        c = f.y
+        if !chain || p.n[c].k != .Arrow { break }
+    }
+    let b = p.n[c]
+    let body = if b.k == .Arrow && how != .Plain { p.show_as(c, how) } else { p.show(c) }
+    tails.reverse()
+    let after = p.d.cat(tails)
+    let apart = if b.k == .Elem { p.ignored(c) } else { p.lead_breaks(c, false) }
+    let same = !apart && (b.k == .Seq || b.k == .Array || b.k == .Object || b.k == .Arrow || b.k == .Block || b.k == .Elem || p.hanging(c) || (!split && p.cond_body(c)))
+    let callee = u.k == .Call && u.x == n
+    let placed = how == .Value || how == .Tail
+    let head = heads[0]
+    if heads.len() > 1 {
+        let sep = p.cat([p.d.text(" =>"), format.doc.LINE])
+        let x = p.d.join(sep, heads)
+        if ((u.k == .Call || u.k == .New || u.k == .Import) && !callee) || binary(u.k) {
+            let rest: Vec<u32> = []
+            for i in 1..heads.len() { rest.push(heads[i]) }
+            let y = p.d.join(sep, rest)
+            x = p.cat([head, p.d.text(" =>"), p.next_line(format.doc.LINE, y)])
+        } else if !callee && !placed { x = p.d.indent(x) }
+        head = p.d.group_if(x, split)
+    }
+    if chain && (callee || placed) { head = p.next_line(format.doc.SOFT, head) }
+    head = p.d.group_if(head, chain && (callee || placed) && (how == .Tail || (callee && !same)))
+    let comma = if how == .Last { p.comma() } else { format.doc.NIL }
+    let soft = if (how == .Last || (u.k == .Box && p.n[u.up].k != .None)) && !p.has_note(n) { format.doc.SOFT } else { format.doc.NIL }
+    let x = if same && p.cond_body(c) {
+        let open = p.d.if_break(format.doc.NIL, p.d.text("("), format.doc.NIL)
+        let close = p.d.if_break(format.doc.NIL, p.d.text(")"), format.doc.NIL)
+        let y = p.cat([open, p.next_line(format.doc.SOFT, body), close, comma, soft])
+        p.cat([format.doc.SPACE, p.d.group(y), after])
+    } else if same { p.cat([format.doc.SPACE, body, after]) } else { p.cat([p.next_line(format.doc.LINE, p.cat([body, after])), comma, soft]) }
+    let y = p.cat([
+        head,
+        p.d.text(" =>"),
+        if chain { p.d.indent_if(x, head) } else { p.d.group(x) },
+        if chain && callee { p.d.if_break(format.doc.SOFT, format.doc.NIL, head) } else { format.doc.NIL },
+    ])
+    p.d.group(y)
+}
+
+/// The dotted name of `n`, or an empty string.
+fn Js.path(p: Js, n: u32) -> str {
+    let a = n
+    while p.n[a].k == .Member && p.n[a].f & (COMPUTED | OPTIONAL) == 0 && p.n[p.n[a].y].k == .Name { a = p.n[a].x }
+    if p.n[a].k == .Meta { a = p.n[a].x }
+    if p.n[a].k != .Name && p.n[a].k != .Word { return "" }
+    p.cut(p.n[n].a, p.n[n].b)
+}
+
+priv const TESTS: str = "it it.only it.skip describe describe.only describe.skip test test.only test.skip test.fixme test.step test.describe test.describe.only test.describe.skip test.describe.fixme test.describe.parallel test.describe.parallel.only test.describe.serial test.describe.serial.only skip xit xdescribe xtest fit fdescribe ftest"
+
+priv fn Js.async_helper(p: Js, n: u32) -> bool { p.n[n].k == .Call && p.n[p.n[n].x].k == .Name && format.chars.listed("async inject fakeAsync waitForAsync", p.path(p.n[n].x)) }
+
+/// Whether `n` is a test call such as `it("...", () => {})`, whose arguments never split.
+fn Js.test_call(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    let count = e.to - e.from
+    if e.k != .Call || e.f & OPTIONAL != 0 || count == 0 || count > 3 { return false }
+    let a = p.n[p.items[e.from]]
+    if count == 1 {
+        if p.async_helper(n) && p.n[e.up].k == .Call && p.test_call(e.up) { return lambda(a.k) }
+        return p.n[e.x].k == .Name && format.chars.listed("beforeEach beforeAll afterEach afterAll", p.path(e.x)) && p.async_helper(p.items[e.from])
+    }
+    if (a.k != .Template && a.k != .Str) || p.n[e.x].b - p.n[e.x].a > 40 || !format.chars.listed(TESTS, p.path(e.x)) { return false }
+    if count == 3 && p.n[p.items[e.from + 2]].k != .Num { return false }
+    let b = p.n[p.items[e.from + 1]]
+    if count == 2 && lambda(b.k) { return true }
+    (count == 3 && (b.k == .Func || (b.k == .Arrow && p.n[b.y].k == .Block)) && b.to - b.from <= 1) || p.async_helper(p.items[e.from + 1])
+}
+
+/// Calls whose arguments stay on one line: `require("...")`, AMD definitions, tests, templates.
+priv fn Js.fixed_args(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    let count = e.to - e.from
+    if count == 0 { return false }
+    let a = p.items[e.from]
+    let str = p.n[a].k == .Str
+    if count == 1 && p.hanging(a) { return true }
+    if e.k == .Import { return count == 1 && str && !p.has_note(a) }
+    if e.k != .Call || e.f & OPTIONAL != 0 { return false }
+    if p.n[e.x].b - p.n[e.x].a < 24 {
+        let name = p.path(e.x)
+        if count == 1 && str && !p.has_note(a) && format.chars.listed("require require.resolve require.resolve.paths import.meta.resolve", name) { return true }
+        if name == "require" { return ((count == 1 && str) || count > 1) && !p.has_note(a) }
+        if name == "define" && p.n[e.up].k == .Expr { return count == 1 || (count == 2 && p.n[a].k == .Array) || (count == 3 && str && p.n[p.items[e.from + 1]].k == .Array) }
+    }
+    p.test_call(n)
+}
+
+fn Js.call_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let ask = p.d.text(if e.f & OPTIONAL != 0 { "?." } else { "" })
+    if p.fixed_args(n) {
+        let out: Vec<u32> = []
+        for i in e.from..e.to { out.push(p.show(p.items[i])) }
+        let sep = p.d.text(", ")
+        return p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), ask, p.d.text("("), p.d.join(sep, out), p.d.text(")")])
+    }
+    if e.k == .Call && p.n[e.x].k == .Member && !p.parens(e.x) { return p.chain_doc(n) }
+    let x = p.cat([p.d.text(if e.k == .New { "new " } else { "" }), p.show(e.x), ask, p.args_doc(n)])
+    if e.k == .Import || p.n[e.x].k == .Call { p.d.group(x) } else { x }
+}
+
+/// Whether `f(...)(...)` keeps its first call on one line.
+priv fn Js.outer_call(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    let u = p.up(n)
+    e.k == .Call && u.k == .Call && u.x == n && u.to > u.from && e.to - e.from > u.to - u.from
+}
+
+/// `useEffect(() => {}, [a, b])` and the like.
+priv fn Js.hook(p: Js, e: Node) -> bool {
+    let count = e.to - e.from
+    if count != 2 && !(count == 3 && p.n[p.items[e.from]].k == .Name) { return false }
+    let a = p.n[p.items[e.to - 2]]
+    if a.k != .Arrow || a.from != a.to || p.n[a.y].k != .Block || p.n[p.items[e.to - 1]].k != .Array { return false }
+    for i in e.from..e.to { if p.has_note(p.items[i]) { return false } }
+    true
+}
+
+/// Whether arguments compose functions, as in `pipe(f => ..., g => ...)`.
+priv fn Js.composes(p: Js, e: Node) -> bool {
+    if e.to - e.from < 2 { return false }
+    let count: u32 = 0
+    for i in e.from..e.to {
+        let c = p.n[p.items[i]]
+        if lambda(c.k) {
+            count += 1
+            if count > 1 { return true }
+        } else if c.k == .Call { for j in c.from..c.to { if lambda(p.n[p.items[j]].k) { return true } } }
+    }
+    false
+}
+
+/// Whether the brackets of `n` can hug those of the call around it.
+priv fn Js.expands(p: Js, n: u32, nested: bool) -> bool {
+    let e = p.n[n]
+    match e.k {
+        .Object | .Array => e.from < e.to || e.note != 0,
+        .Func => true,
+        .Arrow => {
+            match p.n[e.y].k {
+                .Block | .Elem | .Object | .Array => true,
+                .Arrow => p.expands(e.y, true),
+                .Cond | .Call => !nested,
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Arrays of numbers, which are filled rather than listed.
+fn Js.numeric(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    if e.k != .Array || e.from == e.to { return false }
+    for i in e.from..e.to {
+        let c = p.items[i]
+        if p.n[c].k != .Num && !(signed(p, c) && !p.has_note(p.n[c].x)) { return false }
+        let k = p.n[c].note
+        while k != 0 {
+            if p.notes[k].side == .Trail && !p.notes[k].block && !p.nl_before(p.notes[k].a) { return false }
+            k = p.notes[k].next
+        }
+    }
+    true
+}
+
+priv fn Js.hugs_last(p: Js, e: Node) -> bool {
+    let n = p.items[e.to - 1]
+    let k = p.n[n].k
+    if p.noted(n, .Lead, false) || p.noted(n, .Trail, false) || !p.expands(n, false) { return false }
+    let count = e.to - e.from
+    if count == 1 { return true }
+    let before = p.n[p.items[e.to - 2]].k
+    before != k && !(count == 2 && before == .Arrow && k == .Array) && !p.numeric(n)
+}
+
+/// A second argument so plain that the first one may span lines alone.
+priv fn Js.plain_arg(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    if e.k == .Paren { return p.plain_arg(e.x) }
+    if (e.k == .Call || e.k == .New || e.k == .Import) && e.to - e.from > 1 { return false }
+    if binary(e.k) { return p.simple_arg(e.x, 1) && p.simple_arg(e.y, 1) }
+    e.k == .Regex || p.simple_arg(n, 2)
+}
+
+priv fn Js.hugs_first(p: Js, e: Node) -> bool {
+    if e.to - e.from != 2 { return false }
+    let a = p.n[p.items[e.from]]
+    let b = p.items[e.from + 1]
+    let k = p.n[b].k
+    a.note == 0 && (a.k == .Func || (a.k == .Arrow && p.n[a.y].k == .Block)) && !lambda(k) && k != .Cond && p.plain_arg(b) && !p.expands(b, false)
+}
+
+/// Arguments with their parentheses.
+fn Js.args_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let open = p.d.text("(")
+    let close = p.d.text(")")
+    if e.from == e.to {
+        let x = p.cat([open, p.hollow(n), close])
+        return p.d.group(x)
+    }
+    let hook = p.hook(e)
+    let xs: Vec<u32> = []
+    let apart = false
+    for i in e.from..e.to {
+        let c = p.items[i]
+        let x = p.show(c)
+        if i + 1 < e.to {
+            if hook { x = p.cat([x, p.d.text(", ")]) } else if p.blank_next(c) {
+                apart = true
+                x = p.cat([x, p.d.text(","), format.doc.HARD, format.doc.HARD])
+            } else { x = p.cat([x, p.d.text(","), format.doc.LINE]) }
+        }
+        xs.push(x)
+    }
+    let all = p.d.cat(xs)
+    if hook { return p.cat([open, all, close]) }
+    let comma = if e.k == .Import { format.doc.NIL } else { p.comma() }
+    let wide = p.cat([open, p.next_line(format.doc.LINE, all), comma, format.doc.LINE, close])
+    let tall = p.d.group_if(wide, true)
+    if apart || (p.up(n).k != .At && p.composes(e)) { return tall }
+    let first = p.hugs_first(e)
+    if first || p.hugs_last(e) {
+        let at: u64 = if first { 0 } else { xs.len() - 1 }
+        for i in 0..xs.len() { if i != at && p.d.breaks(xs[i]) { return tall } }
+        let old = p.bail
+        p.bail = false
+        let x = p.show_as(p.items[if first { e.from } else { e.to - 1 }], if first { .First } else { .Last })
+        let bail = p.bail
+        p.bail = old
+        if bail { return tall }
+        let broken = p.d.group_if(x, true)
+        if first {
+            x = p.cat([x, p.d.text(", ")])
+            broken = p.cat([broken, p.d.text(", ")])
+        }
+        let hard = p.d.breaks(x)
+        xs[at] = x
+        let flat = p.cat([open, p.d.cat(xs), close])
+        xs[at] = broken
+        let hug = p.cat([open, p.d.cat(xs), close])
+        return if hard { p.cat([format.doc.BREAK, p.d.choose([hug, tall])]) } else { p.d.choose([flat, hug, tall]) }
+    }
+    let x = p.cat([open, p.next_line(format.doc.SOFT, all), comma, format.doc.SOFT, close])
+    if p.outer_call(n) { return x }
+    let hard = false
+    for y in xs { if p.d.breaks(y) { hard = true } }
+    p.d.group_if(x, hard)
+}
+
+/// `.name` or `[index]`.
+fn Js.lookup(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.show(e.y)
+    let ask = e.f & OPTIONAL != 0
+    if e.f & COMPUTED == 0 { return p.cat([p.d.text(if ask { "?." } else { "." }), x]) }
+    let open = p.d.text(if ask { "?.[" } else { "[" })
+    let close = p.d.text("]")
+    if p.n[e.y].k == .Num { return p.cat([open, x, close]) }
+    let y = p.cat([open, p.soft(x), close])
+    p.d.group(y)
+}
+
+fn Js.member_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.show(e.x)
+    let y = p.lookup(n)
+    let linked = p.n[e.x].f & LINKED != 0
+    if linked { p.n[n].f = p.n[n].f | LINKED }
+    let u = p.up(n)
+    let a = n
+    while p.n[p.n[a].up].k == .Member && p.n[p.n[a].up].x == a { a = p.n[a].up }
+    let made = p.n[p.n[a].up].k == .New && p.n[p.n[a].up].x == a
+    a = p.n[n].up
+    while p.n[a].k == .Member { a = p.n[a].up }
+    let o = p.n[e.x]
+    let tight = made || e.f & COMPUTED != 0 || (p.n[a].k == .Assign && p.n[p.n[a].x].k != .Name) || (o.k == .Name && p.n[e.y].k == .Name && u.k != .Member) || ((u.k == .Assign || u.k == .Decl) && ((o.k == .Call && o.from < o.to) || linked))
+    if tight { return p.cat([x, y]) }
+    let z = p.next_line(format.doc.SOFT, y)
+    p.cat([x, p.d.group(z)])
+}
+
+/// One part of a member chain. `blank`: an empty line follows it in the source.
+@derive(Copy)
+priv struct Link { n: u32, doc: u32, blank: bool = false }
+
+priv fn Js.link_blank(mut p: Js, n: u32) -> bool {
+    let k = p.after(p.n[n].b)
+    if p.at(k) == ')' { p.blank_after(k + 1) } else { p.blank_next(n) }
+}
+
+/// Whether a name looks like a class or a factory such as `$$` or `_`.
+priv fn Js.factory(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    if p.at(e.a) >= 'A' && p.at(e.a) <= 'Z' { return true }
+    for i in e.a..e.b { if p.at(i) != '$' && p.at(i) != '_' { return false } }
+    true
+}
+
+/// Whether the second group of a chain belongs on the first line.
+priv fn Js.merges(p: Js, first: [Link], next: Link, lone: bool) -> bool {
+    let computed = p.n[next.n].f & COMPUTED != 0 && p.n[next.n].k == .Member
+    let e = p.n[first[first.len() - 1].n]
+    if first.len() == 1 { return e.k == .This || (e.k == .Name && (p.factory(first[0].n) || (lone && e.b - e.a <= 2) || computed)) }
+    e.k == .Member && p.n[e.y].k == .Name && (p.factory(e.y) || computed)
+}
+
+priv fn docs_of(xs: [Link]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in xs { out.push(x.doc) }
+    move out
+}
+
+/// A call on a member: one line, or a line for each group of accesses and calls.
+fn Js.chain_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let lone = p.up(n).k == .Expr
+    let links: Vec<Link> = [Link { n, doc: p.cat([p.d.text(if e.f & OPTIONAL != 0 { "?." } else { "" }), p.args_doc(n)]) }]
+    let c = e.x
+    loop {
+        let k = p.n[c]
+        if k.k == .Call && (p.n[k.x].k == .Member || p.n[k.x].k == .Call) && !p.parens(c) {
+            let x = p.cat([p.d.text(if k.f & OPTIONAL != 0 { "?." } else { "" }), p.args_doc(c)])
+            let blank = p.link_blank(c)
+            x = p.with_notes(c, x)
+            links.push(Link { n: c, doc: p.cat([x, if blank { format.doc.HARD } else { format.doc.NIL }]), blank })
+            c = k.x
+        } else if k.k == .Member && !p.parens(c) {
+            let x = p.lookup(c)
+            links.push(Link { n: c, doc: p.with_notes(c, x) })
+            c = k.x
+        } else {
+            links.push(Link { n: c, doc: p.show(c) })
+            break
+        }
+    }
+    links.reverse()
+    let count = links.len()
+    let groups: Vec<Vec<Link>> = []
+    let g: Vec<Link> = [links[0]]
+    let i: u64 = 1
+    while i < count {
+        let k = p.n[links[i].n]
+        if k.k != .Call && !(k.k == .Member && k.f & COMPUTED != 0 && p.n[k.y].k == .Num) { break }
+        g.push(links[i])
+        i += 1
+    }
+    if p.n[links[0].n].k != .Call {
+        while i + 1 < count && p.n[links[i].n].k == .Member && p.n[links[i + 1].n].k == .Member {
+            g.push(links[i])
+            i += 1
+        }
+    }
+    groups.push(move g)
+    g = []
+    let called = false
+    for j in i..count {
+        let k = p.n[links[j].n]
+        if called && k.k == .Member {
+            if k.f & COMPUTED != 0 && p.n[k.y].k == .Num {
+                g.push(links[j])
+                continue
+            }
+            groups.push(move g)
+            g = []
+            called = false
+        }
+        if k.k == .Call { called = true }
+        g.push(links[j])
+        if p.noted(links[j].n, .Trail, false) {
+            groups.push(move g)
+            g = []
+            called = false
+        }
+    }
+    if !g.is_empty() { groups.push(move g) }
+    let merge = groups.len() >= 2 && !p.has_note(groups[1][0].n) && p.merges(groups[0], groups[1][0], lone)
+    let docs: Vec<u32> = []
+    let blanks = false
+    for x in groups {
+        docs.push(p.d.cat(docs_of(x)))
+        if x[x.len() - 1].blank { blanks = true }
+    }
+    let flat = p.d.cat(docs)
+    let cutoff: u64 = if merge { 3 } else { 2 }
+    let noted = groups.len() > cutoff && p.noted(groups[cutoff][0].n, .Lead, false)
+    for j in 0..count {
+        if j > 0 && j + 1 < count && p.noted(links[j].n, .Lead, false) { noted = true }
+        if j + 1 < count && p.noted(links[j].n, .Trail, false) { noted = true }
+    }
+    if groups.len() <= cutoff && !noted && !blanks { return if p.outer_call(n) { flat } else { p.d.group(flat) } }
+    let skip: u64 = if merge { 2 } else { 1 }
+    let x = groups[skip - 1][groups[skip - 1].len() - 1].n
+    let gap = p.n[x].k != .Call && p.link_blank(x)
+    let rest: Vec<u32> = []
+    for j in skip..docs.len() {
+        rest.push(format.doc.HARD)
+        rest.push(docs[j])
+    }
+    let more = p.d.cat(rest)
+    let tall = p.cat([docs[0], if merge { docs[1] } else { format.doc.NIL }, if gap { format.doc.HARD } else { format.doc.NIL }, p.d.indent(more)])
+    let calls: u32 = 0
+    let complex = false
+    let lambdas = false
+    for j in 0..count {
+        let k = p.n[links[j].n]
+        if k.k != .Call { continue }
+        calls += 1
+        for m in k.from..k.to {
+            if !p.simple_arg(p.items[m], 2) { complex = true }
+            if j + 1 < count && lambda(p.n[p.items[m]].k) { lambdas = true }
+        }
+    }
+    let hard = false
+    for j in 0..docs.len() - 1 { if p.d.breaks(docs[j]) { hard = true } }
+    p.n[n].f = p.n[n].f | LINKED
+    if noted || (calls > 2 && complex) || hard || (lambdas && p.d.breaks(docs[docs.len() - 1])) { return p.d.group(tall) }
+    p.cat([if p.d.breaks(flat) || gap { format.doc.BREAK } else { format.doc.NIL }, p.d.choose([flat, tall])])
+}

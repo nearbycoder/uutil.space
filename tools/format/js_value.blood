@@ -1,0 +1,373 @@
+/// JavaScript: prints assignments, operators, conditionals, literals with brackets and templates.
+namespace format.js
+
+@derive(Copy, Eq)
+priv enum Layout { After, Never, Fluid, Left, Chain, ChainEnd, ChainArrow }
+
+/// Whether `n` is a call or member chain with nowhere good to break.
+fn Js.unbreakable(mut p: Js, n: u32) -> bool {
+    let a = n
+    loop {
+        let e = p.n[a]
+        match e.k {
+            .Call => {
+                let _doc = p.show(a)
+                if p.n[a].f & LINKED != 0 { return false }
+                if e.to - e.from > 1 || (e.from < e.to && !p.short(p.items[e.from])) { return false }
+                a = e.x
+            },
+            .Member => { a = e.x },
+            .Name | .This => return a != n,
+            _ => return false,
+        }
+    }
+}
+
+priv fn Js.breaks_after(mut p: Js, n: u32, key: bool) -> bool {
+    let e = p.n[n]
+    if binary(e.k) && !p.inlined(e) { return true }
+    match e.k {
+        .Seq => return true,
+        .Cond => { if binary(p.n[e.x].k) && !p.inlined(p.n[e.x]) { return true } },
+        .Class => { if e.w != 0 { return true } },
+        _ => {},
+    }
+    if key { return false }
+    let a = n
+    while p.n[a].k == .Unary || p.n[a].k == .Await || (p.n[a].k == .Yield && p.n[a].x != 0) { a = p.n[a].x }
+    p.n[a].k == .Str || p.unbreakable(a)
+}
+
+priv fn Js.layout(mut p: Js, n: u32, left: u32, v: u32) -> Layout {
+    let e = p.n[n]
+    let u = p.up(n)
+    let r = p.n[v]
+    let more = r.k == .Assign
+    if e.k == .Assign && (u.k == .Assign || u.k == .Decl) && u.y == n {
+        let g = p.n[u.up].k
+        if more || (g != .Expr && g != .Var) { return if more { .Chain } else if r.k == .Arrow && p.n[r.y].k == .Arrow { .ChainArrow } else { .ChainEnd } }
+    }
+    if (more && p.n[r.y].k == .Assign) || p.lead_breaks(v, false) { return .After }
+    let c = r.note
+    while c != 0 {
+        if p.notes[c].side == .Lead && p.starry(c) { return .After }
+        c = p.notes[c].next
+    }
+    if u.k == .ImportDecl || u.k == .Export || u.k == .ExportAll || (r.k == .Call && p.named(r.x, "require")) { return .Never }
+    let l = p.n[e.x]
+    if (e.k == .Assign || e.k == .Decl) && l.k == .ObjPat && l.to - l.from > 2 {
+        for i in l.from..l.to {
+            let c = p.n[p.items[i]]
+            if c.k == .Prop && (c.f & SHORT == 0 || p.n[c.y].k == .Default) { return .Left }
+        }
+    }
+    let open = p.d.has_line(left)
+    if e.k == .Decl && r.k == .Arrow && open { return .Left }
+    let short = e.k == .Prop && e.f & COMPUTED == 0 && !p.has_note(e.x) && p.width(e.x) - (if p.n[e.x].k == .Str && p.plain_key(p.n[e.x], true) { 2 } else { 0 }) < 5
+    if p.breaks_after(v, short) { return .After }
+    if !open && (short || r.k == .Template || r.k == .Tagged || r.k == .Num || r.k == .Class || (r.k == .Word && p.at(r.a) != 'n')) { return .Never }
+    .Fluid
+}
+
+/// `left op value`, broken where it reads best.
+fn Js.assigned(mut p: Js, n: u32, left: u32, op: str, v: u32) -> u32 {
+    if v == 0 { return left }
+    let how = p.layout(n, left, v)
+    let mode: How = if how == .ChainArrow { .Tail } else { .Value }
+    let x = if p.n[v].k == .Arrow { p.show_as(v, mode) } else { p.show(v) }
+    let o = p.d.text(op)
+    let l = p.d.group(left)
+    match how {
+        .After => {
+            let y = p.next_line(format.doc.LINE, x)
+            let z = p.cat([l, o, p.d.group(y)])
+            p.d.group(z)
+        },
+        .Never => {
+            let z = p.cat([l, o, format.doc.SPACE, x])
+            p.d.group(z)
+        },
+        .Fluid => {
+            let y = p.d.indent(format.doc.LINE)
+            let g = p.d.group(y)
+            let z = p.cat([l, o, g, format.doc.BOUNDARY, p.d.indent_if(x, g)])
+            p.d.group(z)
+        },
+        .Left => {
+            let z = p.cat([left, o, format.doc.SPACE, p.d.group(x)])
+            p.d.group(z)
+        },
+        .Chain => p.cat([l, o, format.doc.LINE, x]),
+        .ChainEnd => p.cat([l, o, p.next_line(format.doc.LINE, x)]),
+        .ChainArrow => p.cat([l, o, x]),
+    }
+}
+
+/// `a && {...}`: the right side stays on the line of the operator.
+fn Js.inlined(p: Js, e: Node) -> bool {
+    let r = p.n[e.y]
+    e.k == .Logical && ((r.k == .Object && r.from < r.to) || (r.k == .Array && r.from < r.to) || r.k == .Elem)
+}
+
+/// The operands and operators of a flat chain.
+priv fn Js.operands(mut p: Js, n: u32, inside: bool) -> Vec<u32> {
+    let spine: Vec<u32> = [n]
+    let a = n
+    while binary(p.n[p.n[a].x].k) && flattens(p.n[a].op, p.n[p.n[a].x].op) {
+        a = p.n[a].x
+        spine.push(a)
+    }
+    let first = p.show(p.n[a].x)
+    let out: Vec<u32> = [p.d.group(first)]
+    while !spine.is_empty() {
+        a = spine[spine.len() - 1]
+        spine.truncate(spine.len() - 1)
+        let e = p.n[a]
+        let op = p.d.text(operator(e.op))
+        let r = p.show(e.y)
+        let x = if p.inlined(e) { p.cat([op, if p.n[e.y].k != .Elem && p.lead_breaks(e.y, false) { p.next_line(format.doc.LINE, r) } else { p.cat([format.doc.SPACE, r]) }]) } else { p.cat([op, format.doc.LINE, r]) }
+        let hard = p.noted(e.x, .Trail, true)
+        if hard || (!(inside && e.k == .Logical) && p.up(a).k != e.k && p.n[e.x].k != e.k && p.n[e.y].k != e.k) { x = p.d.group_if(x, hard) }
+        out.push(format.doc.SPACE)
+        out.push(x)
+        if a != n && p.has_note(a) {
+            let all: Vec<u32> = [p.leading(a)]
+            for x in out { all.push(x) }
+            all.push(p.trailing(a))
+            out = move all
+        }
+    }
+    move out
+}
+
+fn Js.binary_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let v = p.n[u.up]
+    let inside = (u.k == .If && u.x == n) || (u.k == .While && u.x == n) || (u.k == .DoWhile && u.y == n) || (u.k == .Switch && u.x == n)
+    let xs = p.operands(n, inside)
+    let all = p.d.cat(xs)
+    if inside { return all }
+    if ((u.k == .Call || u.k == .New) && u.x == n) || (u.k == .Unary && e.note == 0) || (u.k == .Member && u.f & COMPUTED == 0) { return p.group_soft(all) }
+    let ret = v.k == .Return || v.k == .Throw
+    let alone = u.k == .Return || u.k == .Throw || (u.k == .Box && v.k == .Attr) || (u.k == .Arrow && u.y == n) || (u.k == .For && u.w != n) || (u.k == .Cond && !ret && v.k != .Call && v.k != .New) || u.k == .Template || u.k == .Unary || (u.k == .Call && u.to - u.from == 1 && u.f & OPTIONAL == 0 && p.named(u.x, "Boolean"))
+    let assigned = u.k == .Assign || u.k == .Decl || u.k == .Field || (u.k == .Prop && u.f & METHOD == 0)
+    let chained = binary(p.n[e.x].k) && flattens(e.op, p.n[e.x].op)
+    let inline = p.inlined(e)
+    if alone || (inline && !chained) || (!inline && assigned) { return p.d.group(all) }
+    let jsx = p.n[e.y].k == .Elem
+    let k: u64 = 0
+    while k < xs.len() && !p.d.is_group(xs[k]) { k += 1 }
+    let split = if k == xs.len() { 1 } else { k + 1 }
+    let head: Vec<u32> = []
+    let tail: Vec<u32> = []
+    for i in 0..xs.len() - (if jsx { 1 } else { 0 }) { if i < split { head.push(xs[i]) } else { tail.push(xs[i]) } }
+    let more = p.d.cat(tail)
+    head.push(p.d.indent(more))
+    let y = p.d.cat(head)
+    let g = p.d.group(y)
+    if !jsx { return g }
+    let z = p.cat([g, p.d.indent_if(xs[xs.len() - 1], g)])
+    p.d.group(z)
+}
+
+priv fn Js.empty_value(p: Js, n: u32) -> bool { (p.n[n].k == .Word && p.at(p.n[n].a) == 'n') || p.named(n, "undefined") }
+
+priv fn Js.has_elem(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    for c in [e.x, e.y, e.z] { if p.n[c].k == .Elem || (p.n[c].k == .Cond && p.has_elem(c)) { return true } }
+    false
+}
+
+/// Whether a conditional starts a chain of accesses that is assigned or returned.
+priv fn Js.breaks_closing(p: Js, n: u32) -> bool {
+    let a = n
+    let u = p.up(n)
+    while ((u.k == .Call || u.k == .Member) && u.x == a) || u.k == .None {
+        if u.k == .None { return false }
+        a = p.n[a].up
+        u = p.up(a)
+    }
+    if u.k == .New && u.x == a {
+        a = p.n[a].up
+        u = p.up(a)
+    }
+    if a == n { return false }
+    match u.k {
+        .Assign | .Decl => u.y == a,
+        .Return | .Throw | .Unary | .Yield | .Await => u.x == a,
+        _ => false,
+    }
+}
+
+fn Js.cond_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let tests = u.k == .Cond && u.x == n
+    let nested = u.k == .Cond && !tests
+    let top = n
+    while p.up(top).k == .Cond && p.up(top).x != top { top = p.n[top].up }
+    let jsx = p.has_elem(top)
+    let yes = p.n[e.y].k == .Cond
+    let flat = nested
+    let out: Vec<u32> = []
+    if jsx {
+        flat = true
+        out.push(p.d.text(" ? "))
+        out.push(if p.empty_value(e.y) { p.show(e.y) } else { p.bracket(p.show(e.y)) })
+        out.push(p.d.text(" : "))
+        out.push(if p.n[e.z].k == .Cond || p.empty_value(e.z) { p.show(e.z) } else { p.bracket(p.show(e.z)) })
+    } else {
+        let y = p.show(e.y)
+        let z = p.show(e.z)
+        out.push(format.doc.LINE)
+        out.push(p.d.text("? "))
+        if yes { out.push(p.d.if_break(format.doc.NIL, p.d.text("("), format.doc.NIL)) }
+        out.push(p.d.align(2, y))
+        if yes { out.push(p.d.if_break(format.doc.NIL, p.d.text(")"), format.doc.NIL)) }
+        out.push(format.doc.LINE)
+        out.push(p.d.text(": "))
+        out.push(p.d.align(2, z))
+    }
+    let tail = p.d.cat(out)
+    let hard = false
+    for c in [e.x, e.y, e.z] {
+        let k = p.n[c].note
+        while k != 0 {
+            if p.notes[k].block && p.nl(p.notes[k].a, p.notes[k].b) { hard = true }
+            k = p.notes[k].next
+        }
+    }
+    let _hard = hard
+    let closing = p.breaks_closing(n)
+    let dotted = !jsx && u.k == .Member && u.x == n && u.f & COMPUTED == 0 && !closing
+    let head = p.show(e.x)
+    if u.k == .Cond && u.z == n { head = p.d.align(2, head) }
+    let x = p.cat([head, if flat { tail } else { p.d.indent(tail) }, if dotted { format.doc.SOFT } else { format.doc.NIL }])
+    if !nested || tests { x = p.d.group(x) }
+    if tests || closing { p.group_soft(x) } else { x }
+}
+
+fn Js.object_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let pattern = e.k == .ObjPat
+    if e.from == e.to {
+        let x = p.cat([p.d.text("{"), p.hollow(n), p.d.text("}")])
+        return p.d.group(x)
+    }
+    let hard = !pattern && p.nl(e.a, p.n[p.items[e.from]].a)
+    if pattern && !func(u) && u.k != .Default && u.k != .Catch {
+        for i in e.from..e.to {
+            let c = p.n[p.items[i]]
+            let k = p.n[c.y].k
+            if c.k == .Prop && (k == .ObjPat || k == .ArrPat) { hard = true }
+        }
+    }
+    let out: Vec<u32> = [format.doc.LINE]
+    for i in e.from..e.to {
+        let c = p.items[i]
+        out.push(p.show(c))
+        if i + 1 == e.to { break }
+        out.push(p.d.text(","))
+        out.push(format.doc.LINE)
+        if p.blank_next(c) { out.push(format.doc.HARD) }
+    }
+    let inner = p.d.cat(out)
+    let rest = p.n[p.items[e.to - 1]].k == .Rest
+    let x = p.cat([p.d.text("{"), p.d.indent(inner), if rest { format.doc.NIL } else { p.comma() }, format.doc.LINE, p.d.text("}")])
+    if pattern && ((func(u) && u.y != n && p.hugs(u)) || (!hard && (u.k == .Assign || u.k == .Decl))) { return x }
+    p.d.group_if(x, hard)
+}
+
+/// Whether a blank line follows the comma after an element.
+priv fn Js.blank_element(mut p: Js, n: u32) -> bool {
+    let k = p.after(p.n[n].b)
+    while k < p.end() && p.at(k) != ',' { k += 1 }
+    p.blank_after(k)
+}
+
+fn Js.array_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    if e.from == e.to {
+        let x = p.cat([p.d.text("["), p.hollow(n), p.d.text("]")])
+        return p.d.group(x)
+    }
+    let kind = p.n[p.items[e.from]].k
+    let hard = e.to - e.from > 1 && (kind == .Array || kind == .Object)
+    for i in e.from..e.to {
+        let c = p.n[p.items[i]]
+        if c.k != kind || c.to - c.from < 2 { hard = false }
+    }
+    let numbers = p.numeric(n)
+    let g = p.d.slot()
+    let last = p.items[e.to - 1]
+    let tail = if p.n[last].k == .Rest { format.doc.NIL } else if last == 0 { p.d.text(",") } else if numbers {
+        let c = p.d.text(",")
+        p.d.if_break(c, format.doc.NIL, g)
+    } else { p.comma() }
+    let comma = p.d.text(",")
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        let c = p.items[i]
+        let x = p.show(c)
+        if numbers {
+            out.push(p.cat([x, if i + 1 == e.to { tail } else { comma }]))
+            if i + 1 == e.to { break }
+            out.push(if p.blank_element(c) { p.cat([format.doc.HARD, format.doc.HARD]) } else if p.noted(p.items[i + 1], .Lead, true) { format.doc.HARD } else { format.doc.LINE })
+            continue
+        }
+        if c != 0 { out.push(p.d.group(x)) }
+        if i + 1 == e.to { break }
+        out.push(comma)
+        out.push(format.doc.LINE)
+        if c != 0 && p.blank_element(c) { out.push(format.doc.SOFT) }
+    }
+    let inner = if numbers { p.d.fill(out) } else { p.cat([p.d.cat(out), tail]) }
+    let x = p.cat([p.d.text("["), p.next_line(format.doc.SOFT, p.cat([inner, p.loose(n, .Loose)])), format.doc.SOFT, p.d.text("]")])
+    p.d.fill_slot(g, x, hard || p.noted(n, .Loose, true))
+    g
+}
+
+/// Columns of indentation on the last line of `s[a..b]`, or `old` when it is one line.
+priv fn Js.indentation(p: Js, a: u32, b: u32, old: u32) -> u32 {
+    let k = b
+    while k > a && p.at(k - 1) != '\n' { k -= 1 }
+    if k == a { return old }
+    let n: u32 = 0
+    while k < b {
+        if p.at(k) == '\t' { n = n + 2 - n % 2 } else if p.at(k) == ' ' { n += 1 } else { break }
+        k += 1
+    }
+    n
+}
+
+fn Js.template_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let out: Vec<u32> = [format.doc.BOUNDARY]
+    let from = e.a
+    let deep: u32 = 0
+    for i in e.from..e.to {
+        let c = p.items[i]
+        let x = p.n[c]
+        let open = from + 1
+        while !(p.at(open) == '{' && p.at(open - 1) == '$') { open += if p.at(open - 1) == '\\' { 2 } else { 1 } }
+        out.push(p.raw(from, open - 1))
+        deep = p.indentation(from, open - 1, deep)
+        let close = p.after(x.b)
+        while p.at(close) == ')' { close = p.after(close + 1) }
+        let doc = p.show(c)
+        let hard = p.nl(open, close)
+        if !hard { if p.d.breaks(doc) { hard = true } else { doc = p.d.flat(doc) } }
+        if hard && (x.note != 0 || x.k == .Name || x.k == .Member || x.k == .Cond || x.k == .Seq || binary(x.k)) { doc = p.soft(doc) }
+        if deep > 0 || p.at(open - 2) == '\n' {
+            let y = p.d.align(deep, doc)
+            doc = p.d.root(y)
+        }
+        let y = p.cat([p.d.text("$${"), doc, format.doc.BOUNDARY, p.d.text("}")])
+        out.push(p.d.group(y))
+        from = close + 1
+    }
+    out.push(p.raw(from, e.b))
+    p.d.cat(out)
+}
