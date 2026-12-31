@@ -9,42 +9,44 @@ pub fn spec() -> kit.Spec {
         """)
 }
 
-priv fn read(text: str, base: u32) -> math.Int fails { kit.Fail } {
-    let s = std.text.ascii_lower_str(math.trim(text))
+priv fn read(mut f: math.Ask, key: str, base: u32) -> math.Int {
+    let s = math.lower(f.trimmed(key))
     let neg = s.starts_with("-")
     let at: u64 = if neg || s.starts_with("+") { 1 } else { 0 }
     let prefix = match base { 16 => "0x", 8 => "0o", 2 => "0b", _ => "" }
     if !prefix.is_empty() && std.text.matches_at(s, at, prefix) { at += 2 }
     let digits = s[at..s.len()].clone()
-    if digits.is_empty() || kit.js_len(digits) > 1024 { fail .Msg("Use between 1 and 1,024 digits per operand.") }
-    for i in 0..digits.len() { if math.digit(digits.byte(i)) >= base { fail .Msg("Invalid base-$base digit.") } }
-    math.Int.read(digits, base, neg)
+    let good = !digits.is_empty() && kit.js_len(digits) <= 1024
+    f.expect(good, "Use between 1 and 1,024 digits per operand.")
+    for i in 0..digits.len() { if math.digit(digits.byte(i)) >= base { good = false } }
+    f.expect(good, math.fill("Invalid base-# digit.", [base.to_f64()]))
+    if good { math.Int.read(digits, base, neg) } else { math.Int {} }
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let base = math.whole(i.get("base"), 2, 16)?.to_u32()
-    let a = read(i.get("input"), base)?
-    let b = read(i.get("other"), base)?
+    let f = math.ask(i)
+    let base = f.whole("base", 2, 16).to_u32()
+    let a = read(mut f, "input", base)
+    let b = read(mut f, "other", base)
     let op = i.get("operation")
     let o = math.object()
+    let divides = op == "Divide" || op == "Remainder"
+    f.expect(!(divides && b.is_zero()), "Cannot divide by zero.")
+    f.check()?
     if op == "Compare" {
-        let diff = a.sum(b, true)
-        o.int("comparison", if diff.is_zero() { 0 } else if diff.neg { -1 } else { 1 })
-        o.str("relation", if diff.is_zero() { "equal" } else if diff.neg { "less than" } else { "greater than" })
+        o.compare(a.sum(b, true))
         return math.result(o.done())?
     }
-    let divides = op == "Divide" || op == "Remainder"
-    if divides && b.is_zero() { fail .Msg("Cannot divide by zero.") }
     let left = math.Int {}
     let r = if divides {
         let (q, rest) = a.divide(b)
         left = move rest
         if op == "Divide" { move q } else { left.clone() }
     } else if op == "Multiply" { a.times(b) } else { a.sum(b, op == "Subtract") }
-    o.str("decimal", r.text(10))
-    o.str("binary", r.text(2))
-    o.str("octal", r.text(8))
-    o.str("hexadecimal", r.text(16))
-    if op == "Divide" { o.str("remainderDecimal", left.text(10)) }
+    o.big("decimal", r, 10)
+    o.big("binary", r, 2)
+    o.big("octal", r, 8)
+    o.big("hexadecimal", r, 16)
+    if op == "Divide" { o.big("remainderDecimal", left, 10) }
     math.result(o.done())?
 }

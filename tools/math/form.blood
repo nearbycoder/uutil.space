@@ -12,8 +12,8 @@ pub fn form(filename: str, lines: str) -> kit.Spec {
         filename: filename.clone(),
         limit: 200_000,
     }
-    for line in lines.split("\n") {
-        let c = line.split("|")
+    for line in cut(lines, '\n') {
+        let c = cut(line, '|')
         let mark = line.byte(0)
         let optional = c[0].ends_with("?")
         let f = kit.Field {

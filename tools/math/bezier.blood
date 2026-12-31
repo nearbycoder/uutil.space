@@ -11,13 +11,15 @@ pub fn spec() -> kit.Spec {
         """)
 }
 
+const PRESETS: str = "Ease:0.25,0.1,0.25,1|Ease in:0.42,0,1,1|Ease out:0,0,0.58,1|Ease in out:0.42,0,0.58,1|Linear:0,0,1,1"
+
 const RULE: str = "Enter finite values within the documented bounds."
 
 /// Text inside `cubic-bezier(...)` on one line, or the text itself.
 priv fn inner(s: str) -> str {
     let head = "cubic-bezier("
-    let low = std.text.ascii_lower_str(s)
-    if low.starts_with(head) && low.ends_with(")") && !s.contains("\n") && !s.contains("\r") {
+    let low = math.lower(s)
+    if low.starts_with(head) && low.ends_with(")") && math.cut(math.cut(s, '\n')[0], '\r')[0].len() == s.len() {
         return s[head.len()..s.len() - 1].clone()
     }
     s.clone()
@@ -29,29 +31,30 @@ priv fn curve(t: f64, a: f64, b: f64) -> f64 {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let list = match i.get("preset") {
-        "Ease" => "0.25,0.1,0.25,1",
-        "Ease in" => "0.42,0,1,1",
-        "Ease out" => "0,0,0.58,1",
-        "Ease in out" => "0.42,0,0.58,1",
-        "Linear" => "0,0,1,1",
-        _ => inner(math.trim(i.get("input"))),
+    let f = math.ask(i)
+    let list = inner(f.trimmed("input"))
+    for p in math.cut(PRESETS, '|') {
+        let pair = math.cut(p, ':')
+        if f.is("preset", pair[0]) { list = pair[1].clone() }
     }
-    let parts = list.split(",")
-    if parts.len() != 4 { fail .Msg("Provide exactly four control points.") }
+    let parts = math.cut(list, ',')
+    if parts.len() != 4 { fail math.refuse("Provide exactly four control points.") }
     let p: Vec<f64> = []
     let easing = "cubic-bezier("
     for n in 0..4 {
-        let x = math.within(parts[n], if n % 2 == 0 { 0.0 } else { -10.0 }, if n % 2 == 0 { 1.0 } else { 10.0 }, RULE)?
+        let text = math.trim(parts[n])
+        let x = if text.is_empty() { std.f64.NAN } else { math.number(text) }
+        f.expect(if n % 2 == 0 { x >= 0.0 && x <= 1.0 } else { x.abs() <= 10.0 }, RULE)
         if n > 0 { kit.put(mut easing, ", ") }
         kit.push_num(mut easing, x)
         p.push(x)
     }
     kit.put(mut easing, ")")
-    let duration = math.whole(i.get("duration"), 1, 600_000)?
-    let intervals = math.whole(i.get("intervals"), 2, 200)?
-    let from = math.within(i.get("from"), -1e6, 1e6, RULE)?
-    let to = math.within(i.get("to"), -1e6, 1e6, RULE)?
+    let duration = f.whole("duration", 1, 600_000)
+    let intervals = f.whole("intervals", 2, 200)
+    let from = f.within("from", -1e6, 1e6, RULE)
+    let to = f.within("to", -1e6, 1e6, RULE)
+    f.check()?
     let least = std.f64.INFINITY
     let most = std.f64.NEG_INFINITY
     let rows = math.Out.nested(1)
@@ -83,7 +86,10 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let o = math.object()
     o.str("easing", easing)
     o.int("durationMs", duration)
-    o.str("css", "transition-timing-function: $easing;\ntransition-duration: ${duration}ms;")
+    let css = "transition-timing-function: "
+    kit.put(mut css, easing)
+    kit.put(mut css, math.fill(";\ntransition-duration: #ms;", [duration.to_f64()]))
+    o.str("css", css)
     o.object("sampledOutputRange")
     o.num("minimum", least)
     o.num("maximum", most)

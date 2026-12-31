@@ -15,20 +15,21 @@ pub fn spec() -> kit.Spec {
 }
 
 /// Plain decimal text without a sign or exponent.
-priv fn amount(text: str, min: f64, max: f64) -> f64 fails { kit.Fail } {
-    let t = math.trim(text)
+priv fn amount(mut f: math.Ask, key: str, min: f64, max: f64) -> f64 {
+    let t = f.trimmed(key)
     let n = kit.to_num(t) ?? -1.0
     for i in 0..t.len() { if math.digit(t.byte(i)) > 9 && t.byte(i) != '.' { n = -1.0 } }
-    if n < 0.0 { fail .Msg("Enter a non-negative decimal number.") }
-    if n < min || n > max { fail .Msg("Numeric input is outside the supported range.") }
+    f.expect(n >= 0.0, "Enter a non-negative decimal number.")
+    f.expect(n >= min && n <= max, "Numeric input is outside the supported range.")
     n
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let each = amount(i.get("input"), 0.0, 1e12)? * math.unit_bytes(i.get("sizeUnit"))
-    let files = math.whole(i.get("files"), 1, 10_000)?
+    let f = math.ask(i)
+    let each = amount(mut f, "input", 0.0, 1e12) * math.unit_bytes(i.get("sizeUnit"))
+    let files = f.whole("files", 1, 10_000)
     let unit = i.get("rateUnit")
-    let rate = amount(i.get("rate"), 5e-324, 1e12)? * match unit {
+    let rate = amount(mut f, "rate", 5e-324, 1e12) * match unit {
         "bit/s" => 1.0,
         "Kbps" => 1e3,
         "Mbps" => 1e6,
@@ -36,25 +37,24 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         "MB/s" => 8e6,
         _ => 8388608.0,
     }
-    let usable = 1.0 - amount(i.get("overhead"), 0.0, 99.9)? / 100.0
-    let asked = math.whole(i.get("concurrency"), 1, 10_000)?
+    let usable = 1.0 - amount(mut f, "overhead", 0.0, 99.9) / 100.0
+    let asked = f.whole("concurrency", 1, 10_000)
     let lanes = if asked < files { asked } else { files }
-    let delay = amount(i.get("setup"), 0.0, 86400.0)?
+    let delay = amount(mut f, "setup", 0.0, 86400.0)
     let batches = (files + lanes - 1) / lanes
     let bytes = each * files.to_f64()
     let speed = rate / 8.0 * usable
-    let shared = i.get("model") == "Shared total rate"
+    let shared = f.is("model", "Shared total rate")
     let payload = (if shared { bytes } else { batches.to_f64() * each }) / speed
     let setup = batches.to_f64() * delay
     let total = payload + setup
-    if !(total <= std.f64.MAX && bytes / usable <= std.f64.MAX) {
-        fail .Msg("The estimate exceeds the supported numeric range.")
-    }
+    f.expect(total <= std.f64.MAX && bytes / usable <= std.f64.MAX, "The estimate exceeds the supported numeric range.")
+    f.check()?
     let o = math.object()
     o.int("files", files)
     o.num("bytesPerFile", each)
     o.num("totalPayloadBytes", bytes)
-    o.str("bandwidthModel", i.get("model"))
+    o.field("bandwidthModel", f, "model")
     o.num("linkBitsPerSecond", rate)
     o.num("peakPayloadBytesPerSecond", if shared { speed } else { speed * lanes.to_f64() })
     o.int("concurrentTransfers", lanes)

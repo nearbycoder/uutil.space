@@ -33,14 +33,14 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         }
     }
     if xs.len() < 2 || xs.len() != items.len() {
-        fail .Msg("Enter 2–5,000 numeric [x, y] pairs with magnitude at most 1e12.")
+        fail math.refuse("Enter 2–5,000 numeric [x, y] pairs with magnitude at most 1e12.")
     }
     let count = xs.len().to_f64()
     let mx = mean(xs)
     let my = mean(ys)
     let sx = spread(xs, mx)
     let sy = spread(ys, my)
-    if sx == 0.0 { fail .Msg("X values must vary to fit a line.") }
+    if sx == 0.0 { fail math.refuse("X values must vary to fit a line.") }
     let xx: f64 = 0.0
     let yy: f64 = 0.0
     let xy: f64 = 0.0
@@ -71,7 +71,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let answer = my + slope * (at - mx)
     if !ask.is_empty() { sound += answer - answer }
     if sound != 0.0 || squares - squares != 0.0 {
-        fail .Msg("The fit exceeds floating-point range. Rescale the x and y values.")
+        fail math.refuse("The fit exceeds floating-point range. Rescale the x and y values.")
     }
     let o = math.object()
     o.num("count", count)

@@ -35,7 +35,7 @@ priv fn Scan.digits(mut p: Scan) -> u64 {
 }
 
 /// Which spelling of a number a position accepts.
-@derive(Eq)
+@derive(Eq, Copy)
 priv enum Form { Plain, Percent, Hue, Ratio }
 
 /// Reads one number, or answers NaN. `Percent` allows stray dots and stops its value at the second.
@@ -141,7 +141,7 @@ priv fn hex_pair(s: str, at: u64) -> f64 { (digit(s.byte(at)) * 16 + digit(s.byt
 
 /// Reads a hex code, `rgb()`, `hsl()`, `hwb()` or a CSS color name.
 pub fn color(text: str) -> Color fails { kit.Fail } {
-    let s = std.text.ascii_lower_str(text)
+    let s = lower(text)
     let c = Color { hsl: false, a: 0.0, b: 0.0, c: 0.0, alpha: std.f64.NAN }
     if is_hex(s, 344) {
         let long = s.clone()
@@ -164,16 +164,19 @@ pub fn color(text: str) -> Color fails { kit.Fail } {
     } else {
         let word = !s.is_empty()
         for k in 0..s.len() { if s.byte(k) < 'a' || s.byte(k) > 'z' { word = false } }
-        if word && (try COLORS.find(" $s")).ok() is .Some(at) {
-            let hex = at + 1 + s.len()
+        for at in 1..COLORS.len() {
             // A longer name can start with this one: require six hex digits and a space.
-            if hex + 6 < COLORS.len() && COLORS.byte(hex + 6) == ' ' {
+            let hex = at + s.len()
+            if word && COLORS.byte(at - 1) == ' ' && hex + 6 < COLORS.len() && COLORS.byte(hex + 6) == ' ' && COLORS[at..hex] == s {
                 c = Color { hsl: false, a: hex_pair(COLORS, hex), b: hex_pair(COLORS, hex + 2), c: hex_pair(COLORS, hex + 4) }
             }
         }
     }
     if !usable(c) {
-        fail .Msg("Unable to parse color from string: $text. Use a hex code, rgb(), hsl(), hwb() or a CSS color name.")
+        let msg = "Unable to parse color from string: "
+        kit.put(mut msg, text)
+        kit.put(mut msg, ". Use a hex code, rgb(), hsl(), hwb() or a CSS color name.")
+        fail refuse(msg)
     }
     c
 }

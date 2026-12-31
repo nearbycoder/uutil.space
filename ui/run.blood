@@ -38,7 +38,7 @@ pub fn validate(spec: kit.Spec, input: kit.Input) fails { kit.Fail } {
         if f.kind is .Select(opts) {
             let ok = false
             for o in opts { if o.0 == v { ok = true } }
-            if !ok { fail .Msg("Choose a valid ${std.text.lower(f.label)}.") }
+            if !ok { fail .Msg("Choose a valid ${std.text.ascii_lower_str(f.label)}.") }
         }
     }
     if total > spec.limit { fail .Msg("Keep combined input below ${kit.grouped(spec.limit)} characters.") }

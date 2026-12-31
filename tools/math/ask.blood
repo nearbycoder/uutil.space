@@ -1,0 +1,68 @@
+/// Reads and checks a tool's fields. The first problem is kept and reported once by `check`, which
+/// costs far less code than leaving `run` at every field.
+namespace math
+
+pub struct Ask {
+    pub i: view kit.Input
+    priv flaw: str = ""
+}
+
+pub fn ask(i: kit.Input) -> Ask { Ask { i } }
+
+/// A failure with a fixed message.
+@inline(never)
+pub fn refuse(msg: str) -> kit.Fail { .Msg(msg.clone()) }
+
+/// Remembers `msg` unless `ok`, or unless something was already wrong.
+@inline(never)
+pub fn Ask.expect(mut f: Ask, ok: bool, msg: str) {
+    if !ok && f.flaw.is_empty() { f.flaw = msg.clone() }
+}
+
+/// Fails with the first problem found so far.
+@inline(never)
+pub fn Ask.check(f: Ask) fails { kit.Fail } {
+    if !f.flaw.is_empty() { fail refuse(f.flaw) }
+}
+
+/// The field's text without surrounding white space.
+@inline(never)
+pub fn Ask.trimmed(f: Ask, key: str) -> str { trim(f.i.get(key)) }
+
+@inline(never)
+pub fn Ask.is(f: Ask, key: str, want: str) -> bool { f.i.get(key) == want }
+
+/// `Number(text)`, or NaN for an empty field.
+@inline(never)
+priv fn Ask.read(f: Ask, key: str) -> f64 {
+    let text = f.trimmed(key)
+    if text.is_empty() { std.f64.NAN } else { number(text) }
+}
+
+/// The generated tools' whole-number field. Answers `min` when it is wrong.
+@inline(never)
+pub fn Ask.whole(mut f: Ask, key: str, min: i64, max: i64) -> i64 {
+    let x = f.read(key)
+    let low = min.to_f64()
+    let high = max.to_f64()
+    if x >= low && x <= high && x.floor() == x { return x.to_i64() }
+    f.expect(false, fill("Enter a whole number between # and #.", [low, high]))
+    min
+}
+
+/// A number field with bounds. Answers `min` when it is wrong.
+@inline(never)
+pub fn Ask.within(mut f: Ask, key: str, min: f64, max: f64, msg: str) -> f64 {
+    let x = f.read(key)
+    if x >= min && x <= max { return x }
+    f.expect(false, msg)
+    min
+}
+
+/// Decimal or scientific text with a magnitude of at most 1e100.
+@inline(never)
+pub fn Ask.decimal(mut f: Ask, key: str, msg: str) -> f64 {
+    let x = kit.to_num(f.trimmed(key)) ?? std.f64.NAN
+    f.expect(x.abs() <= 1e100, msg)
+    x
+}

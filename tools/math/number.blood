@@ -81,33 +81,11 @@ pub fn digit(c: u8) -> u32 {
     d.to_u32()
 }
 
-/// The generated tools' whole-number field.
-pub fn whole(text: str, min: i64, max: i64) -> i64 fails { kit.Fail } {
-    let n = if trim(text).is_empty() { std.f64.NAN } else { number(text) }
-    if !(n >= min.to_f64() && n <= max.to_f64() && n.floor() == n) {
-        fail .Msg("Enter a whole number between $min and $max.")
-    }
-    n.to_i64()
-}
-
-/// A field read with `Number` that must be present and within bounds.
-pub fn within(text: str, min: f64, max: f64, msg: str) -> f64 fails { kit.Fail } {
-    let n = if trim(text).is_empty() { std.f64.NAN } else { number(text) }
-    if !(n >= min && n <= max) { fail .Msg(msg.clone()) }
-    n
-}
-
-/// Decimal or scientific text with a magnitude of at most 1e100.
-pub fn decimal(text: str, msg: str) -> f64 fails { kit.Fail } {
-    let n = kit.to_num(trim(text)) ?? std.f64.NAN
-    if !(n.abs() <= 1e100) { fail .Msg(msg.clone()) }
-    n
-}
-
 /// The number list of the batch tools.
 pub fn numbers(text: str) -> Vec<f64> fails { kit.Fail } {
-    let items = split_list(trim(text), true)
-    if items.len() > 5000 || trim(text).is_empty() { fail .Msg("Enter between 1 and 5000 numbers.") }
+    let list = trim(text)
+    let items = split_list(list, true)
+    if items.len() > 5000 || list.is_empty() { fail refuse("Enter between 1 and 5000 numbers.") }
     let out: Vec<f64> = []
     for t in items { out.push(kit.finite(t, -1e100, 1e100)?) }
     out
@@ -151,3 +129,46 @@ pub fn sort(mut xs: Vec<f64>) {
 
 /// Degrees normalized to 0–360, computed as `((x % 360) + 360) % 360`.
 pub fn turn(x: f64) -> f64 { (x % 360.0 + 360.0) % 360.0 }
+
+/// Text between each `sep` (an ASCII character). `std.text.split` brings in a substring search
+/// engine that no tool here needs.
+pub fn cut(s: str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == sep { out.push(s[from..i].clone()); from = i + 1 }
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// ASCII lowercase; other characters stay as they are.
+pub fn lower(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 'A' || c > 'Z' { continue }
+        kit.put(mut out, s[from..i])
+        out.push_byte(c + 32)
+        from = i + 1
+    }
+    kit.put(mut out, s[from..s.len()])
+    out
+}
+
+/// `text` with each `#` replaced by the next number.
+pub fn fill(text: str, xs: [f64]) -> str {
+    let out = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '#' || n >= xs.len() { continue }
+        kit.put(mut out, text[from..i])
+        kit.push_num(mut out, xs[n])
+        n += 1
+        from = i + 1
+    }
+    kit.put(mut out, text[from..text.len()])
+    out
+}

@@ -29,7 +29,7 @@ priv fn read(text: str) -> Matrix fails { kit.Fail } {
         }
     }
     if !ok {
-        fail .Msg("Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50.")
+        fail math.refuse("Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50.")
     }
     m
 }
@@ -40,8 +40,8 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let turned = op == "Transpose A"
     let times = op == "Multiply"
     let b = if turned { Matrix {} } else { read(i.get("other"))? }
-    if times && a.cols != b.rows { fail .Msg("A's column count must equal B's row count.") }
-    if !times && !turned && (a.rows != b.rows || a.cols != b.cols) { fail .Msg("Matrices must have equal shapes.") }
+    if times && a.cols != b.rows { fail math.refuse("A's column count must equal B's row count.") }
+    if !times && !turned && (a.rows != b.rows || a.cols != b.cols) { fail math.refuse("Matrices must have equal shapes.") }
     let o = math.array_text()
     for r in 0..(if turned { a.cols } else { a.rows }) {
         o.array("")

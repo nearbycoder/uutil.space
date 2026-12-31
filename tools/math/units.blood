@@ -6,10 +6,10 @@ const UNITS: str = "Length=Millimeters (mm):0.001;Centimeters (cm):0.01;Meters (
 priv struct Unit { family: str = "", factor: f64 = 1.0, offset: f64 = 0.0 }
 
 priv fn find(name: str) -> Unit {
-    for group in UNITS.split("|") {
-        let parts = group.split("=")
-        for item in parts[1].split(";") {
-            let pair = item.split(":")
+    for group in math.cut(UNITS, '|') {
+        let parts = math.cut(group, '=')
+        for item in math.cut(parts[1], ';') {
+            let pair = math.cut(item, ':')
             if pair[0] == name {
                 return Unit {
                     family: parts[0].clone(),
@@ -24,30 +24,37 @@ priv fn find(name: str) -> Unit {
 
 pub fn spec() -> kit.Spec {
     let names = ""
-    for group in UNITS.split("|") {
-        for item in group.split("=")[1].split(";") {
+    for group in math.cut(UNITS, '|') {
+        for item in math.cut(math.cut(group, '=')[1], ';') {
             kit.put(mut names, "|")
-            kit.put(mut names, item.split(":")[0])
+            kit.put(mut names, math.cut(item, ':')[0])
         }
     }
-    math.form("unit-conversions.json", "*input|Values (comma, space or newline separated)|1, 5, 10\n=from|From unit|Meters (m)$names\n=to|To unit|Feet (ft)$names\n-places|Display decimal places|6")
+    let lines = "*input|Values (comma, space or newline separated)|1, 5, 10\n=from|From unit|Meters (m)"
+    kit.put(mut lines, names)
+    kit.put(mut lines, "\n=to|To unit|Feet (ft)")
+    kit.put(mut lines, names)
+    kit.put(mut lines, "\n-places|Display decimal places|6")
+    math.form("unit-conversions.json", lines)
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let from = find(i.get("from"))
     let to = find(i.get("to"))
-    let places = math.whole(i.get("places"), 0, 12)?.to_u64()
-    if from.family != to.family { fail .Msg("Choose units from the same measurement family.") }
+    let f = math.ask(i)
+    let places = f.whole("places", 0, 12).to_u64()
+    f.expect(from.family == to.family, "Choose units from the same measurement family.")
+    f.check()?
     let xs = math.numbers(i.get("input"))?
     let o = math.object()
     o.str("family", from.family)
-    o.str("from", i.get("from"))
-    o.str("to", i.get("to"))
+    o.field("from", f, "from")
+    o.field("to", f, "to")
     o.array("results")
     for x in xs {
         let base = (x + from.offset) * from.factor
         if from.family == "Temperature" {
-            if base < -1e-10 { fail .Msg("Temperature cannot be below absolute zero.") }
+            if base < -1e-10 { fail math.refuse("Temperature cannot be below absolute zero.") }
             base = math.most(0.0, base)
         }
         let y = base / to.factor - to.offset

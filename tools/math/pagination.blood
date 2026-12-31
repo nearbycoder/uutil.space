@@ -12,12 +12,14 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let f = math.ask(i)
     let safe: i64 = 9007199254740991
-    let total = math.whole(i.get("total"), 0, safe)?
-    let size = math.whole(i.get("size"), 1, 100_000)?
-    let asked = math.whole(i.get("page"), 0, safe)?
-    let base: i64 = if i.get("base") == "One-based" { 1 } else { 0 }
-    let radius = math.whole(i.get("radius"), 0, 10)?
+    let total = f.whole("total", 0, safe)
+    let size = f.whole("size", 1, 100_000)
+    let asked = f.whole("page", 0, safe)
+    let base: i64 = if f.is("base", "One-based") { 1 } else { 0 }
+    let radius = f.whole("radius", 0, 10)
+    f.check()?
     let pages = (total + size - 1) / size
     let last = pages - 1
     let o = math.object()
@@ -37,12 +39,12 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         o.array("navigation")
         o.end_array()
         o.null("pageQuery")
-        o.str("offsetQuery", "?offset=0&limit=$size")
+        o.fill("offsetQuery", "?offset=0&limit=#", [size.to_f64()])
         return math.result(o.done())?
     }
     let want = asked - base
-    if i.get("bounds") == "Error" && (want < 0 || want > last) {
-        fail .Msg("Requested page is outside the available range.")
+    if f.is("bounds", "Error") && (want < 0 || want > last) {
+        fail math.refuse("Requested page is outside the available range.")
     }
     let index = if want < 0 { 0 } else if want > last { last } else { want }
     let page = index + base
@@ -83,7 +85,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         before = at
     }
     o.end_array()
-    o.str("pageQuery", "?page=$page&pageSize=$size")
-    o.str("offsetQuery", "?offset=$offset&limit=$size")
+    o.fill("pageQuery", "?page=#&pageSize=#", [page.to_f64(), size.to_f64()])
+    o.fill("offsetQuery", "?offset=#&limit=#", [offset.to_f64(), size.to_f64()])
     math.result(o.done())?
 }

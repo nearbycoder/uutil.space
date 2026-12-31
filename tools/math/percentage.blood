@@ -12,9 +12,10 @@ pub fn spec() -> kit.Spec {
 const RULE: str = "Use finite decimals with magnitude at most 1e100."
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let a = math.decimal(i.get("input"), RULE)?
-    let b = math.decimal(i.get("other"), RULE)?
-    let places = math.whole(i.get("places"), 0, 12)?
+    let f = math.ask(i)
+    let a = f.decimal("input", RULE)
+    let b = f.decimal("other", RULE)
+    let places = f.whole("places", 0, 12)
     let op = i.get("operation")
     let size = math.most(a.abs(), b.abs())
     // Numerator, denominator, final factor and formula. A denominator of zero is refused.
@@ -32,9 +33,10 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         "Reverse increase" => (a, 1.0 + b / 100.0, 1.0, "A / (1 + B / 100)"),
         _ => (a, 1.0 - b / 100.0, 1.0, "A / (1 − B / 100)"),
     }
-    if bottom == 0.0 { fail .Msg("This calculation is undefined because its denominator is zero.") }
+    f.expect(bottom != 0.0, "This calculation is undefined because its denominator is zero.")
     let result = top / bottom * times
-    if !(result.abs() <= std.f64.MAX) { fail .Msg("Result exceeds the supported numeric range.") }
+    f.expect(result.abs() <= std.f64.MAX, "Result exceeds the supported numeric range.")
+    f.check()?
     let percent = times > 1.0
     let shown = math.fixed(result, places.to_u64())
     if percent { kit.put(mut shown, "%") }

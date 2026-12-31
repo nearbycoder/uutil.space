@@ -14,29 +14,33 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let name = i.get("selector")
     math.class_name(name)?
     let stops = math.array(i.get("input"), 20)?
-    if stops.len() < 2 { fail .Msg("Provide at least two color stops.") }
+    if stops.len() < 2 { fail math.refuse("Provide at least two color stops.") }
     let list = ""
     let last: f64 = 0.0
     for n in 0..stops.len() {
         let color = math.str_of(stops[n], "color")
         let at = math.num_of(stops[n], "position")
         if !(math.is_hex(color, 344) && at >= last && at <= 100.0) {
-            fail .Msg("Stop ${n + 1} needs a hex color and an ascending position from 0 to 100.")
+            fail math.refuse(math.fill("Stop # needs a hex color and an ascending position from 0 to 100.", [n.to_f64() + 1.0]))
         }
         last = at
-        kit.put(mut list, ", $color ")
+        for part in [", ", color.clone(), " "] { kit.put(mut list, part) }
         kit.push_num(mut list, at)
         kit.put(mut list, "%")
     }
-    let repeat = i.get("repeat") == "Yes"
+    let repeat = math.ask(i).is("repeat", "Yes")
     if repeat && math.num_of(stops[0], "position") == last {
-        fail .Msg("Repeating gradients need a nonzero stop interval.")
+        fail math.refuse("Repeating gradients need a nonzero stop interval.")
     }
-    let angle = kit.num(math.turn(kit.finite(math.trim(i.get("angle")), -360000.0, 360000.0)?))
-    let shape = match i.get("kind") {
-        "Linear" => "linear-gradient(${angle}deg",
-        "Conic" => "conic-gradient(from ${angle}deg at center",
+    let angle = [math.turn(kit.finite(math.trim(i.get("angle")), -360000.0, 360000.0)?)]
+    // Only the first two kinds have a place for the angle.
+    let shape = math.fill(match i.get("kind") {
+        "Linear" => "linear-gradient(#deg",
+        "Conic" => "conic-gradient(from #deg at center",
         _ => "radial-gradient(circle at center",
-    }
-    math.result(".$name {\n  background-color: ${math.str_of(stops[0], "color")};\n  background-image: ${if repeat { "repeating-" } else { "" }}$shape$list);\n}")?
+    }, angle)
+    let css = "."
+    for part in [name, " {\n  background-color: ", math.str_of(stops[0], "color"), ";\n  background-image: ",
+        if repeat { "repeating-" } else { "" }, shape, list, ");\n}"] { kit.put(mut css, part) }
+    math.result(move css)?
 }

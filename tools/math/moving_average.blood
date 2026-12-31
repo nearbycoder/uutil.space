@@ -12,16 +12,17 @@ pub fn spec() -> kit.Spec {
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let xs = math.numbers(i.get("input"))?
     let count = xs.len().to_i64()
-    let window = math.whole(i.get("window"), 1, count)?
-    let method = i.get("method")
-    let centered = method == "Centered simple"
-    let exponential = method == "Exponential"
-    let full = i.get("edges") == "Require full window"
-    if centered && window % 2 == 0 { fail .Msg("Centered windows must have an odd size.") }
+    let f = math.ask(i)
+    let window = f.whole("window", 1, count)
+    let centered = f.is("method", "Centered simple")
+    let exponential = f.is("method", "Exponential")
+    let full = f.is("edges", "Require full window")
+    f.expect(!centered || window % 2 == 1, "Centered windows must have an odd size.")
+    f.check()?
     let alpha = 2.0 / (window + 1).to_f64()
     let ema = xs[0]
     let o = math.object()
-    o.str("method", method)
+    o.field("method", f, "method")
     o.int("window", window)
     o.num("alpha", if exponential { alpha } else { std.f64.NAN })
     o.array("points")

@@ -57,12 +57,16 @@ priv fn nearest(fg: math.Color, bg: math.Color, target: f64) -> str {
     found
 }
 
-priv fn show(x: f64) -> str { "${kit.fixed(x, 2)}:1" }
+priv fn show(x: f64) -> str {
+    let s = kit.fixed(x, 2)
+    kit.put(mut s, ":1")
+    s
+}
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let fg = math.color(i.get("fg"))?
     let bg = math.color(i.get("bg"))?
-    if fg.alpha != 1.0 || bg.alpha != 1.0 { fail .Msg("Use opaque colors to calculate a reliable contrast ratio.") }
+    if fg.alpha != 1.0 || bg.alpha != 1.0 { fail math.refuse("Use opaque colors to calculate a reliable contrast ratio.") }
     let r = ratio(fg, bg)
     let text = ""
     let levels: [(str, f64); 3] = [("AA normal: ", 4.5), ("\nAAA normal: ", 7.0), ("\nAA large: ", 3.0)]

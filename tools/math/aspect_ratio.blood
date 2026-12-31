@@ -23,32 +23,32 @@ priv fn edges(mut o: math.Out, key: str, x: f64, y: f64) {
 }
 
 /// Whole pixels for a rendered size: down for Fit, up for Fill, nearest for Stretch.
-priv fn pixels(x: f64, mode: str) -> f64 {
-    math.most(1.0, match mode {
-        "Fit" => (x + 1e-9).floor(),
-        "Fill" => (x - 1e-9).ceil(),
-        _ => (x + 0.5).floor(),
-    })
+priv fn pixels(x: f64, fit: bool, stretch: bool) -> f64 {
+    math.most(1.0, if fit { (x + 1e-9).floor() } else if stretch { (x + 0.5).floor() } else { (x - 1e-9).ceil() })
 }
 
 /// Half of what is left over, or 0.
 priv fn half(gap: f64) -> f64 { math.most(0.0, gap / 2.0) }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let a = math.whole(i.get("sourceWidth"), 1, 100_000)?
-    let b = math.whole(i.get("sourceHeight"), 1, 100_000)?
-    let tw = math.whole(i.get("targetWidth"), 1, 100_000)?.to_f64()
-    let th = math.whole(i.get("targetHeight"), 1, 100_000)?.to_f64()
+    let f = math.ask(i)
+    let a = f.whole("sourceWidth", 1, 100_000)
+    let b = f.whole("sourceHeight", 1, 100_000)
+    let tw = f.whole("targetWidth", 1, 100_000).to_f64()
+    let th = f.whole("targetHeight", 1, 100_000).to_f64()
     let sw = a.to_f64()
     let sh = b.to_f64()
+    f.check()?
     let mode = i.get("mode")
+    let fit = mode == "Fit"
+    let stretch = mode == "Stretch"
     let sx = tw / sw
     let sy = th / sh
-    if mode != "Stretch" {
-        sx = if mode == "Fit" { math.least(sx, sy) } else { math.most(sx, sy) }
+    if !stretch {
+        sx = if fit { math.least(sx, sy) } else { math.most(sx, sy) }
         sy = sx
     }
-    if i.get("upscale") == "No" {
+    if f.is("upscale", "No") {
         sx = math.least(1.0, sx)
         sy = math.least(1.0, sy)
     }
@@ -59,13 +59,13 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let g = a
     let h = b
     while h != 0 { let r = g % h; g = h; h = r }
-    let rw = pixels(width, mode)
-    let rh = pixels(height, mode)
+    let rw = pixels(width, fit, stretch)
+    let rh = pixels(height, fit, stretch)
     let o = math.object()
     o.object("source")
     o.num("width", sw)
     o.num("height", sh)
-    o.str("aspectRatio", "${a / g}:${b / g}")
+    o.str("aspectRatio", math.fill("#:#", [(a / g).to_f64(), (b / g).to_f64()]))
     o.num("pixels", sw * sh)
     o.end_object()
     o.object("target")
@@ -95,8 +95,8 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     put(mut o, "height", math.least(sh, th / sy))
     o.end_object()
     o.array("warnings")
-    if mode == "Stretch" && (sx - sy).abs() > 1e-12 { o.str("", "Stretch changes the source aspect ratio.") }
-    if mode == "Fill" && (width < tw - 1e-8 || height < th - 1e-8) {
+    if stretch && (sx - sy).abs() > 1e-12 { o.str("", "Stretch changes the source aspect ratio.") }
+    if !stretch && !fit && (width < tw - 1e-8 || height < th - 1e-8) {
         o.str("", "No-upscale prevents full target coverage.")
     }
     o.end_array()

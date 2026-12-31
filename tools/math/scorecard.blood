@@ -12,6 +12,7 @@ pub fn spec() -> kit.Spec {
 priv struct Criterion { name: str, weight: f64, min: f64, max: f64, lower: bool }
 
 /// `raw` is NaN for a missing score.
+@derive(Copy)
 priv struct Part { criterion: u64, raw: f64, normalized: f64, clamped: bool }
 
 priv struct Row { name: str, score: f64, weight: f64, parts: Vec<Part> }
@@ -39,11 +40,19 @@ priv fn criterion(v: kit.Json) -> Criterion fails { kit.Fail } {
         && (direction == "higher" || direction == "lower") {
         return Criterion { name: n.clone(), weight, min, max, lower: direction == "lower" }
     }
-    fail .Msg("Each criterion needs name, non-negative weight, increasing min/max and higher/lower direction.")
+    fail math.refuse("Each criterion needs name, non-negative weight, increasing min/max and higher/lower direction.")
+}
+
+/// A failure that names what it is about.
+priv fn named(before: str, name: str) -> kit.Fail {
+    let msg = before.clone()
+    kit.put(mut msg, name)
+    kit.put(mut msg, ".")
+    math.refuse(msg)
 }
 
 /// The candidate's parts in criterion order.
-priv fn score(all: Vec<Criterion>, scores: kit.JsonObj, who: str, missing: str, strict: bool) -> Vec<Part> fails { kit.Fail } {
+priv fn score(all: Vec<Criterion>, scores: kit.JsonObj, who: str, f: math.Ask) -> Vec<Part> fails { kit.Fail } {
     let parts: Vec<Part> = []
     for n in 0..all.len() {
         let c: view Criterion = all[n]
@@ -54,15 +63,15 @@ priv fn score(all: Vec<Criterion>, scores: kit.JsonObj, who: str, missing: str, 
             if v is .Num(x) { raw = x }
         }
         if absent {
-            if missing == "Error" { fail .Msg("Missing ${c.name} score for $who.") }
-            if missing != "Exclude criterion" {
+            if f.is("missing", "Error") { fail named("Missing ${c.name} score for ", who) }
+            if !f.is("missing", "Exclude criterion") {
                 parts.push(Part { criterion: n, raw, normalized: 0.0, clamped: false })
             }
             continue
         }
-        if !(raw.abs() <= 1e12) { fail .Msg("Scores must be finite numbers within ±10^12.") }
+        if !(raw.abs() <= 1e12) { fail math.refuse("Scores must be finite numbers within ±10^12.") }
         let clamped = raw < c.min || raw > c.max
-        if clamped && strict { fail .Msg("Score outside the range for ${c.name}.") }
+        if clamped && f.is("bounds", "Error") { fail named("Score outside the range for ", c.name) }
         let part = (math.most(c.min, math.least(c.max, raw)) - c.min) / (c.max - c.min)
         parts.push(Part { criterion: n, raw, normalized: if c.lower { 1.0 - part } else { part }, clamped })
     }
@@ -71,11 +80,11 @@ priv fn score(all: Vec<Criterion>, scores: kit.JsonObj, who: str, missing: str, 
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let data = kit.strict_json(i.get("input"))?
-    let missing = i.get("missing")
+    let f = math.ask(i)
     let all: Vec<Criterion> = []
     let rows: Vec<Row> = []
     let (.Some(criteria), .Some(candidates)) = (list(data, "criteria", 50), list(data, "candidates", 200)) else {
-        fail .Msg("Provide criteria (1–50) and candidates (1–200) arrays.")
+        fail math.refuse("Provide criteria (1–50) and candidates (1–200) arrays.")
     }
     let unique = true
     let positive = false
@@ -85,7 +94,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         if c.weight > 0.0 { positive = true }
         all.push(move c)
     }
-    if !unique || !positive { fail .Msg("Criterion names must be unique and at least one weight positive.") }
+    if !unique || !positive { fail math.refuse("Criterion names must be unique and at least one weight positive.") }
     for v in candidates {
         let name = name_of(v) ?? ""
         for r in rows { if r.name == name { name = "" } }
@@ -94,17 +103,17 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
             for p in o.items {
                 let known = false
                 for c in all { if c.name == p.0 { known = true } }
-                if !known { fail .Msg("Unknown score criterion for $name.") }
+                if !known { fail named("Unknown score criterion for ", name) }
             }
-            let parts = score(all, o, name, missing, i.get("bounds") == "Error")?
+            let parts = score(all, o, name, f)?
             let weight: f64 = 0.0
             for p in parts { weight += all[p.criterion].weight }
-            if weight == 0.0 { fail .Msg("No positive-weight scores remain for $name.") }
+            if weight == 0.0 { fail named("No positive-weight scores remain for ", name) }
             let total: f64 = 0.0
             for p in parts { total += p.normalized * all[p.criterion].weight / weight * 100.0 }
             rows.push(Row { name: move name, score: total, weight, parts: move parts })
         } else {
-            fail .Msg("Candidates need unique names and score objects.")
+            fail math.refuse("Candidates need unique names and score objects.")
         }
     }
     // Highest score first; equal scores keep their order.
@@ -118,7 +127,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let o = math.object()
     o.int("criteriaCount", all.len().to_i64())
     o.int("candidateCount", rows.len().to_i64())
-    o.str("missingPolicy", missing)
+    o.field("missingPolicy", f, "missing")
     o.array("rankings")
     let rank: i64 = 0
     let last: f64 = std.f64.NAN
@@ -132,7 +141,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         o.num("scorePercent", r.score)
         o.num("includedWeight", r.weight)
         o.int("excludedCriteria", (all.len() - r.parts.len()).to_i64())
-        if i.get("details") == "Include contributions" {
+        if f.is("details", "Include contributions") {
             o.array("contributions")
             for p in r.parts {
                 let c: view Criterion = all[p.criterion]

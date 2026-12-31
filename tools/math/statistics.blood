@@ -34,16 +34,22 @@ const RULE: str = "Use finite decimal numbers with magnitude at most 1e100."
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let xs: Vec<f64> = []
     let items = [t.clone() for t in math.split_list(i.get("input"), false) if !t.is_empty()]
-    if items.is_empty() || items.len() > 10_000 { fail .Msg("Provide 1–10,000 numbers.") }
-    for t in items { xs.push(math.decimal(t, RULE)?) }
+    let f = math.ask(i)
+    f.expect(items.len() > 0 && items.len() <= 10_000, "Provide 1–10,000 numbers.")
+    for t in items {
+        let x = kit.to_num(t) ?? std.f64.NAN
+        f.expect(x.abs() <= 1e100, RULE)
+        xs.push(x)
+    }
+    let p = f.decimal("percentile", RULE)
+    f.expect(p >= 0.0 && p <= 100.0, "Percentile must be between 0 and 100.")
+    f.check()?
     math.sort(mut xs)
-    let p = math.decimal(i.get("percentile"), RULE)?
-    if p < 0.0 || p > 100.0 { fail .Msg("Percentile must be between 0 and 100.") }
     let n = xs.len()
     let count = n.to_f64()
     let total = sum(xs)
     let mean = total / count
-    let sample = i.get("variance") == "Sample"
+    let sample = f.is("variance", "Sample")
     let squares = [(x - mean) * (x - mean) for x in xs]
     // A single value has no sample variance: 0 / 0 is NaN, written as null.
     let variance = sum(squares) / (if sample { count - 1.0 } else { count })
@@ -74,7 +80,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     o.num("minimum", xs[0])
     o.num("maximum", xs[n - 1])
     o.num("range", xs[n - 1] - xs[0])
-    o.str("varianceConvention", i.get("variance"))
+    o.field("varianceConvention", f, "variance")
     o.num("variance", variance)
     o.num("standardDeviation", variance.sqrt())
     o.object("quartiles")

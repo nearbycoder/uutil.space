@@ -22,21 +22,20 @@ priv fn tidy(mut d: Decimal) {
     }
 }
 
-priv fn read(text: str) -> Decimal fails { kit.Fail } {
-    let s = math.trim(text)
+priv fn read(s: str) -> Decimal fails { kit.Fail } {
     let got = math.plain(s, 64, 12)
     if got is .Some(p) && s.len() <= 64 {
         let d = Decimal { n: math.Int.read(p.digits, 10, p.neg), scale: p.places }
         tidy(mut d)
         return d
     }
-    fail .Msg("Use decimal input up to 64 characters and 12 fractional digits; no exponent notation.")
+    fail math.refuse("Use decimal input up to 64 characters and 12 fractional digits; no exponent notation.")
 }
 
 priv fn show(d: Decimal) -> str fails { kit.Fail } {
     let digits = d.n.text(10)
     let size = digits.len() - (if d.n.neg { 1 } else { 0 })
-    if d.scale > 2000 || size > 2000 { fail .Msg("A sequence value exceeds 2,000 digits or decimal places.") }
+    if d.scale > 2000 || size > 2000 { fail math.refuse("A sequence value exceeds 2,000 digits or decimal places.") }
     math.point(digits, d.scale)
 }
 
@@ -48,20 +47,23 @@ priv fn widen(d: Decimal, scale: u64) -> math.Int {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let now = read(i.get("input"))?
-    let change = read(i.get("change"))?
-    let count = math.whole(i.get("count"), 1, 1000)?
-    let geometric = i.get("mode") == "Geometric"
-    let kind = i.get("output")
+    let f = math.ask(i)
+    let now = read(f.trimmed("input"))?
+    let change = read(f.trimmed("change"))?
+    let count = f.whole("count", 1, 1000)
+    f.check()?
+    let geometric = f.is("mode", "Geometric")
+    let json = f.is("output", "JSON strings")
+    let gap = if f.is("output", "One per line") { "\n" } else { ", " }
     let o = math.array_text()
     let list = ""
     let size: u64 = 0
     for k in 0..count {
         let value = show(now)?
         size += value.len()
-        if size > 1_000_000 { fail .Msg("Sequence exceeds 1 MB.") }
-        if kind == "JSON strings" { o.str("", value) } else {
-            if k > 0 { kit.put(mut list, if kind == "One per line" { "\n" } else { ", " }) }
+        if size > 1_000_000 { fail math.refuse("Sequence exceeds 1 MB.") }
+        if json { o.str("", value) } else {
+            if k > 0 { kit.put(mut list, gap) }
             kit.put(mut list, value)
         }
         if k == count - 1 { break }
@@ -73,5 +75,6 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         }
         tidy(mut now)
     }
-    if kind == "JSON strings" { math.result(o.done_array())? } else { math.result(move list)? }
+    if json { list = o.done_array() }
+    math.result(move list)?
 }

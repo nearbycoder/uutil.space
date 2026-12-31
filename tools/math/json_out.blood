@@ -92,6 +92,24 @@ pub fn Out.str(mut o: Out, key: str, s: str) {
     kit.push_json_str(mut o.text, s)
 }
 
+/// Repeats a field's text.
+@inline(never)
+pub fn Out.field(mut o: Out, key: str, f: Ask, name: str) { o.str(key, f.i.get(name)) }
+
+/// Text whose `#` marks are replaced by numbers.
+@inline(never)
+pub fn Out.fill(mut o: Out, key: str, text: str, xs: [f64]) { o.str(key, fill(text, xs)) }
+
+/// A big number in decimal.
+@inline(never)
+pub fn Out.big(mut o: Out, key: str, n: Int, radix: u32) { o.str(key, n.text(radix)) }
+
+/// The outcome of a comparison, given the difference of its sides.
+pub fn Out.compare(mut o: Out, diff: Int) {
+    o.int("comparison", if diff.is_zero() { 0 } else if diff.neg { -1 } else { 1 })
+    o.str("relation", if diff.is_zero() { "equal" } else if diff.neg { "less than" } else { "greater than" })
+}
+
 @inline(never)
 pub fn Out.bool(mut o: Out, key: str, b: bool) {
     o.next(key)
@@ -113,9 +131,7 @@ pub fn Out.done(mut o: Out) -> str {
 
 /// The generated tools' result, held to their output limit.
 pub fn result(move text: str) -> kit.Out fails { kit.Fail } {
-    if kit.js_len(text) > 2_000_000 {
-        fail .Msg("Result exceeds 2 MB. Reduce the input or output size.")
-    }
+    if kit.js_len(text) > 2_000_000 { fail refuse("Result exceeds 2 MB. Reduce the input or output size.") }
     kit.text(move text)
 }
 

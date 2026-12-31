@@ -14,29 +14,34 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let width = math.whole(i.get("input"), 100, 5000)?
-    let chosen = math.whole(i.get("columns"), 1, 24)?
-    let minimum = math.whole(i.get("minimum"), 40, 2000)?
-    let padding = math.whole(i.get("padding"), 0, 1000)?
-    let gap = math.whole(i.get("gap"), 0, 200)?
-    let height = math.whole(i.get("height"), 1, 1000)?
-    let items = math.whole(i.get("items"), 0, 500)?
-    let mode = i.get("mode")
+    let f = math.ask(i)
+    let width = f.whole("input", 100, 5000)
+    let chosen = f.whole("columns", 1, 24)
+    let minimum = f.whole("minimum", 40, 2000)
+    let padding = f.whole("padding", 0, 1000)
+    let gap = f.whole("gap", 0, 200)
+    let height = f.whole("height", 1, 1000)
+    let items = f.whole("items", 0, 500)
+    let fixed = f.is("mode", "Fixed columns")
+    let fit = f.is("mode", "Auto-fit")
     let inner = width - padding * 2
-    if inner <= 0 { fail .Msg("Padding must leave positive content width.") }
+    f.expect(inner > 0, "Padding must leave positive content width.")
+    f.check()?
     // `inner` and `minimum` are positive, so at least one column always fits.
-    let capacity = if mode == "Fixed columns" { chosen } else {
+    let capacity = if fixed { chosen } else {
         (inner + gap) / ((if inner < minimum { inner } else { minimum }) + gap)
     }
-    let columns = if mode == "Auto-fit" && items < capacity { items } else { capacity }
+    let columns = if fit && items < capacity { items } else { capacity }
     if columns > 0 && (columns - 1) * gap >= inner {
-        fail .Msg("Column gaps consume all available width; reduce gaps or columns.")
+        fail math.refuse("Column gaps consume all available width; reduce gaps or columns.")
     }
     let track = if columns == 0 { std.f64.NAN } else { (inner - (columns - 1) * gap).to_f64() / columns.to_f64() }
     let rows = if items == 0 { 0 } else { (items + columns - 1) / columns }
-    let template = if mode == "Fixed columns" { "repeat($chosen, minmax(0, 1fr))" } else {
-        "repeat(${if mode == "Auto-fit" { "auto-fit" } else { "auto-fill" }}, minmax(min(100%, ${minimum}px), 1fr))"
-    }
+    let css = math.fill("display: grid;\nbox-sizing: border-box;\nwidth: 100%;\npadding: #px;\ngap: #px;\ngrid-template-columns: repeat(", [padding.to_f64(), gap.to_f64()])
+    kit.put(mut css, if fixed { math.fill("#, minmax(0, 1fr)", [chosen.to_f64()]) } else {
+        math.fill(if fit { "auto-fit, minmax(min(100%, #px), 1fr)" } else { "auto-fill, minmax(min(100%, #px), 1fr)" }, [minimum.to_f64()])
+    })
+    kit.put(mut css, math.fill(");\ngrid-auto-rows: #px;", [height.to_f64()]))
     let o = math.object()
     o.int("containerWidth", width)
     o.int("contentWidth", inner)
@@ -50,7 +55,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     o.int("padding", padding)
     o.int("totalHeight", padding * 2 + rows * height + (if rows > 0 { (rows - 1) * gap } else { 0 }))
     o.int("emptyCellsInLastRow", if rows > 0 { rows * columns - items } else { 0 })
-    o.str("css", "display: grid;\nbox-sizing: border-box;\nwidth: 100%;\npadding: ${padding}px;\ngap: ${gap}px;\ngrid-template-columns: $template;\ngrid-auto-rows: ${height}px;")
+    o.str("css", css)
     o.str("childCss", "min-width: 0;\nmin-height: 0;")
     o.array("positionsPreview")
     for n in 0..(if items < 50 { items } else { 50 }) {

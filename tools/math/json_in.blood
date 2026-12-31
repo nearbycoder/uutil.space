@@ -37,7 +37,7 @@ pub fn array(text: str, limit: u64) -> Vec<kit.Json> fails { kit.Fail } {
         .Arr(xs) if xs.len() <= limit => return move xs,
         _ => {},
     }
-    fail .Msg("Enter a JSON array with at most $limit items.")
+    fail refuse(fill("Enter a JSON array with at most # items.", [limit.to_f64()]))
 }
 
 /// A CSS class name without the dot.
@@ -48,7 +48,7 @@ pub fn class_name(s: str) fails { kit.Fail } {
         let d = digit(c)
         if c != '_' && (d > 35 || (d < 10 && i == 0)) && !(c == '-' && i > 0) { ok = false }
     }
-    if !ok { fail .Msg("Enter a valid simple CSS class name (without the dot).") }
+    if !ok { fail refuse("Enter a valid simple CSS class name (without the dot).") }
 }
 
 /// A `#` color whose digit count is allowed by the 9-bit mask `sizes`.
