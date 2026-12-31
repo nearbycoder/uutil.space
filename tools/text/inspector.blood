@@ -3,7 +3,7 @@ namespace text.inspector
 pub fn spec() -> kit.Spec { text.live([text.input("Type text", "Input text", "Hello world\n123\nTEST", 12)]) }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let s = i.get("in")
+    let s: view str = text.arg(i, "in")
     let words: u64 = 0
     let lines: u64 = if s.is_empty() { 0 } else { 1 }
     let digits: u64 = 0

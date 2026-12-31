@@ -29,9 +29,9 @@ priv fn inspect(mut r: text.Report, name: str, s: str) {
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let input = i.get("input")
-    let form = i.get("form")
+    let form: view str = text.arg(i, "form")
     let normalized = text.ucd.normalize(input, form)
-    if i.get("format") == "Normalized text" { return text.done(move normalized)? }
+    if text.is(i, "format", "Normalized text") { return text.done(move normalized)? }
     let r = text.report()
     text.open(mut r, "{")
     text.put_str(mut r, "form", form)

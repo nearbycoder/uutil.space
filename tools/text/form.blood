@@ -54,6 +54,17 @@ pub fn done(move s: str) -> kit.Out fails { kit.Fail } {
     kit.text(move s)
 }
 
+/// The field's text, borrowed.
+@inline(never)
+pub fn arg(i: kit.Input, key: str) -> view str from { i } {
+    for n in 0..i.values.len() { if i.values[n].0 == key { return i.values[n].1 } }
+    ""
+}
+
+/// Whether the field holds exactly `want`.
+@inline(never)
+pub fn is(i: kit.Input, key: str, want: str) -> bool { arg(i, key) == want }
+
 /// The digits of `t` as a number, or `.None` for a digit outside `radix`. Stops growing at 10^18.
 priv fn digits(t: str, radix: u64) -> Option<u64> {
     if t.is_empty() { return .None }
@@ -77,8 +88,8 @@ priv fn parse_whole(text: str) -> Option<u64> {
         if radix > 0 { return digits(t[2..t.len()], radix) }
     }
     let i: u64 = 0
-    let minus = t.starts_with("-")
-    if minus || t.starts_with("+") { i = 1 }
+    let minus = has_at(t, 0, "-")
+    if minus || has_at(t, 0, "+") { i = 1 }
     let ds = ""
     let point: i64 = -1
     while i < t.len() {

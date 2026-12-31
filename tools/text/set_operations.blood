@@ -10,37 +10,43 @@ pub fn spec() -> kit.Spec {
     ], "set-result.txt")
 }
 
+/// Distinct items: comparison keys with their place in `first`, which has the original spelling.
+struct Items { keys: Map<str, u64>, first: Vec<str> }
+
 /// The first spelling of each distinct line, by comparison key.
-priv fn parse(s: str, compare: str) -> Map<str, str> {
-    let out: Map<str, str> = Map.new()
+priv fn parse(s: str, compare: str) -> Items {
+    let out = Items { keys: Map.new(), first: [] }
     let clean = text.crlf(s)
     for line in text.cut(clean, "\n") {
         if text.is_blank(line) { continue }
         let key = if compare == "Exact" { line.to_owned() } else { text.trim(line).to_owned() }
         if compare == "Trim and ignore case" { key = text.ucd.lower(key) }
-        if !out.contains(key) { out.insert(move key, line.to_owned()) }
+        if !out.keys.contains(key) {
+            out.keys.insert(move key, out.first.len())
+            out.first.push(line.to_owned())
+        }
     }
     out
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let compare = i.get("compare")
-    let op = i.get("operation")
-    let a = parse(i.get("left"), compare)
-    let b = parse(i.get("right"), compare)
+    let compare: view str = text.arg(i, "compare")
+    let op: view str = text.arg(i, "operation")
+    let a = parse(text.arg(i, "left"), compare)
+    let b = parse(text.arg(i, "right"), compare)
     let items: Vec<str> = []
-    a.for_each { k, v =>
-        let both = b.contains(k)
-        if op == "Union" || (op == "Intersection") == both { items.push(v.clone()) }
+    a.keys.for_each { k, n =>
+        let both = b.keys.contains(k)
+        if op == "Union" || (op == "Intersection") == both { items.push(a.first[n].clone()) }
     }
     if op == "Union" || op == "Symmetric difference" {
-        b.for_each { k, v => if !a.contains(k) { items.push(v.clone()) } }
+        b.keys.for_each { k, n => if !a.keys.contains(k) { items.push(b.first[n].clone()) } }
     }
-    if i.get("format") == "Lines" { return text.done(text.join(items, "\n"))? }
+    if text.is(i, "format", "Lines") { return text.done(text.join(items, "\n"))? }
     let r = text.report()
     text.open(mut r, "{")
-    text.put_int(mut r, "uniqueA", a.len())
-    text.put_int(mut r, "uniqueB", b.len())
+    text.put_int(mut r, "uniqueA", a.first.len())
+    text.put_int(mut r, "uniqueB", b.first.len())
     text.put_int(mut r, "resultCount", items.len())
     text.put_list(mut r, "items", items)
     text.close(mut r, "}")

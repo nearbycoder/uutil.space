@@ -11,7 +11,7 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let sep = i.get("separator")
+    let sep: view str = text.arg(i, "separator")
     let classes = text.ucd.letters()
     let wide = text.ucd.normalize(i.get("in"), "NFKD")
     let plain = ""

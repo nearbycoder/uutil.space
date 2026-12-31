@@ -22,10 +22,10 @@ priv fn measure(line: str, width: u64) -> (u64, u64) {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let width = text.whole(i.get("width"), 1, 16)?
-    let input = text.crlf(i.get("input"))
+    let width = text.whole(text.arg(i, "width"), 1, 16)?
+    let input = text.crlf(text.arg(i, "input"))
     let lines = text.cut(input, "\n")
-    let op = i.get("operation")
+    let op: view str = text.arg(i, "operation")
     let common = std.u64.MAX
     for line in lines {
         let (n, columns) = measure(line, width)

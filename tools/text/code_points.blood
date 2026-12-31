@@ -8,7 +8,7 @@ pub fn spec() -> kit.Spec {
 priv const LIMIT: u64 = 50_000
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let s = i.get("in")
+    let s: view str = text.arg(i, "in")
     if text.chars(s) > LIMIT { fail .Msg("Inspect at most 50,000 characters at a time.") }
     let r = text.report()
     text.open(mut r, "[")

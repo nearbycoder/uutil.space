@@ -9,6 +9,7 @@ pub fn spec() -> kit.Spec {
 priv const WORDS: str = "lorem ipsum dolor sit amet consectetur adipiscing elit integer viverra phasellus ornare placerat volutpat fermentum ultricies facilisi dictum scelerisque tempor"
 
 /// SplitMix64 over the page's random seed.
+@derive(Copy)
 priv struct Dice { state: u64 }
 
 @overflow(wrap)
@@ -40,7 +41,7 @@ priv fn wanted(s: str) -> u64 {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let count = wanted(i.get("count"))
+    let count = wanted(text.arg(i, "count"))
     if count > 1000 { fail .Msg("Generate at most 1,000 paragraphs at a time.") }
     let dice = Dice { state: 0 }
     for b in i.env.seed {
@@ -60,7 +61,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
                     kit.put(mut out, " ")
                     kit.put(mut out, word)
                 } else {
-                    out.push_byte(std.text.ascii_upper(word.byte(0)))
+                    out.push_byte(std.text.ascii_upper(word.byte(0)) & 127)
                     kit.put(mut out, word[1..word.len()])
                 }
             }

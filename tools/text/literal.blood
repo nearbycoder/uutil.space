@@ -13,13 +13,13 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let kind = i.get("separatorType")
+    let kind: view str = text.arg(i, "separatorType")
     let separator = if kind == "Newline" { "\n" } else if kind == "Tab" { "\t" } else { i.get("separator") }
-    let split = i.get("operation") == "Split to JSON"
+    let split = text.is(i, "operation", "Split to JSON")
     let raw: Vec<str> = []
     if split {
         if separator.is_empty() { fail .Msg("Literal separator is required.") }
-        let input = if kind == "Newline" { text.crlf(i.get("input")) } else { i.get("input") }
+        let input = if kind == "Newline" { text.crlf(text.arg(i, "input")) } else { i.get("input") }
         for part in text.cut(input, separator) { raw.push(part.to_owned()) }
     } else {
         let v = kit.strict_json(i.get("input"))?
@@ -31,9 +31,9 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         }
     }
     if raw.len() > 10_000 { fail .Msg("Use at most 10,000 string items.") }
-    let clean = i.get("trim") == "Trim"
-    let compact = i.get("empty") == "Remove"
-    let unique = i.get("duplicates") == "Remove"
+    let clean = text.is(i, "trim", "Trim")
+    let compact = text.is(i, "empty", "Remove")
+    let unique = text.is(i, "duplicates", "Remove")
     let seen: Map<str, u64> = Map.new()
     let items: Vec<str> = []
     let size: u64 = 0

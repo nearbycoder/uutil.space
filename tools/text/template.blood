@@ -60,21 +60,21 @@ priv fn html(s: str) -> str {
 priv fn placeholder_end(s: str, i: u64) -> u64 {
     let j = i
     while j < s.len() && s.byte(j) != '{' && s.byte(j) != '}' { j += 1 }
-    if j > i && std.text.matches_at(s, j, "}}") { j } else { 0 }
+    if j > i && text.has_at(s, j, "}}") { j } else { 0 }
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let data = kit.strict_json(i.get("data"))?
     if !(data is .Obj(_) | .Arr(_)) { fail .Msg("Template data must be a JSON object or array.") }
-    let s = i.get("template")
-    let missing = i.get("missing")
-    let escape = i.get("escape")
+    let s: view str = text.arg(i, "template")
+    let missing: view str = text.arg(i, "missing")
+    let escape: view str = text.arg(i, "escape")
     let size = kit.js_len(s)
     let out = ""
     let from: u64 = 0
     let k: u64 = 0
     while k + 1 < s.len() {
-        if !std.text.matches_at(s, k, "{{") { k += 1; continue }
+        if !text.has_at(s, k, "{{") { k += 1; continue }
         let end = placeholder_end(s, k + 2)
         if end == 0 { k += 1; continue }
         let path: view str = text.trim(s[k + 2..end])

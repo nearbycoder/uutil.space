@@ -11,28 +11,29 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let fold = i.on("ignoreCase")
-    let dedupe = i.on("dedupe")
-    let descending = i.on("descending")
-    let input = text.crlf(i.get("in"))
+    let fold = text.is(i, "ignoreCase", "true")
+    let dedupe = text.is(i, "dedupe", "true")
+    let descending = text.is(i, "descending", "true")
+    let input = text.crlf(text.arg(i, "in"))
     let seen: Map<str, u64> = Map.new()
-    // Each line after its comparison key.
-    let lines: Vec<(str, str)> = []
+    let lines: Vec<str> = []
+    // The comparison key and place of each line.
+    let keys: Vec<(str, u64)> = []
     for raw in text.cut(input, "\n") {
-        let line = if i.on("trim") { text.trim(raw).to_owned() } else { raw.to_owned() }
+        let line = if text.is(i, "trim", "true") { text.trim(raw).to_owned() } else { raw.to_owned() }
         if line.is_empty() { continue }
         let key = if fold { text.ucd.lower(line) } else { line.clone() }
         if dedupe {
             if seen.contains(key) { continue }
             seen.insert(key.clone(), 1)
         }
-        lines.push((move key, move line))
+        keys.push((move key, lines.len()))
+        lines.push(move line)
     }
-    lines.sort_by { a, b => if descending { text.js_order(b.0, a.0) } else { text.js_order(a.0, b.0) } }
     let out = ""
-    for n in 0..lines.len() {
-        if n > 0 { kit.put(mut out, "\n") }
-        kit.put(mut out, lines[n].1)
+    for k in text.sorted(keys, if descending { .Down } else { .Up }) {
+        if !out.is_empty() { kit.put(mut out, "\n") }
+        kit.put(mut out, lines[k])
     }
     kit.text(move out)
 }

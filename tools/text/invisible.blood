@@ -20,11 +20,11 @@ priv fn group(c: u32) -> u8 {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let input = i.get("input")
+    let input: view str = text.arg(i, "input")
     // What each group does: "preserved", "removed" or "replaced with space".
-    let hidden = if i.get("hidden") == "Remove" { "removed" } else { "preserved" }
-    let spaces = if i.get("spaces") == "Preserve" { "preserved" } else { "replaced with space" }
-    let bidi = if i.get("bidi") == "Remove" { "removed" } else { "preserved" }
+    let hidden = if text.is(i, "hidden", "Remove") { "removed" } else { "preserved" }
+    let spaces = if text.is(i, "spaces", "Preserve") { "preserved" } else { "replaced with space" }
+    let bidi = if text.is(i, "bidi", "Remove") { "removed" } else { "preserved" }
     let found: Vec<(u32, u64, str)> = []
     let cleaned = ""
     let from: u64 = 0
@@ -47,10 +47,10 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         k = end
     }
     kit.put(mut cleaned, input[from..input.len()])
-    let ends = i.get("lines")
+    let ends: view str = text.arg(i, "lines")
     let output = if ends == "Preserve" { cleaned.clone() } else { text.lf(cleaned) }
     if ends == "CRLF" { output = text.swap(output, "\n", "\r\n") }
-    if i.get("format") == "Cleaned text" { return text.done(move output)? }
+    if text.is(i, "format", "Cleaned text") { return text.done(move output)? }
     let r = text.report()
     text.open(mut r, "{")
     text.put_str(mut r, "cleaned", output)

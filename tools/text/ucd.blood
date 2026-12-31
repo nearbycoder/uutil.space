@@ -96,44 +96,30 @@ priv fn shift(runs: [Run], c: u32, up: bool) -> u32 {
     c
 }
 
-/// Punctuation, modifiers and marks that a word may contain without ending it.
-priv fn ignorable(c: u32) -> bool {
-    c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' || c == 0xA8 || c == 0xAD || c == 0xAF || c == 0xB4
-        || c == 0xB7 || c == 0xB8 || (c >= 0x2B0 && c < 0x370) || c == 0x387 || (c >= 0x483 && c < 0x48A)
-        || (c >= 0x591 && c < 0x5C8) || (c >= 0x610 && c < 0x61B) || (c >= 0x64B && c < 0x660)
-        || (c >= 0x1AB0 && c < 0x1B00) || (c >= 0x1D2C && c < 0x1D6B) || (c >= 0x1D9B && c < 0x1E00)
-        || c == 0x1FBD || (c >= 0x1FBF && c < 0x1FC2) || (c >= 0x200B && c < 0x2010)
-        || c == 0x2018 || c == 0x2019 || c == 0x2024 || c == 0x2027 || (c >= 0x202A && c < 0x202F)
-        || (c >= 0x2060 && c < 0x2070) || (c >= 0x20D0 && c < 0x20F1) || (c >= 0xFE00 && c < 0xFE10)
-        || (c >= 0xFE20 && c < 0xFE30) || c == 0xFEFF || (c >= 0x1F3FB && c <= 0x1F3FF)
-}
+/// Whether the letter has another case.
+priv fn paired(runs: [Run], c: u32) -> bool { shift(runs, c, false) != c || shift(runs, c, true) != c }
 
-/// A letter that has case, even without a counterpart (ß, ς and most phonetic letters).
-priv fn cased(runs: [Run], c: u32) -> bool {
-    if c >= 0xDF && c < 0x2B0 { return c != 0xF7 && c != 0x1BB && (c < 0x1C0 || c > 0x1C3) && c != 0x294 && c != 0x295 }
-    c == 0xAA || c == 0xBA || (c >= 0x386 && c < 0x3F6) || (c >= 0x1D00 && c < 0x2000) || (c >= 0xAB30 && c < 0xAB69)
-        || (c >= 0xFB00 && c < 0xFB18)
-        || (c >= 0x1D400 && c < 0x1D7CC) || shift(runs, c, false) != c || shift(runs, c, true) != c
-}
-
-/// Whether the sigma in `s[i..i + 2]` ends a word and is written `ς`.
+/// Whether the sigma in `s[i..i + 2]` ends a word and is written `ς`. In `near`, 1 is a cased letter without a
+/// counterpart and 2 what a word may contain without ending it.
 @inline(never)
-priv fn final_sigma(runs: [Run], s: str, i: u64) -> bool {
+priv fn final_sigma(runs: [Run], near: [Span], s: str, i: u64) -> bool {
     let j = i
     let before = false
     while j > 0 {
         j -= 1
         if !s.is_char_boundary(j) { continue }
         let c = text.at(s, j)
-        if ignorable(c) { continue }
-        before = cased(runs, c)
+        let k = class(near, c)
+        if k == 2 { continue }
+        before = k == 1 || paired(runs, c)
         break
     }
     if !before { return false }
     j = i + 2
     while j < s.len() {
         let c = text.at(s, j)
-        if !ignorable(c) { return !cased(runs, c) }
+        let k = class(near, c)
+        if k != 2 { return k != 1 && !paired(runs, c) }
         j += text.width(c)
     }
     true
@@ -144,6 +130,7 @@ priv fn final_sigma(runs: [Run], s: str, i: u64) -> bool {
 pub fn lower(s: str) -> str {
     let out = ""
     let table: Vec<Run> = []
+    let near: Vec<Span> = []
     let i: u64 = 0
     while i < s.len() {
         let c = text.at(s, i)
@@ -152,8 +139,10 @@ pub fn lower(s: str) -> str {
         } else {
             if table.is_empty() { table = runs() }
             if c == 0x130 { kit.put(mut out, "i\u{307}") }
-            else if c == 0x3A3 && final_sigma(table, s, i) { kit.put(mut out, "ς") }
-            else { std.text.push_scalar(mut out, shift(table, c, false)) }
+            else if c == 0x3A3 {
+                if near.is_empty() { near = spans(SIGMA, 4) }
+                kit.put(mut out, if final_sigma(table, near, s, i) { "ς" } else { "σ" })
+            } else { std.text.push_scalar(mut out, shift(table, c, false)) }
         }
         i += text.width(c)
     }
@@ -197,13 +186,11 @@ pub fn upper(s: str) -> str {
             continue
         }
         if table.is_empty() { table = runs(); odd = odd_uppers() }
-        let found = false
-        for o in odd {
+        let found = for o in odd {
             if o.from != c { continue }
             for k in 0..3 { if k < o.count { std.text.push_scalar(mut out, o.to[k]) } }
-            found = true
-            break
-        }
+            break true
+        } else { false }
         if !found { std.text.push_scalar(mut out, shift(table, c, true)) }
     }
     out

@@ -62,6 +62,21 @@ pub fn trim(s: str) -> view str {
 
 pub fn is_blank(s: str) -> bool { skip_space(s, 0) >= s.len() }
 
+/// `s.startsWith(t, at)`.
+@inline(never)
+pub fn has_at(s: str, at: u64, t: str) -> bool { std.text.matches_at(s, at, t) }
+
+/// `s.endsWith(t)`.
+@inline(never)
+pub fn has_end(s: str, t: str) -> bool { s.len() >= t.len() && has_at(s, s.len() - t.len(), t) }
+
+/// Whether `s` holds a CR or LF.
+@inline(never)
+pub fn has_break(s: str) -> bool {
+    for k in 0..s.len() { if s.byte(k) == '\n' || s.byte(k) == '\r' { return true } }
+    false
+}
+
 /// `s.split(sep)` for a non-empty separator.
 @inline(never)
 pub fn cut(s: str, sep: str) -> Vec<view str> from { s } {
@@ -69,7 +84,7 @@ pub fn cut(s: str, sep: str) -> Vec<view str> from { s } {
     let from: u64 = 0
     let i: u64 = 0
     while i < s.len() && !sep.is_empty() {
-        if s.byte(i) == sep.byte(0) && std.text.matches_at(s, i, sep) {
+        if s.byte(i) == sep.byte(0) && has_at(s, i, sep) {
             let part: view str = s[from..i]
             out.push(part)
             i += sep.len()

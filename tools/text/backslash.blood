@@ -88,6 +88,6 @@ priv fn unescape(s: str) -> str {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let s = i.get("in")
+    let s: view str = text.arg(i, "in")
     kit.text(if i.action == 1 { unescape(s) } else { text.json_content(s) })
 }

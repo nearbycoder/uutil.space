@@ -44,16 +44,16 @@ priv fn dotted(s: str) -> str {
 /// dictionaries), so the page answers `words:<locale>\n<text>` with the canonical locale on the
 /// first line, or an empty line when it is unsupported, and one word-like segment on each other line.
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let answer = i.env.ask("words:${i.get("locale")}\n${i.get("input")}")?
+    let answer = i.env.ask("words:${text.arg(i, "locale")}\n${text.arg(i, "input")}")?
     let lines = text.cut(answer, "\n")
     let tag = lines[0].to_owned()
     if tag.is_empty() { fail .Msg("Choose a supported language locale, such as en, fr, or ja.") }
     let locale = text.cut(tag, "-")[0].to_owned()
-    let minimum = text.whole(i.get("minimum"), 1, 100)?
-    let limit = text.whole(i.get("limit"), 1, 1000)?
-    let fold = i.get("case") == "Ignore case"
+    let minimum = text.whole(text.arg(i, "minimum"), 1, 100)?
+    let limit = text.whole(text.arg(i, "limit"), 1, 1000)?
+    let fold = text.is(i, "case", "Ignore case")
     let excluded: Map<str, u64> = Map.new()
-    let list = text.crlf(i.get("exclude"))
+    let list = text.crlf(text.arg(i, "exclude"))
     for line in text.cut(list, "\n") { excluded.insert(clean(text.trim(line).to_owned(), fold, locale), 1) }
     let counts: Map<str, u64> = Map.new()
     let included: u64 = 0

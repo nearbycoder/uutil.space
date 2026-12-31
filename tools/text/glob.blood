@@ -30,8 +30,8 @@ priv fn compile(p: str) -> Vec<u32> fails { kit.Fail } {
         } else if c == '?' {
             c = ONE
         } else if c == '*' {
-            if std.text.matches_at(p, i, "*/") { c = DIRS; i += 2 }
-            else if std.text.matches_at(p, i, "*") { c = ALL; i += 1 }
+            if text.has_at(p, i, "*/") { c = DIRS; i += 2 }
+            else if text.has_at(p, i, "*") { c = ALL; i += 1 }
             else { c = STAR }
         }
         out.push(c)
@@ -70,24 +70,24 @@ priv fn matches(tokens: [u32], path: str) -> bool {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let input = i.get("input")
-    let pattern = i.get("pattern")
+    let input: view str = text.arg(i, "input")
+    let pattern: view str = text.arg(i, "pattern")
     let clean = text.crlf(input)
     let paths = text.cut(clean, "\n")
     paths.retain { p => !p.is_empty() }
     if paths.len() > 1000 || kit.js_len(input) > 100_000 || kit.js_len(pattern) > 256 {
         fail .Msg("Limit to 1,000 paths, 100,000 input characters and a 256-character pattern.")
     }
-    if pattern.contains("\n") || pattern.contains("\r") { fail .Msg("Use a single-line pattern.") }
-    let fold = i.get("case") == "Insensitive"
-    let tokens = compile(if fold { text.ucd.lower(pattern) } else { pattern.clone() })?
+    if text.has_break(pattern) { fail .Msg("Use a single-line pattern.") }
+    let fold = text.is(i, "case", "Insensitive")
+    let tokens = compile(if fold { text.ucd.lower(pattern) } else { pattern.to_owned() })?
     let hit: Vec<str> = []
     let miss: Vec<str> = []
     for p in paths {
         let ok = if fold { matches(tokens, text.ucd.lower(p)) } else { matches(tokens, p) }
         if ok { hit.push(p.to_owned()) } else { miss.push(p.to_owned()) }
     }
-    let output = i.get("output")
+    let output: view str = text.arg(i, "output")
     if output == "Matched paths" { return text.done(text.join(hit, "\n"))? }
     if output == "Unmatched paths" { return text.done(text.join(miss, "\n"))? }
     let r = text.report()

@@ -22,7 +22,7 @@ priv fn syllables(word: str) -> u64 {
     if w.is_empty() { return 0 }
     if w.len() <= 3 { return 1 }
     let end = w.len()
-    if w.ends_with("es") || w.ends_with("ed") { end -= 2 } else if w.ends_with("e") { end -= 1 }
+    if text.has_end(w, "es") || text.has_end(w, "ed") { end -= 2 } else if text.has_end(w, "e") { end -= 1 }
     let groups: u64 = 0
     let inside = false
     for n in 0..end {
@@ -99,7 +99,7 @@ priv fn show(n: i64) -> str {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let input = i.get("in")
+    let input: view str = text.arg(i, "in")
     let s: view str = text.trim(input)
     let (words, sounds) = count_words(s)
     let (sentences, paragraphs) = count_breaks(s)

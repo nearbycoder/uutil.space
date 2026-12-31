@@ -16,18 +16,17 @@ pub fn spec() -> kit.Spec {
 priv fn line_break(b: u8) -> bool { b == '\n' || b == '\r' }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let number = text.whole(i.get("start"), 0, 1_000_000)?
-    let width = text.whole(i.get("width"), 1, 12)?
-    let prefix = i.get("prefix")
-    let suffix = i.get("suffix")
-    for b in 0..prefix.len() { if line_break(prefix.byte(b)) { fail .Msg("Prefix and suffix must be single-line text.") } }
-    for b in 0..suffix.len() { if line_break(suffix.byte(b)) { fail .Msg("Prefix and suffix must be single-line text.") } }
-    let input = i.get("input")
+    let number = text.whole(text.arg(i, "start"), 0, 1_000_000)?
+    let width = text.whole(text.arg(i, "width"), 1, 12)?
+    let prefix: view str = text.arg(i, "prefix")
+    let suffix: view str = text.arg(i, "suffix")
+    if text.has_break(prefix) || text.has_break(suffix) { fail .Msg("Prefix and suffix must be single-line text.") }
+    let input: view str = text.arg(i, "input")
     let clean = text.lf(input)
     if text.cut(clean, "\n").len() > 50_000 { fail .Msg("Use at most 50,000 lines.") }
-    let add = i.get("mode") == "Add"
-    let skip = i.get("blank") == "Leave unchanged"
-    let strict = i.get("mismatch") == "Error"
+    let add = text.is(i, "mode", "Add")
+    let skip = text.is(i, "blank", "Leave unchanged")
+    let strict = text.is(i, "mismatch", "Error")
     let size = kit.js_len(input)
     let out = ""
     let from: u64 = 0
@@ -38,7 +37,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         let line: view str = input[from..end]
         line_no += 1
         let next = end
-        if next < input.len() { next += if std.text.matches_at(input, next, "\r\n") { 2 } else { 1 } }
+        if next < input.len() { next += if text.has_at(input, next, "\r\n") { 2 } else { 1 } }
         if skip && text.is_blank(line) {
             kit.put(mut out, input[from..next])
             from = next
@@ -56,7 +55,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
             kit.put(mut out, head)
             kit.put(mut out, line)
             kit.put(mut out, tail)
-        } else if line.len() >= head.len() + tail.len() && line.starts_with(head) && line.ends_with(tail) {
+        } else if line.len() >= head.len() + tail.len() && text.has_at(line, 0, head) && text.has_end(line, tail) {
             kit.put(mut out, line[head.len()..line.len() - tail.len()])
         } else {
             if strict { fail .Msg("Affixes do not match line $line_no.") }

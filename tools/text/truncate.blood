@@ -24,12 +24,12 @@ priv fn cuts(s: str, breaks: [text.ucd.Span], points: bool) -> Vec<u64> {
 priv fn weight(parts: [u64], bytes: bool, k: u64) -> u64 { if bytes { parts[k + 1] - parts[k] } else { 1 } }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let limit = text.whole(i.get("limit"), 0, 100_000)?
-    let unit = i.get("unit")
+    let limit = text.whole(text.arg(i, "limit"), 0, 100_000)?
+    let unit: view str = text.arg(i, "unit")
     let bytes = unit == "UTF-8 bytes"
     let points = unit == "Code points"
     let input = i.get("input")
-    let marker = i.get("marker")
+    let marker: view str = text.arg(i, "marker")
     let breaks: Vec<text.ucd.Span> = if points { [] } else { text.ucd.breaks() }
     let parts = cuts(input, breaks, points)
     let n = parts.len() - 1
@@ -37,7 +37,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let cost = if bytes { marker.len() } else { cuts(marker, breaks, points).len() - 1 }
     if cost > limit { fail .Msg("The truncation marker exceeds the output budget.") }
     let budget = limit - cost
-    let position = i.get("position")
+    let position: view str = text.arg(i, "position")
     let head: u64 = 0
     let used: u64 = 0
     if position != "Start" {

@@ -136,6 +136,44 @@ function ranges(classOf) {
 	add("LNM", "Letters (1), numbers (2) and marks (3): gap, then length * 4 + class.", out);
 }
 
+// ── Around a capital sigma, observed from toLowerCase ──
+{
+	const sigma = "\u03a3";
+	const final = "\u03c2";
+	const unassigned = /\p{Cn}/u;
+	const spans = [];
+	let open = null;
+	for (const c of chars) {
+		const s = S(c);
+		if (unassigned.test(s)) continue;
+		const cased = !`A${sigma}${s}`.toLowerCase().startsWith(`a${final}`);
+		const ignorable = !cased && `A${s}${sigma}`.toLowerCase().endsWith(final);
+		// Letters with a counterpart are known from the case tables.
+		const low = s.toLowerCase();
+		const up = s.toUpperCase();
+		const pair = low === s ? up !== s && up.toLowerCase() === s : [...low].length === 1;
+		if (cased && pair) {
+			if (open?.[2] === 2) open = null;
+			continue;
+		}
+		const k = cased ? 1 : ignorable ? 2 : 0;
+		if (open && open[2] === k) open[1] = c;
+		else {
+			open = k ? [c, c, k] : null;
+			if (open) spans.push(open);
+		}
+	}
+	const out = [];
+	let end = 0;
+	for (const [a, z, k] of spans) {
+		varint(out, a - end);
+		varint(out, (z - a) * 4 + k);
+		end = z + 1;
+	}
+	console.log(`sigma: ${spans.length} spans`);
+	add("SIGMA", "Next to a sigma: cased letters without a counterpart (1), ignorable (2), as in LNM.", out);
+}
+
 // ── Grapheme clusters, observed from Intl.Segmenter ──
 {
 	const seg = new Intl.Segmenter("en", { granularity: "grapheme" });

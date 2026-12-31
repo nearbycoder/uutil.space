@@ -16,7 +16,7 @@ priv fn words(s: str) -> Vec<str> {
             || (std.text.is_ascii_upper(last) && std.text.is_ascii_lower(next)))
         let keep = std.text.is_ascii_alnum(b)
         if (hump || !keep) && !word.is_empty() { out.push(move std.mem.take(mut word)) }
-        if keep { word.push_byte(std.text.ascii_lower(b)) }
+        if keep { word.push_byte(std.text.ascii_lower(b) & 127) }
         last = b
     }
     if !word.is_empty() { out.push(move word) }
@@ -30,14 +30,14 @@ priv fn build(words: [str], sep: str, from: u64) -> str {
         if n > 0 { kit.put(mut out, sep) }
         let w: view str = words[n]
         if n < from { kit.put(mut out, w); continue }
-        out.push_byte(std.text.ascii_upper(w.byte(0)))
+        out.push_byte(std.text.ascii_upper(w.byte(0)) & 127)
         kit.put(mut out, w[1..w.len()])
     }
     out
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let s = i.get("in")
+    let s: view str = text.arg(i, "in")
     let list = words(s)
     let r = text.report()
     text.open(mut r, "{")

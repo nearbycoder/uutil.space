@@ -91,7 +91,7 @@ test "large input stays fast and safe" {
     let ids = IDS.split(" ")
     let big: Vec<str> = [times("Ünï ΑΣ 漢 a@b.co\r\n", 9000), times("é", 199_000), times("a-", 99_000)]
     for id in ids {
-        let .Some(s) = spec(id) else { continue }
+        let assert .Some(s) = spec(id)
         for text in big {
             let i = input_of(id, s, 0)
             i.values[0].1 = text.clone()

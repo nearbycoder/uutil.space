@@ -41,12 +41,12 @@ priv fn tokens(s: str, stops: bool) -> Vec<(u64, u64)> {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let size = text.whole(i.get("size"), 2, 8)?
-    let minimum = text.whole(i.get("minimum"), 1, 20_000)?
-    let limit = text.whole(i.get("limit"), 1, 1000)?
-    let s = i.get("input")
-    if i.get("case") == "Ignore case" { s = text.ucd.lower(s) }
-    let list = tokens(s, i.get("boundary") == "Stop at punctuation")
+    let size = text.whole(text.arg(i, "size"), 2, 8)?
+    let minimum = text.whole(text.arg(i, "minimum"), 1, 20_000)?
+    let limit = text.whole(text.arg(i, "limit"), 1, 1000)?
+    let s: view str = text.arg(i, "input")
+    if text.is(i, "case", "Ignore case") { s = text.ucd.lower(s) }
+    let list = tokens(s, text.is(i, "boundary", "Stop at punctuation"))
     let words: u64 = 0
     let windows: u64 = 0
     // Words since the last stop.

@@ -14,10 +14,10 @@ pub fn spec() -> kit.Spec {
 priv fn prepare(i: kit.Input, field: str) -> str fails { kit.Fail } {
     let s = i.get(field)
     if kit.js_len(s) > 20_000 { fail .Msg("Each text must be at most 20,000 characters.") }
-    let nfc = i.get("normalization") == "NFC"
+    let nfc = text.is(i, "normalization", "NFC")
     if nfc { s = text.ucd.normalize(s, "NFC") }
-    if i.get("case") == "Ignore case" { s = text.ucd.lower(s) }
-    if i.get("whitespace") == "Trim and collapse" { s = text.join(words(s), " ") }
+    if text.is(i, "case", "Ignore case") { s = text.ucd.lower(s) }
+    if text.is(i, "whitespace", "Trim and collapse") { s = text.join(words(s), " ") }
     if nfc { text.ucd.normalize(s, "NFC") } else { s }
 }
 
@@ -33,7 +33,7 @@ priv fn words(s: str) -> Vec<str> {
 }
 
 /// The units of `s`, each replaced by its number in `seen`.
-priv fn units(s: str, unit: str, breaks: [text.ucd.Span], mut seen: Map<str, u32>) -> Vec<u32> fails { kit.Fail } {
+priv fn units(s: str, unit: str, breaks: [text.ucd.Span], mut seen: Map<str, u32>) -> Vec<u32> {
     let parts: Vec<str> = []
     if unit == "Whitespace-separated words" {
         parts = words(s)
@@ -74,13 +74,13 @@ priv fn distance(a: [u32], b: [u32]) -> u64 {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let unit = i.get("unit")
+    let unit: view str = text.arg(i, "unit")
     let breaks: Vec<text.ucd.Span> = if unit == "Grapheme clusters" { text.ucd.breaks() } else { [] }
     let seen: Map<str, u32> = Map.new()
     let left = prepare(i, "input")?
     let right = prepare(i, "other")?
-    let a = units(left, unit, breaks, mut seen)?
-    let b = units(right, unit, breaks, mut seen)?
+    let a = units(left, unit, breaks, mut seen)
+    let b = units(right, unit, breaks, mut seen)
     if a.len() > 2000 || b.len() > 2000 { fail .Msg("Use at most 2,000 comparison units per text.") }
     let d = distance(a, b)
     let longest = std.num.max(a.len(), b.len())

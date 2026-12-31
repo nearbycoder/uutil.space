@@ -64,7 +64,7 @@ priv fn bearer(s: str, i: u64) -> Hit {
 
 /// `/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g`
 priv fn jwt(s: str, i: u64) -> Hit {
-    if !edge(s, i) || !std.text.matches_at(s, i, "eyJ") { return Hit { end: 0 } }
+    if !edge(s, i) || !text.has_at(s, i, "eyJ") { return Hit { end: 0 } }
     let a = run_end(s, i, "_-")
     let b = run_end(s, a + 1, "_-")
     let c = run_end(s, b + 1, "_-")
@@ -75,18 +75,18 @@ priv fn jwt(s: str, i: u64) -> Hit {
 /// `/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[A-Z0-9]{16})\b/g`
 priv fn key(s: str, i: u64) -> Hit {
     if !edge(s, i) { return Hit { end: 0 } }
-    if std.text.matches_at(s, i, "sk-") {
+    if text.has_at(s, i, "sk-") {
         let end = run_end(s, i, "_-")
         return Hit { end: back_to_edge(s, end, i + 19), skip: end }
     }
     if byte(s, i) == 'g' {
         let c = byte(s, i + 2)
         let short = byte(s, i + 1) == 'h' && (c == 'p' || c == 'o' || c == 'u' || c == 's' || c == 'r') && byte(s, i + 3) == '_'
-        let head: u64 = if short { 4 } else if std.text.matches_at(s, i, "github_pat_") { 11 } else { return Hit { end: 0 } }
+        let head: u64 = if short { 4 } else if text.has_at(s, i, "github_pat_") { 11 } else { return Hit { end: 0 } }
         let end = run_end(s, i, "_")
         return Hit { end: if end >= i + head + 20 { end } else { 0 }, skip: end }
     }
-    if std.text.matches_at(s, i, "AKIA") {
+    if text.has_at(s, i, "AKIA") {
         let end = i + 4
         while end < i + 20 && (std.text.is_ascii_upper(byte(s, end)) || std.text.is_ascii_digit(byte(s, end))) { end += 1 }
         if end == i + 20 && edge(s, end) { return Hit { end } }
@@ -240,14 +240,14 @@ priv fn replace(s: str, find: fn(str, u64) -> Hit, label: str, mut count: u64) -
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let s = i.get("in")
     let n: u64 = 0
-    if i.on("tokens") {
+    if text.is(i, "tokens", "true") {
         s = replace(s, bearer, "[REDACTED_TOKEN]", mut n)
         s = replace(s, jwt, "[REDACTED_JWT]", mut n)
         s = replace(s, key, "[REDACTED_KEY]", mut n)
         s = replace(s, assignment, "[REDACTED]", mut n)
     }
-    if i.on("emails") { s = replace(s, email, "[REDACTED_EMAIL]", mut n) }
-    if i.on("ips") { s = replace(s, ip, "[REDACTED_IP]", mut n) }
-    if i.on("phones") { s = replace(s, phone, "[REDACTED_PHONE]", mut n) }
+    if text.is(i, "emails", "true") { s = replace(s, email, "[REDACTED_EMAIL]", mut n) }
+    if text.is(i, "ips", "true") { s = replace(s, ip, "[REDACTED_IP]", mut n) }
+    if text.is(i, "phones", "true") { s = replace(s, phone, "[REDACTED_PHONE]", mut n) }
     kit.blocks([.Text { text: move s, label: "Redacted output · $n matches" }])
 }

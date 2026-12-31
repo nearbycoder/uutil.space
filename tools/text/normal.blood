@@ -145,7 +145,7 @@ priv fn composed(f: Forms, s: [u32]) -> Vec<u32> {
 @inline(never)
 pub fn normalize(s: str, form: str) -> str {
     let compat = form.len() == 4
-    let compose = form.ends_with("C")
+    let compose = text.has_end(form, "C")
     // Nothing below U+00A0 decomposes, and nothing below U+0300 changes under NFC.
     let limit: u32 = if compose && !compat { 0x300 } else { 0xA0 }
     let i: u64 = 0
