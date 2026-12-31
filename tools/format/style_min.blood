@@ -1,0 +1,131 @@
+/// Minifies style sheets: comments and spaces only, never a rewrite.
+namespace format.style
+
+priv fn wordish(b: u8) -> bool { format.chars.word(b) || b == '-' || b == '\\' || b == '#' || b == '@' || b == '.' || b == '%' }
+
+/// Whether the ASCII byte `b` is in `set`.
+pub fn has(set: str, b: u8) -> bool {
+    for k in 0..set.len() { if set.byte(k) == b { return true } }
+    false
+}
+
+/// Copies `s[a..b]` with each run of spaces and comments reduced to what its neighbours need.
+/// Spaces next to a byte of `tight` go; those next to a byte of `inner` go inside parentheses.
+priv fn squeeze(mut out: str, s: str, a: u64, b: u64, lang: Lang, tight: str, inner: str) {
+    let k = a
+    let gap = false
+    let comment = false
+    let depth: u64 = 0
+    let first = true
+    let after: u8 = 0
+    while k < b {
+        let c = s.byte(k)
+        if format.chars.blank(s, k) > 0 {
+            k = format.chars.skip(s, k)
+            gap = true
+            continue
+        }
+        let e = std.num.min(unit(s, k, lang, 0), b)
+        if c == '/' && (format.chars.starts(s, k, "/*") || (lang != .Css && format.chars.starts(s, k, "//"))) {
+            if format.chars.at(s, k + 1) == '*' && format.chars.at(s, k + 2) == '!' {
+                out.push(format.chars.cut(s, k, e))
+                after = 0
+                gap = false
+            } else if format.chars.at(s, k + 1) == '/' { gap = true } else { comment = true }
+            k = e
+            continue
+        }
+        let pack = depth > 0
+        if gap && !first && !(has(tight, c) || (pack && has(inner, c))) && c != ')' && after != '(' && !(has(tight, after) || (pack && has(inner, after))) { out.push(" ") } else if comment && !gap && wordish(after) && wordish(c) { out.push("/**/") }
+        gap = false
+        comment = false
+        first = false
+        out.push(format.chars.cut(s, k, e))
+        after = if e == k + 1 { c } else { 1 }
+        if c == '(' { depth += 1 }
+        if c == ')' && depth > 0 { depth -= 1 }
+        k = e
+    }
+}
+
+pub fn minify(src: str, lang: Lang) -> str {
+    let s = format.chars.trimmed(src)
+    let out = ""
+    let k: u64 = 0
+    // A semicolon that is not needed before `}`.
+    let held = false
+    while k < s.len() {
+        k = format.chars.skip(s, k)
+        let c = format.chars.at(s, k)
+        if c == 0 && k >= s.len() { break }
+        if format.chars.starts(s, k, "/*") || (lang != .Css && format.chars.starts(s, k, "//")) {
+            let e = std.num.min(unit(s, k, lang, 0), s.len())
+            if format.chars.starts(s, k, "/*!") {
+                if held { out.push(";") }
+                held = false
+                out.push(format.chars.cut(s, k, e))
+            }
+            k = e
+            continue
+        }
+        if c == ';' {
+            if lang == .Less && out.ends_with("}") { out.push(";") }
+            k += 1
+            continue
+        }
+        if c == '}' {
+            held = false
+            out.push("}")
+            k += 1
+            continue
+        }
+        if held { out.push(";") }
+        held = false
+        let stop = scan(s, k, lang)
+        if stop.at >= NONE {
+            out.push(format.chars.cut(s, k, s.len()))
+            break
+        }
+        let drop = lang != .Less
+        let e = stop.at
+        let own = format.chars.starts(s, k, "--")
+        if c == '@' && !(lang == .Less && format.chars.at(s, k + 1) == '{') {
+            let n = at_name(s, k, lang == .Less)
+            let name = std.text.ascii_lower_str(format.chars.cut(s, k + 1, n))
+            out.push(format.chars.cut(s, k, n))
+            let a = format.chars.skip(s, n)
+            if lang == .Less && format.chars.at(s, a) == ':' && name != "page" {
+                out.push(":")
+                squeeze(mut out, s, a + 1, e, lang, ",", ":")
+            } else if a < e {
+                if a > n || format.chars.starts(s, a, "/*") { out.push(" ") }
+                let rest = format.chars.cut(s, a, e)
+                let select = name == "at-root" || name == "extend" || name == "nest" || name == "custom-selector" || name == "scope" || rest.contains("selector(")
+                squeeze(mut out, s, a, e, lang, if name == "charset" { "" } else { "," }, if select { "" } else { ":" })
+            }
+        } else if (stop.by == '{' && !nested(s, k, stop, lang)) || stop.colon == NONE {
+            let guard = lang == .Less && format.chars.cut(s, k, e).contains("(")
+            squeeze(mut out, s, k, e, lang, if guard { "," } else { ",>+~" }, "")
+        } else {
+            let colon = stop.colon
+            squeeze(mut out, s, k, colon, lang, "", "")
+            out.push(":")
+            let v = format.chars.skip(s, colon + 1)
+            if (v >= e && own && v > colon + 1) || stop.by == '{' { out.push(" ") }
+            let raw = own && format.chars.at(s, v) == '{'
+            if raw {
+                let t = format.chars.trim(s, v, e)
+                out.push(format.chars.cut(s, t.0, t.1))
+            } else { squeeze(mut out, s, v, e, lang, ",!", ":") }
+            drop = !own || v < e
+        }
+        k = if stop.by == '}' || stop.by == 0 { e } else { e + 1 }
+        if stop.by == '{' { out.push("{") }
+        if stop.by == ';' {
+            held = drop
+            if !drop { out.push(";") }
+        }
+    }
+    if held { out.push(";") }
+    out
+}

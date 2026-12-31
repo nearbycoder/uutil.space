@@ -1,0 +1,461 @@
+/// CSS, SCSS and LESS: scanning, statements and blocks. Values and selectors live in sibling files.
+namespace format.style
+
+@derive(Copy, Eq)
+pub enum Lang { Css, Less, Scss }
+
+pub struct Style {
+    pub s: str
+    pub d: format.doc.Docs
+    pub lang: Lang
+    pub i: u64 = 0
+    /// Name of the closest at-rule around the current statement, lower case.
+    pub near: str = ""
+    pub depth: u64 = 0
+    /// Keeps selectors on one line.
+    pub flat: bool = false
+}
+
+pub const NONE: u64 = 0xffffffff
+
+/// Where a statement ends: at `;`, `{`, `}` or the end of the text (0).
+@derive(Copy)
+pub struct Stop { pub at: u64, pub by: u8, pub colon: u64 }
+
+pub fn Style.over(move s: str, lang: Lang) -> Style { Style { d: format.doc.Docs.over(s.clone()), s: move s, lang } }
+
+/// The end of a quoted string from its opening quote, or `NONE`. SCSS interpolation may hold quotes.
+pub fn quoted(s: str, i: u64, lang: Lang, depth: u64) -> u64 {
+    let q = s.byte(i)
+    let p = i + 1
+    while p < s.len() {
+        let c = s.byte(p)
+        if c == q { return p + 1 }
+        if c == '\\' {
+            p += 2
+            continue
+        }
+        if c == '#' && lang == .Scss && depth < 20 && format.chars.at(s, p + 1) == '{' {
+            let e = braces(s, p + 1, lang, depth + 1)
+            if e != NONE {
+                p = e
+                continue
+            }
+        }
+        p += 1
+    }
+    NONE
+}
+
+/// The end of a balanced `{...}` or `(...)` from its opening bracket, or `NONE`.
+pub fn braces(s: str, i: u64, lang: Lang, depth: u64) -> u64 {
+    let open = s.byte(i)
+    let close: u8 = if open == '{' { '}' } else { ')' }
+    let level: u64 = 0
+    let p = i
+    while p < s.len() {
+        let c = s.byte(p)
+        if c == '"' || c == '\'' || c == '/' || c == '\\' {
+            p = unit(s, p, lang, depth)
+            continue
+        }
+        p += 1
+        if c == open { level += 1 }
+        if c == close {
+            level -= 1
+            if level == 0 { return p }
+        }
+    }
+    NONE
+}
+
+priv fn hex(b: u8) -> bool { std.text.is_ascii_digit(b) || (b | 32 >= 'a' && b | 32 <= 'f') }
+
+/// The first character boundary at or after `i`.
+fn boundary(s: str, i: u64) -> u64 {
+    let k = std.num.min(i, s.len())
+    while k < s.len() && !s.is_char_boundary(k) { k += 1 }
+    k
+}
+
+/// The position after the string, comment, escape, interpolation, `url()` or single byte at `i`.
+/// Past the end when it is not closed.
+pub fn unit(s: str, i: u64, lang: Lang, depth: u64) -> u64 {
+    let c = s.byte(i)
+    let n = format.chars.at(s, i + 1)
+    if c == '\\' {
+        let e = i + 1
+        while e < i + 7 && hex(format.chars.at(s, e)) { e += 1 }
+        if e == i + 1 { return boundary(s, i + 2) }
+        return if format.chars.blank(s, e) == 1 { e + 1 } else { e }
+    }
+    if c == '"' || c == '\'' || (c == '`' && lang == .Less) { return quoted(s, i, lang, depth) }
+    if c == '/' && n == '*' {
+        let e = format.chars.find(s, "*/", i + 2)
+        return if e < s.len() { e + 2 } else { NONE }
+    }
+    if c == '/' && n == '/' && lang != .Css { return format.chars.find(s, "\n", i) }
+    if n == '{' && ((c == '#' && lang == .Scss) || (c == '@' && lang == .Less)) { return braces(s, i + 1, lang, depth) }
+    if c | 32 == 'u' && raw_url(s, i, lang) {
+        let e = i + 4
+        while e < s.len() && s.byte(e) != ')' {
+            if s.byte(e) == '\\' { e += 1 }
+            if format.chars.at(s, e + 1) == '{' && (format.chars.at(s, e) == '#' || format.chars.at(s, e) == '@') && lang != .Css {
+                let b = braces(s, e + 1, lang, depth)
+                if b != NONE {
+                    e = b
+                    continue
+                }
+            }
+            e += 1
+        }
+        return if e < s.len() { e + 1 } else { NONE }
+    }
+    boundary(s, i + 1)
+}
+
+/// Whether `url(` with unquoted contents starts at `i`.
+pub fn raw_url(s: str, i: u64, lang: Lang) -> bool {
+    if !format.chars.starts_fold(s, i, "url(") || (i > 0 && (format.chars.word(s.byte(i - 1)) || s.byte(i - 1) == '-')) { return false }
+    let c = format.chars.at(s, format.chars.skip(s, i + 4))
+    c != '"' && c != '\'' && !(c == '$' && lang == .Scss) && !(c == '~' && lang == .Less)
+}
+
+/// Finds the end of the statement that starts at `i`. Comments after an unfinished last statement are left out.
+pub fn scan(s: str, i: u64, lang: Lang) -> Stop {
+    let own = format.chars.starts(s, i, "--")
+    let colon = NONE
+    let p = i
+    let last = i
+    let depth: u64 = 0
+    while p < s.len() {
+        let c = s.byte(p)
+        if c == '(' || c == '[' || (own && colon != NONE && c == '{') { depth += 1 } else if depth > 0 {
+            if c == ')' || c == ']' || (own && c == '}') { depth -= 1 }
+        } else if c == ';' || c == '{' || c == '}' { return Stop { at: if c == '}' { last } else { p }, by: c, colon } } else if c == ':' && colon == NONE { colon = p }
+        let from = p
+        p = unit(s, p, lang, 0)
+        if c > ' ' && !(c == '/' && p > from + 1) { last = p }
+    }
+    Stop { at: if depth > 0 || p > s.len() { NONE } else { last }, by: 0, colon }
+}
+
+/// `scan` widened over SCSS properties with a block: `font: bold { ... }`. True for those.
+pub fn nested(s: str, i: u64, stop: Stop, lang: Lang) -> bool {
+    if lang != .Scss || stop.by != '{' || stop.colon == NONE { return false }
+    let c = format.chars.at(s, stop.colon + 1)
+    let rest = format.chars.skip(s, stop.colon + 1)
+    if rest >= stop.at || c == '#' || c == ':' || c == '-' || std.text.is_ascii_alpha(c) { return false }
+    for p in i..stop.colon { if s.byte(p) == '\n' { return false } }
+    true
+}
+
+/// The end of the name of the at-rule at `i`.
+pub fn at_name(s: str, i: u64, less: bool) -> u64 {
+    let e = i + 1
+    while e < s.len() && !(s.byte(e) <= ' ' || has("\"#'()/;[\\]{}", s.byte(e)) || (less && s.byte(e) == ':')) { e += 1 }
+    e
+}
+
+pub fn Style.oops(p: Style, i: u64, what: str) -> kit.Fail { .Msg("$what at ${kit.position(p.s, std.num.min(i, p.s.len()))}.") }
+
+pub fn Style.src(mut p: Style, a: u64, b: u64) -> u32 { if a < b { p.d.src(a.to_u32(), b.to_u32()) } else { format.doc.NIL } }
+
+/// `p.s[a..b]` without surrounding whitespace.
+pub fn Style.trim(mut p: Style, a: u64, b: u64) -> u32 {
+    let (x, y) = format.chars.trim(p.s, a, b)
+    p.src(x, y)
+}
+
+/// Whether the last line of `s[a..b]` holds `//`, so that nothing may follow on it.
+priv fn dangling(s: str, a: u64, b: u64) -> bool {
+    let from = b
+    while from > a && s.byte(from - 1) != '\n' { from -= 1 }
+    format.chars.find(s, "//", from) < b
+}
+
+/// Lower case, unless it holds variables or interpolation.
+pub fn plain(s: str) -> str {
+    for k in 0..s.len() {
+        let c = s.byte(k)
+        if c == '$' || c == '@' || c == '#' || c == '(' { return s.clone() }
+    }
+    if s.starts_with("%") || s.starts_with("--") || s.starts_with(":--") { return s.clone() }
+    std.text.ascii_lower_str(s)
+}
+
+/// Whether an empty line follows what ends at `i`.
+pub fn gap_after(s: str, i: u64) -> bool {
+    let p = i
+    while p < s.len() && (s.byte(p) == ',' || s.byte(p) == ';' || s.byte(p) == ' ' || s.byte(p) == '\t') { p += 1 }
+    while format.chars.starts(s, p, "/*") {
+        let e = format.chars.find(s, "*/", p + 2)
+        for k in p..e { if s.byte(k) == '\n' { return false } }
+        p = e + 2
+        while format.chars.at(s, p) == ' ' || format.chars.at(s, p) == '\t' { p += 1 }
+    }
+    if format.chars.starts(s, p, "//") { p = format.chars.find(s, "\n", p) }
+    if format.chars.at(s, p) != '\n' { return false }
+    p += 1
+    while format.chars.at(s, p) == ' ' || format.chars.at(s, p) == '\t' { p += 1 }
+    format.chars.at(s, p) == '\n'
+}
+
+/// The statements up to `}` or the end, one per line. `format.doc.NIL` when there are none.
+pub fn Style.block(mut p: Style, top: bool) -> u32 fails { kit.Fail } {
+    if p.depth > 150 { fail p.oops(p.i, "The blocks are nested too deeply") }
+    p.depth += 1
+    let open = p.i
+    let out: Vec<u32> = []
+    let ignore = false
+    let range = false
+    let was_comment = false
+    let gap = false
+    let end = p.i
+    loop {
+        p.i = format.chars.skip(p.s, p.i)
+        if format.chars.at(p.s, p.i) == ';' {
+            p.i += 1
+            continue
+        }
+        let from = p.i
+        if from >= p.s.len() {
+            if !top { fail p.oops(open - 1, "Unclosed block") }
+            break
+        }
+        if p.s.byte(from) == '}' {
+            if top { fail p.oops(from, "Unexpected }") }
+            break
+        }
+        let comment = format.chars.starts(p.s, from, "/*") || (p.lang != .Css && format.chars.starts(p.s, from, "//"))
+        if !out.is_empty() {
+            let same_line = true
+            for k in end..from { if p.s.byte(k) == '\n' { same_line = false } }
+            if (comment && same_line) || (!was_comment && format.chars.starts(p.s, from, "@else")) { out.push(format.doc.SPACE) } else {
+                out.push(format.doc.HARD)
+                if gap { out.push(format.doc.HARD) }
+            }
+        }
+        if comment {
+            let e = unit(p.s, from, p.lang, 0)
+            if e == NONE { fail p.oops(from, "Unclosed comment") }
+            p.i = e
+            out.push(p.trim(from, e))
+            let note = format.chars.cut(p.s, from + 2, e)
+            ignore = note.contains("prettier-ignore")
+            range = !note.contains("prettier-ignore-end") && (range || note.contains("prettier-ignore-start"))
+        } else {
+            let x = p.statement()?
+            out.push(if ignore || range { p.src(from, p.i) } else { x })
+            ignore = false
+        }
+        was_comment = comment
+        end = p.i
+        gap = gap_after(p.s, end)
+    }
+    p.depth -= 1
+    p.d.cat(out)
+}
+
+/// `{ ... }` from its brace, through the closing one.
+priv fn Style.body(mut p: Style) -> u32 fails { kit.Fail } {
+    p.i += 1
+    let x = p.block(false)?
+    p.i += 1
+    let open = p.d.text("{")
+    let close = p.d.text("}")
+    let inner = if x == format.doc.NIL { format.doc.NIL } else { p.d.cat([format.doc.HARD, x]) }
+    let deep = p.d.indent(inner)
+    p.d.cat([open, deep, format.doc.HARD, close])
+}
+
+priv fn Style.statement(mut p: Style) -> u32 fails { kit.Fail } {
+    let from = p.i
+    if p.s.byte(from) == '@' && !(p.lang == .Less && format.chars.at(p.s, from + 1) == '{') { return p.at_rule()? }
+    let stop = scan(p.s, from, p.lang)
+    if stop.at >= NONE { fail p.oops(from, "Unclosed bracket, string or comment") }
+    if nested(p.s, from, stop, p.lang) {
+        let head = p.declaration(from, stop)?
+        p.i = stop.at
+        let b = p.body()?
+        return p.d.cat([head, format.doc.SPACE, b])
+    }
+    if stop.by == '{' {
+        let near = p.near.clone()
+        let head = p.selector_of(from, stop.at)
+        let brk = if p.lang != .Css && dangling(p.s, from, stop.at) { format.doc.HARD } else { format.doc.SPACE }
+        p.i = stop.at
+        if format.chars.starts(p.s, from, ":import") || format.chars.starts(p.s, from, ":export") { p.near = ":" }
+        let b = p.body()?
+        p.near = move near
+        return p.d.cat([head, brk, b])
+    }
+    p.i = stop.at
+    let semi = p.d.text(";")
+    if stop.colon == NONE {
+        let c = p.s.byte(from)
+        let e = format.chars.trim(p.s, from, stop.at).1
+        if p.lang != .Less || !(c == '.' || c == '#' || p.s.byte(e - 1) == ')') { fail p.oops(from, "Unknown word") }
+        let paren = from
+        while paren < e && p.s.byte(paren) != '(' && p.s.byte(paren) != '!' { paren += 1 }
+        p.flat = true
+        let head = p.selectors(from, paren, format.doc.HARD)
+        p.flat = false
+        let to = format.chars.trim(p.s, from, paren).1
+        let tail = p.raw(to, e)
+        if to < paren { tail = p.d.cat([format.doc.SPACE, tail]) }
+        return p.d.cat([head, tail, semi])
+    }
+    p.flat = p.lang == .Less && format.chars.starts(p.s, stop.colon + 1, "extend(")
+    let x = if p.flat { p.selectors(from, stop.at, format.doc.HARD) } else { p.declaration(from, stop)? }
+    p.flat = false
+    p.d.cat([x, semi])
+}
+
+/// The selector of a rule. Comments, mixin definitions and nested property names are kept as written.
+priv fn Style.selector_of(mut p: Style, a: u64, b: u64) -> u32 {
+    let k = a
+    let raw = false
+    while k < b {
+        let c = p.s.byte(k)
+        if c == '/' || (c == '(' && p.lang == .Less) {
+            let q = k
+            while q > a && (format.chars.word(p.s.byte(q - 1)) || p.s.byte(q - 1) == '-') { q -= 1 }
+            if c == '/' || q == a || p.s.byte(q - 1) != ':' { raw = true }
+        }
+        k = unit(p.s, k, p.lang, 0)
+    }
+    let e = format.chars.trim(p.s, a, b).1
+    if raw || e == a || p.s.byte(e - 1) == ':' { return p.raw(a, b) }
+    p.selectors(a, b, format.doc.HARD)
+}
+
+/// `name: value !flag`, without the semicolon.
+priv fn Style.declaration(mut p: Style, from: u64, stop: Stop) -> u32 fails { kit.Fail } {
+    let e = from
+    while e < stop.colon && format.chars.blank(p.s, e) == 0 && !format.chars.starts(p.s, e, "/*") && !format.chars.starts(p.s, e, "//") { e = unit(p.s, e, p.lang, 0) }
+    e = std.num.min(e, stop.colon)
+    let name = format.chars.cut(p.s, from, e)
+    let q = format.chars.skip(p.s, e)
+    while q < stop.colon && format.chars.starts(p.s, q, "/*") { q = format.chars.skip(p.s, unit(p.s, q, p.lang, 0)) }
+    if q != stop.colon { fail p.oops(from, "Unknown word") }
+    let v = stop.colon + 1
+    let glue = v
+    loop {
+        v = format.chars.skip(p.s, v)
+        if v >= stop.at || !(format.chars.starts(p.s, v, "/*") || (p.lang != .Css && format.chars.starts(p.s, v, "//"))) { break }
+        v = unit(p.s, v, p.lang, 0)
+        glue = v
+    }
+    let shown = if p.near == ":" { name.clone() } else { plain(name) }
+    let head = p.d.text(shown)
+    let mid = p.trim(e, glue)
+    if v >= stop.at { return p.d.cat([head, mid, if name.starts_with("--") && glue < stop.at { format.doc.SPACE } else { format.doc.NIL }]) }
+    let space = if dangling(p.s, e, glue) { format.doc.HARD } else { format.doc.SPACE }
+    if name.starts_with("--") && p.s.byte(v) == '{' {
+        let keep = (p.i, p.depth, p.near.clone())
+        p.i = v
+        let b = try { p.body()? }
+        let clean = p.i <= stop.at && format.chars.skip(p.s, p.i) == stop.at
+        p.i = keep.0
+        p.depth = keep.1
+        p.near = keep.2.clone()
+        let x = if b is .Ok(x) && clean { x } else { p.trim(v, stop.at) }
+        return p.d.cat([head, mid, space, x])
+    }
+    let x = p.value(v, stop.at, std.text.ascii_lower_str(name), false)
+    p.d.cat([head, mid, space, x])
+}
+
+const VALUES: str = "import use forward namespace supports if else for each while debug mixin include function return define-mixin add-mixin"
+
+priv fn Style.at_rule(mut p: Style) -> u32 fails { kit.Fail } {
+    let from = p.i
+    let less = p.lang == .Less
+    let e = at_name(p.s, from, less)
+    let stop = scan(p.s, e, p.lang)
+    if stop.at >= NONE { fail p.oops(from, "Unclosed bracket, string or comment") }
+    let name = plain(format.chars.cut(p.s, from + 1, e))
+    let (a, b) = format.chars.trim(p.s, e, stop.at)
+    let semi = p.d.text(";")
+    p.i = stop.at
+    if less && format.chars.at(p.s, a) == ':' && !format.chars.listed("page nest keyframes", name) {
+        let head = p.src(from, e)
+        let colon = p.d.text(": ")
+        let x = if a + 1 < b { p.value(format.chars.skip(p.s, a + 1), b, "", true) } else { format.doc.NIL }
+        let body = if stop.by == '{' { p.body()? } else { format.doc.NIL }
+        return p.d.cat([head, colon, x, body, semi])
+    }
+    let sign = p.d.text("@")
+    let title = p.d.text(name)
+    let control = p.lang == .Scss && format.chars.listed("if else for each while", name)
+    let near = p.near.clone()
+    p.near = name.clone()
+    let head = format.doc.NIL
+    let gap = format.doc.SPACE
+    if a < b {
+        if name == "warn" || name == "error" { head = p.src(a, b) } else if name == "extend" || name == "nest" || (name == "at-root" && format.chars.at(p.s, a) != '(') { head = p.selectors(a, b, format.doc.LINE) } else if name == "at-root" || format.chars.listed(VALUES, name) { head = p.value(a, b, "", false) } else if name == "custom-selector" {
+            let k = a
+            while k < b && format.chars.blank(p.s, k) == 0 { k += 1 }
+            let own = p.src(a, k)
+            let rest = p.selectors(k, b, format.doc.LINE)
+            head = p.d.cat([own, format.doc.SPACE, rest])
+        } else if (name == "media" || name == "custom-media") && !format.chars.cut(p.s, a, b).contains("#{") && !format.chars.cut(p.s, a, b).contains("//") { head = p.media(a, b) } else { head = p.src(a, b) }
+        if p.lang != .Css && dangling(p.s, a, b) { gap = format.doc.HARD }
+        if control {
+            let whole = p.s.byte(a) == '(' && braces(p.s, a, p.lang, 0) == b
+            let x = p.d.cat([format.doc.SPACE, head, if whole || gap == format.doc.HARD { gap } else { format.doc.LINE }])
+            head = p.d.group(x)
+            gap = format.doc.NIL
+        } else if !(less && p.s.byte(a) == '(' && format.chars.at(p.s, format.chars.skip(p.s, a + 1)) == ')') { head = p.d.cat([format.doc.SPACE, head]) }
+    }
+    let tail = semi
+    if stop.by == '{' {
+        let x = p.body()?
+        tail = p.d.cat([gap, x])
+    }
+    p.near = move near
+    p.d.cat([sign, title, head, tail])
+}
+
+/// Text kept as written but for the quotes of its strings.
+priv fn Style.raw(mut p: Style, a: u64, b: u64) -> u32 {
+    let (from, end) = format.chars.trim(p.s, a, b)
+    let out: Vec<u32> = []
+    let k = from
+    let done = from
+    while k < end {
+        let e = std.num.min(unit(p.s, k, p.lang, 0), end)
+        let c = p.s.byte(k)
+        if c == '\'' {
+            out.push(p.src(done, k))
+            out.push(p.d.text(requote(format.chars.cut(p.s, k, e))))
+            done = e
+        }
+        k = e
+    }
+    out.push(p.src(done, end))
+    p.d.cat(out)
+}
+
+/// The formatted style sheet.
+pub fn beautify(src: str, lang: Lang) -> str fails { kit.Fail } {
+    let s = format.chars.unix(src)
+    let bom = format.chars.starts(s, 0, "\u{feff}")
+    let p = Style.over(move s, lang)
+    let front: u64 = 0
+    if bom { p.i = 3 }
+    if format.chars.starts(p.s, p.i, "---\n") {
+        let e = format.chars.find(p.s, "\n---", p.i + 3)
+        if e < p.s.len() && (format.chars.at(p.s, e + 4) == '\n' || e + 4 == p.s.len()) {
+            front = e + 4
+            p.i = front
+        }
+    }
+    let x = p.block(true)?
+    let head = p.src(0, if front > 0 { front } else if bom { 3 } else { 0 })
+    let nl = if x == format.doc.NIL { format.doc.NIL } else { format.doc.HARD }
+    let sep = if front > 0 { p.d.cat([format.doc.HARD, nl]) } else { format.doc.NIL }
+    let root = p.d.cat([head, sep, x, nl])
+    p.d.print(root, 80)
+}

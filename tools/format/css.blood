@@ -1,5 +1,5 @@
 namespace format.css
 
-pub fn spec() -> kit.Spec { format.chars.spec("x", "x", "", "x") }
+pub fn spec() -> kit.Spec { format.chars.spec(".class { color: #fff; }", "CSS", "body{color:#fff;background:#111}", "formatted.css") }
 
-pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(i.get("in")) }
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(if i.action == 1 { format.style.minify(i.get("in"), .Css) } else { format.style.beautify(i.get("in"), .Css)? }) }
