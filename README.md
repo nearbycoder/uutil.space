@@ -1,16 +1,16 @@
 # uutil.space
 
-**172 browser-local tools for everyday planning and developer workflows.** Format JSON, work with CSV, inspect text, build a grocery list, plan your week, and keep useful settings in one workspace.
+**172 small, fast tools for text, data and numbers.** Format JSON, work with CSV, inspect text, build a grocery list, plan your week. Everything runs on your device.
 
-[Open the app](https://uutil.space) · [Walkthroughs](#walkthroughs) · [Run locally](#development) · [Privacy and limits](#privacy-and-limits)
+[Open the app](https://uutil.space) · [Walkthroughs](#walkthroughs) · [How it is built](#how-it-is-built) · [Development](#development) · [Privacy and limits](#privacy-and-limits)
 
-![JSON Format/Validate in dark mode, with input on the left and formatted output on the right](docs/images/json-workspace.png)
+![The home page: what the site does, a search box, and the tools grouped by category](docs/images/home.png)
 
 ## Explore the toolkit
 
-Use **Find** in the floating dock or press **⌘/Ctrl + K** to search. The dock's menu button opens the tool library, with category filters, **Favorites**, and **Recent** views. Star a tool to keep it close; every tool also has a direct `/tools/:toolId` URL.
+The home page lists every tool by category. Press **⌘/Ctrl + K** or **/** anywhere to search. Favorites and recently opened tools come first, and every tool has its own `/tools/:toolId` address.
 
-![The tool library showing search, category selection, favorites, recent tools, and the 172-tool count](docs/images/tool-library.png)
+![Search open over a tool page, with recent tools first](docs/images/search.png)
 
 | What you need | A few tools to try |
 | --- | --- |
@@ -20,7 +20,7 @@ Use **Find** in the floating dock or press **⌘/Ctrl + K** to search. The dock'
 | Text and encoding | [Text Diff Checker](https://uutil.space/tools/text-diff), [Base64 String Encode/Decode](https://uutil.space/tools/base64-string), [Unicode Inspector](https://uutil.space/tools/unicode-inspector) |
 | Web and developer work | [JWT Debugger](https://uutil.space/tools/jwt-debugger), [HTTP Request Inspector](https://uutil.space/tools/http-request-inspector), [CSS Grid Planner](https://uutil.space/tools/css-grid-planner) |
 
-The library includes 20 everyday productivity tools alongside formatting, conversion, parsing, encoding, security, and generator utilities. Use the dock's sun/moon button to switch between light and dark mode; your preference is saved locally.
+The library includes 20 everyday productivity tools alongside formatting, conversion, parsing, encoding, security, and generator utilities. The button at the top right switches between dark and light; the choice stays in your browser.
 
 ## Walkthroughs
 
@@ -33,8 +33,8 @@ The library includes 20 everyday productivity tools alongside formatting, conver
    [{"item":"Apples","quantity":3},{"item":"Oats","quantity":1}]
    ```
 
-3. Select **Format** to pretty-print it. **Minify** compacts it; **Validate** checks whether it is valid JSON.
-4. In the result panel, select **Send**, search for **JSON to CSV**, and choose it. The formatted output becomes the destination tool's input. Review it, then select **Convert**.
+3. Select **Format** to pretty-print it. **Minify** compacts it. An invalid input shows where the problem is.
+4. Above the result, select **Send to…**, search for **JSON to CSV**, and choose it. The result becomes that tool's input. Review it, then select **Convert**.
 5. Use **Copy** or **Download** to take the CSV with you:
 
    ```csv
@@ -43,18 +43,15 @@ The library includes 20 everyday productivity tools alongside formatting, conver
    Oats,1
    ```
 
-For another starting point, open **Examples & help** and select **Restore built-in example**. This replaces the current inputs and settings. Some tools calculate as you type; others use an explicit action button.
+Select **example** under a tool to bring back its built-in sample. Some tools calculate as you type; the others wait for their button or **⌘/Ctrl + Enter**.
 
 ### 2. Let smart paste suggest a tool
 
-1. Select **Smart paste** in the tool header (the clipboard icon on narrow screens).
-2. Paste the JSON array from the first walkthrough.
-3. Select **Suggest tools**. The app recognizes valid JSON and suggests **JSON Format/Validate**.
-4. Choose the suggestion to load your input, then select an action in the tool.
+1. Open search and select the **Paste** tab, or select **Paste** on the home page.
+2. Paste the JSON array from the first walkthrough. The site recognizes valid JSON and suggests **JSON Format/Validate**.
+3. Choose the suggestion to load your text, then select an action in the tool.
 
-Detection happens in your browser. Loading a suggestion or sending output to another tool does not run it automatically.
-
-![Smart paste recognizing a JSON array and suggesting JSON Format/Validate](docs/images/smart-paste.png)
+Detection happens in your browser. Loading a suggestion or sending a result to another tool does not run it.
 
 ### 3. Combine a grocery list
 
@@ -76,112 +73,87 @@ Detection happens in your browser. Loading a suggestion or sending output to ano
    - [ ] Eggs: 6 each
    ```
 
-4. Select **Copy result** or **Download result** to use the checklist elsewhere. **Reset example** restores the sample; **Usage notes & limits** explains the input rules.
+4. Select **Copy** or **Download** to use the checklist elsewhere.
 
 Units are combined as entered, without conversion. Keep `liters` and `ml` separate or convert them first.
 
-![Shopping List Consolidator in light mode combining repeated milk entries into a checklist](docs/images/shopping-list.png)
+![Shopping List Consolidator in light mode combining repeated milk entries](docs/images/shopping-list.png)
 
 ### 4. Save a setup and share a recipe
 
-1. With the grocery list entered, open **My workspace → Presets**.
-2. Name the preset `Weekly groceries`. Presets save settings by default. For this input-only tool, check **Also save input (may contain sensitive data)** to include the list.
-3. Select **Save preset**. Use **Load** to restore it later, **Export** for a backup, or **Delete** to remove it. Review loaded values before running.
-4. To share a tool setup, open **Share recipe** in the workspace and select **Create recipe link**, then **Copy recipe link**. Settings are included by default; check **Include input in the link (review for secrets first)** only when you want to share the data too.
+1. With the grocery list entered, select **presets** next to the tool.
+2. Name the preset `Weekly groceries`. Presets save settings only. This tool has just an input, so check **Also save my input**.
+3. Select **Save preset**. Use **load** to restore it later, **export** for a backup, or **delete** to remove it.
+4. To share a setup, select **share**, then **Copy link**. Check **Include my input** only when you want to share the data too.
 
-Recipes store their contents in the URL fragment and never auto-run. Anyone with the link can read included input. Saved presets remain in the current browser; sharing a link does not sync your workspace.
+Links keep their content in the part after `#`, which browsers do not send to the server, and never run a tool by themselves. Anyone with the link can read what is in it.
 
-![The Presets workspace with a saved Weekly groceries preset and Load, Export, and Delete controls](docs/images/saved-presets.png)
+### 5. Process files and work offline
 
-### 5. Process files and prepare for offline use
-
-- **One file:** drag a UTF-8 text file into a tool's text area, review the input, then run the tool.
-- **A batch:** open **My workspace → Batch files**, choose an operation such as **JSON format** or **CSV to JSON**, then select **Choose files** or drop files into the panel. Each file gets its own result or error. Use **Download result** for one file or **Download all results** for the collection.
-- **Offline:** open **My workspace → Offline & install** while connected and select **Enable offline mode**. Wait for preparation to finish before disconnecting. This downloads app assets and anonymous tool pages.
-- **Install:** use the panel's **Install app** button when available, or your browser's **Install app / Add to Home Screen** menu. On iPhone or iPad, use Safari's **Share → Add to Home Screen**.
-
-The offline panel also offers **Check for updates**, **Update app and reload** when an update is ready, and **Remove offline files**. Removing offline files leaves saved workspace data in place.
-
-## On your phone
-
-Tools stack their input and result panels on narrow screens. The floating dock keeps search, theme switching, and the tool library within reach. Scroll down to see results; **My workspace** opens the same saved-item and file workflows as on desktop.
-
-<img src="docs/images/mobile-workspace.png" alt="Shopping List Consolidator on a narrow screen with vertically stacked input and result panels and a floating navigation dock" width="320" />
+- **One file:** drop a UTF-8 text file on a tool's text area, review it, then run the tool.
+- **Several files:** open [Batch files](https://uutil.space/batch), choose an operation such as **JSON format** or **CSV to JSON**, then add up to 10 files. Each file gets its own result or error.
+- **Offline:** open **offline & install** at the bottom of any page and select **Turn on offline mode**. Wait until it says every tool is ready.
+- **Install:** use **Install app** in the same panel when it appears, or your browser's **Install app / Add to Home Screen** menu.
 
 ## Privacy and limits
 
 Tool inputs and file transformations are processed locally in the browser. Saved items are browser-local, without account sync or encryption. Clearing browser data can remove them, so export important presets and snippets. The production site also loads two page analytics scripts.
 
-- **Presets and scratchpads:** up to 50 of each, 100 KB per saved field, within a 2 MB workspace. **Scratchpads** hold named snippets you can reuse, export, or send to a tool.
+- **Presets and snippets:** up to 50 of each, 100 KB per saved field, within a 2 MB workspace.
 - **History:** off by default. Opting in retains action inputs and settings locally, including any secrets, for 1, 7, or 30 days, up to 50 entries. Turning it off deletes history. **Recent** tracks opened tools without storing their inputs.
 - **Batch files:** up to 10 UTF-8 files, each up to 1 MB. Each file is processed independently.
 - **Sharing:** presets and recipes exclude inputs unless you opt in. Recipe links contain readable data, so review them before sharing.
 - **Offline storage:** preparation excludes user inputs and query-bearing page responses. Browser storage can be evicted. Updates wait for an explicit reload or for old tabs to close.
-- **Tool-specific limits:** schema validation supports drafts 4/6/7 with local references and a three-second worker deadline. Redaction is pattern-based and needs human review. Check each tool's help for its own constraints.
+- **Tool-specific limits:** schema validation supports drafts 4/6/7 with local references. Redaction is pattern-based and needs human review. Each tool page lists its own limits.
 
-Tool URLs also support query prefill with `input`, `input2` through `input6`, or an `inputs` JSON array, plus `action` and `autorun` (alias `run`). **Query input defaults to autorun**; set `autorun=false` to review it first. Query strings can appear in server logs and browser history. Use **Share recipe** for deliberate sharing and keep secrets out of URLs.
+Tool URLs also support query prefill with `input`, `input2` through `input6`, or an `inputs` JSON array, plus `action` and `autorun` (alias `run`). **Query input defaults to autorun**; set `autorun=false` to review it first. Query strings can appear in server logs and browser history. Use **share** for deliberate sharing and keep secrets out of URLs.
+
+## How it is built
+
+The whole site is written in [Blood](https://github.com/anomalyco/blood) with [blood-web](https://github.com/anomalyco/blood-web). There is no JavaScript framework and nothing to install from npm.
+
+- Every page is plain HTML, prerendered at build time with its CSS inside.
+- Each tool is a pure function from its form fields to a result. It runs as WebAssembly in the browser, in small bundles shared by related tools.
+- `web/app.js` is the only hand-written page script. It supplies what WebAssembly cannot know (the clock, time zones, randomness) and handles files, the clipboard and saved items.
+- A small Blood program serves the finished files from memory.
+
+The look follows [blood-lang.org](https://blood-lang.org). The fonts are subsets of OpenMono, and the wordmark is drawn from Anton, both under the [Open Font License](web/fonts/LICENSE.txt).
 
 ## Development
 
-The app uses **TanStack Start + TanStack Router**, **React + TypeScript**, **Tailwind CSS**, and **Bun**, with Nitro serving the production build.
-
-Use Bun and a Node.js version accepted by `package.json`: `^22.22.2`, `^24.15.0`, or `>=26.0.0`.
+You need Linux or macOS, [Blood 0.0.28](https://github.com/anomalyco/blood#get-started), Clang 16 or newer with `wasm-ld`, and the `brotli` command. On Linux, `scripts/install-blood.sh` installs the pinned toolchain.
 
 ```bash
 git clone git@github.com:nearbycoder/uutil.space.git
 cd uutil.space
-bun install --frozen-lockfile
-bun run dev
+scripts/build.sh
+PORT=3000 target/uutil-server
 ```
 
-Open [localhost:3000](http://localhost:3000).
+While you work on one tool, `scripts/wasm.sh json && blood run site.main` rebuilds just its bundle and the pages.
 
-### Production build
+### Checks
 
 ```bash
-bun run build
-bun run start
+blood check
+blood lint
+blood test
 ```
 
-Set `PORT` when you need a specific server port, for example `PORT=3103 bun run start`.
-
-### Quality checks
-
-```bash
-bun run test
-bunx tsc --noEmit
-bun run check
-bun run lint
-bun run format
-bun run build
-```
-
-`check` runs Biome's formatting, lint, and import checks; TypeScript checking is a separate command. The commands above check files without rewriting them.
-
-Production-browser regressions require `agent-browser` on `PATH`. Start a production build with `PORT=3103 bun run start`, then run these in another terminal:
-
-```bash
-TEST_URL=http://localhost:3103 node scripts/verify-workspace.mjs
-TEST_URL=http://localhost:3103 node scripts/verify-layout.mjs
-TEST_URL=http://localhost:3103 node scripts/verify-mobile-navigation.mjs
-TEST_URL=http://localhost:3103 node scripts/verify-offline.mjs
-TEST_URL=http://localhost:3103 node --import tsx scripts/verify-all-local-tools.mjs
-TEST_URL=http://localhost:3103 node scripts/verify-productivity.mjs
-```
-
-Keep `bun.lock` and `package-lock.json` synchronized when updating dependencies. The offline Vite plugin emits the service worker before Nitro indexes public assets; generating it after the build would leave `/sw.js` unserved.
+`blood test` replays results recorded from the earlier TypeScript version of every tool (`tests/golden/`).
 
 ### Project structure
 
 | Path | Purpose |
 | --- | --- |
-| `src/routes/` | Routed tool pages and the main tool registry |
-| `src/components/` | Tool UI, workspace panels, and shared controls |
-| `src/lib/` | Converters, modular tools, saved workspace logic, and offline support |
-| `public/` | App icons, fonts, manifest, and other static assets |
-| `scripts/` | Browser regressions and offline build support |
-| `docs/` | Release notes, verification records, and README screenshots |
+| `catalog/tools.json` | Name, category, description, notes and example of every tool |
+| `tools/` | The tools, one package per topic |
+| `kit/` | What tools share: the form model, JSON, numbers, dates and time zones |
+| `ui/` | Runs a tool for a submitted form and draws the result |
+| `shell/` | Search, smart paste, presets, history, snippets and sharing |
+| `site/` | Builds every page into `dist/` |
+| `server/` | Serves `dist/` |
+| `web/` | Page template, CSS, page script, service worker, fonts and icons |
+| `gen/`, `registry/`, `wasm/` | The generator and its output. Run `blood run gen.main` after adding a tool |
 
-See the [first](docs/local-tools-release.md), [second](docs/local-tools-second-release.md), [third](docs/local-tools-third-release.md), and [fourth](docs/local-tools-fourth-release.md) local-tool releases, plus the [everyday productivity release](docs/productivity-release.md), for detailed coverage and limits.
-
-Screenshots were captured from [uutil.space](https://uutil.space) on October 3, 2026, using sample data at 1280 × 800 and 390 × 1100 viewports. To refresh them, follow the walkthroughs above, let dialogs finish animating, and replace the matching files in `docs/images/`.
+To add a tool, follow [docs/porting.md](docs/porting.md).

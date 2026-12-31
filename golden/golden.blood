@@ -58,12 +58,12 @@ pub fn replay(
     run: fn(kit.Input) -> Result<kit.Out, kit.Fail>,
 ) -> Vec<str> needs { std.sys.Fs } {
     let bad: Vec<str> = []
-    let files = std.sys.Fs.list(dir) catch { _ => { bad.push("cannot list $dir"); return bad } }
+    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { bad.push("cannot list $dir"); return bad } }
     let total: u64 = 0
     for file in files {
         if !file.name.ends_with(".json") { continue }
-        let text = std.sys.Fs.read_text("$dir/${file.name}") catch { _ => { bad.push("cannot read ${file.name}"); continue } }
-        let doc = kit.parse_json(text) catch { _ => { bad.push("${file.name} is not JSON"); continue } }
+        let text = std.sys.Fs.read_text("$dir/${file.name}") catch { std.sys.IoError { .. } | std.Malformed { .. } => { bad.push("cannot read ${file.name}"); continue } }
+        let doc = kit.parse_json(text) catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => { bad.push("${file.name} is not JSON"); continue } }
         let id = string(doc, "id") ?? ""
         let .Some(spec) = spec_of(id) else { bad.push("${file.name}: unknown tool $id"); continue }
         let .Some(cases) = field(doc, "cases") else { continue }

@@ -263,9 +263,9 @@ priv fn act(i: kit.Input, verb: str, id: str, view: str, mut s: Store, mut p: Pa
         if verb == "export" { tell(mut p, "save", "uutil-preset.json", kit.print(runs[n].json())) }
         else { tell(mut p, "fill", runs[n].tool.clone(), kit.json_text(.Arr(runs[n].fields.clone()), "")) }
         if saved { s.history = move runs } else { s.presets = move runs }
-    } else if verb == "open" { tell(mut p, "text", id.clone(), i.get("x")) }
-    else if verb == "send" { tell(mut p, "text", id.clone(), i.get("extra")) }
-    else if verb == "use" { tell(mut p, "text", tool.clone(), i.get("text")) }
+    } else if verb == "open" { tell(mut p, "text", id, i.get("x")) }
+    else if verb == "send" { tell(mut p, "text", id, i.get("extra")) }
+    else if verb == "use" { tell(mut p, "text", tool, i.get("text")) }
     else if verb == "file" { tell(mut p, "save", "scratchpad.txt", i.get("text")) }
 }
 
@@ -306,7 +306,7 @@ pub fn respond(i: kit.Input, action: str) -> Page {
         act(i, verb, id, view, mut s, mut p)?
         if verb == "link" {
             url = recipe(i.get("origin"), i.get("tool"), snapshot(i)?)?
-            tell(mut p, "copy", url.clone())
+            tell(mut p, "copy", url)
         }
         if view == "pads" { draw_pads(i, verb, id, mut s, mut p)? }
         ""
