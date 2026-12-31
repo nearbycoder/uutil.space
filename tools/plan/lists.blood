@@ -123,7 +123,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
         let line: view str = r[0]
         let at: u64 = 0
         if line.byte(0) == '-' || line.byte(0) == '*' {
-            let after = plan.skip(line, 1)
+            let after = kit.skip(line, 1)
             if after > 1 { at = after }
         }
         let ticked = false
@@ -134,7 +134,7 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
                 at += 3
             }
         }
-        let text = plan.trim(line[at..line.len()])
+        let text = kit.trim(line[at..line.len()])
         if text.is_empty() { j.bad("Checklist items must contain text.") }
         let key = kit.lower_key(text)
         let k = plan.find(keys, key)

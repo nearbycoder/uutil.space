@@ -1,0 +1,569 @@
+/// Cron expressions with the rules of the cron-parser package (5.10), including its `L`, `#` and
+/// `H` extensions and its handling of clock changes.
+namespace time.cron
+
+/// Each set has one bit per allowed value.
+pub struct Cron {
+    priv second: u64 = 0
+    priv minute: u64 = 0
+    priv hour: u64 = 0
+    priv day: u64 = 0
+    priv month: u64 = 0
+    priv weekday: u64 = 0
+    /// `*` or `?`
+    priv any_day: bool = false
+    priv any_weekday: bool = false
+    priv last_day: bool = false
+    /// Weekdays whose last occurrence in the month counts.
+    priv last_weekday: u64 = 0
+    priv nth: i64 = 0
+}
+
+/// One field while it is read. `lasts` holds the numbers written before an `L` (-1 for none).
+/// `top` is the last day of the only month: a later day is dropped, so it may be named twice.
+priv struct Field { text: str, lo: i64, hi: i64, top: i64, week: bool, set: u64 = 0, twice: bool = false, lasts: Vec<i64> = [] }
+
+priv fn wrong(text: str) -> kit.Fail {
+    let msg = "Invalid cron field: "
+    kit.put(mut msg, text)
+    .Msg(move msg)
+}
+
+/// Replaces `jan` or `mon` style names by their number.
+priv fn aliases(text: str) -> str fails { kit.Fail } {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at
+        while end < text.len() && end < at + 3 && std.text.is_ascii_alpha(text.byte(end)) { end += 1 }
+        if end < at + 3 {
+            end = at + 1
+            kit.put(mut out, text[at..end])
+        } else {
+            let n: i64 = 0
+            while n < 19 && !same(time.name3(NAMES, n), text[at..end]) { n += 1 }
+            if n == 19 { fail wrong(text) }
+            kit.put(mut out, kit.pad(if n < 7 { n } else { n - 6 }, 1))
+        }
+        at = end
+    }
+    out
+}
+
+priv const NAMES: str = "sunmontuewedthufrisatjanfebmaraprmayjunjulaugsepoctnovdec"
+
+priv fn same(name: str, word: str) -> bool {
+    for i in 0..std.num.min(name.len(), word.len()) { if name.byte(i) != std.text.ascii_lower(word.byte(i)) { return false } }
+    name.len() == word.len()
+}
+
+/// Replaces `*` and `?` by the whole range and `H` by a value picked with `random`.
+priv fn expand(f: Field, text: str, random: u64) -> str fails { kit.Fail } {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        at += 1
+        if b == '*' || b == '?' {
+            kit.put(mut out, kit.pad(f.lo, 1))
+            kit.put(mut out, "-")
+            kit.put(mut out, kit.pad(f.hi, 1))
+            continue
+        }
+        if b != 'H' {
+            kit.put(mut out, text[at - 1..at])
+            continue
+        }
+        let (lo, hi) = (f.lo, f.hi)
+        if at < text.len() && text.byte(at) == '(' {
+            let dash = time.digits(text, at + 1)
+            let end = if dash < text.len() { time.digits(text, dash + 1) } else { dash }
+            if dash > at + 1 && end > dash + 1 && end < text.len() && text.byte(dash) == '-' && text.byte(end) == ')' {
+                let (a, z) = (time.whole(text, at + 1, dash), time.whole(text, dash + 1, end))
+                lo = std.num.max(lo, a)
+                hi = std.num.min(hi, z)
+                if a > z || lo > hi { fail wrong(text) }
+                at = end + 1
+            }
+        }
+        let size = hi - lo + 1
+        let pick = lo + ((random * size.to_u64()) >> 32).to_i64()
+        if at < text.len() && text.byte(at) == '/' && time.digit_at(text, at + 1) {
+            let end = time.digits(text, at + 1)
+            let step = std.num.min(time.whole(text, at + 1, end), 1_000_000_000)
+            at = end
+            if step == 0 { fail wrong(text) }
+            let n = lo / step * step + ((random * step.to_u64()) >> 32).to_i64()
+            let any = false
+            while n <= hi {
+                if n >= lo {
+                    if any { kit.put(mut out, ",") }
+                    kit.put(mut out, kit.pad(n, 1))
+                    any = true
+                }
+                n += step
+            }
+            if any { continue }
+        }
+        kit.put(mut out, kit.pad(pick, 1))
+    }
+    out
+}
+
+/// Adds one value; the same value twice is an error.
+priv fn Field.add(mut f: Field, n: i64) fails { kit.Fail } {
+    let bit: u64 = if n >= f.lo && n <= f.hi { 1 << n.to_u64() } else { 0 }
+    if bit == 0 || (f.set & bit != 0 && n <= f.top) { fail wrong(f.text) }
+    f.twice = f.twice || f.set & bit != 0
+    f.set = f.set | bit
+}
+
+/// The number at the start of `s[from..to]`, or -1.
+priv fn lead(s: str, from: u64, to: u64) -> i64 {
+    let end = std.num.min(time.digits(s, from), to)
+    if end <= from { -1 } else { time.whole(s, from, end) }
+}
+
+priv fn field(text: str, names: bool, lo: i64, hi: i64, top: i64, lasts: bool, random: u64) -> Field fails { kit.Fail } {
+    for i in 0..text.len() { if text.byte(i) >= 0x80 { fail wrong(text) } }
+    let f = Field { text: text.clone(), lo, hi, top, week: hi == 7 }
+    let s = expand(f, if names { aliases(text)? } else { text.clone() }, random)?
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_digit(b) && b != ',' && b != '-' && b != '/' && !(b == 'L' && lasts) { fail wrong(text) }
+    }
+    let at: u64 = 0
+    while at <= s.len() {
+        let end = kit.until(s, at, ',')
+        let slash = std.num.min(kit.until(s, at, '/'), end)
+        let dash = std.num.min(kit.until(s, at, '-'), slash)
+        let first = lead(s, at, end)
+        if slash == end && dash == end {
+            // A single value.
+            let digits = std.num.min(time.digits(s, at), end)
+            if digits == end { f.add(if f.week && first == 7 { 0 } else { first })? }
+            else {
+                for l in f.lasts { if l == first { fail wrong(text) } }
+                if digits + 1 != end || digits > at + 2 || (f.week && first < 0) { fail wrong(text) }
+                f.lasts.push(first)
+            }
+        } else {
+            let last = if dash == slash { hi } else { lead(s, dash + 1, slash) }
+            let step = if slash == end { 1 } else { std.num.min(lead(s, slash + 1, end), 1000) }
+            if first < lo || last > hi || first > last || step < 1 { fail wrong(text) }
+            if slash < end && kit.until(s, slash + 1, '/') < end { fail wrong(text) }
+            // Sunday is both 0 and 7.
+            if f.week && last % 7 == 0 && (last - first) % step == 0 && first > 0 { f.add(0)? }
+            let n = first
+            while n <= last {
+                f.add(n)?
+                n += step
+            }
+        }
+        at = end + 1
+    }
+    f
+}
+
+priv fn days_in(month: i64) -> i64 {
+    if month == 2 { 29 } else if month == 4 || month == 6 || month == 9 || month == 11 { 30 } else { 31 }
+}
+
+priv fn last_of(year: i64, month: i64) -> i64 {
+    if month == 2 && (year % 4 != 0 || (year % 100 == 0 && year % 400 != 0)) { 28 } else { days_in(month) }
+}
+
+/// Reads an expression of one to six fields. `seed` chooses the values of `H`.
+pub fn parse(source: str, seed: [u8]) -> Cron fails { kit.Fail } {
+    let text = match source {
+        "" => "0 * * * * *",
+        "@yearly" | "@annually" => "0 0 0 1 1 *",
+        "@monthly" => "0 0 0 1 * *",
+        "@weekly" => "0 0 0 * * 0",
+        "@daily" => "0 0 0 * * *",
+        "@hourly" => "0 0 * * * *",
+        "@minutely" => "0 * * * * *",
+        "@secondly" => "* * * * * *",
+        "@weekdays" => "0 0 0 * * 1-5",
+        "@weekends" => "0 0 0 * * 0,6",
+        _ => kit.trim(source),
+    }
+    let cells: Vec<str> = []
+    let at: u64 = 0
+    while at <= text.len() {
+        let end = at
+        while end < text.len() && kit.space_at(text, end) == 0 { end += 1 }
+        cells.push(text[at..text.floor_char_boundary(end)].clone())
+        at = if end < text.len() { kit.skip(text, end) } else { end + 1 }
+    }
+    if cells.len() > 6 { fail time.stop("Use at most six cron fields: second, minute, hour, day, month, weekday.") }
+    while cells.len() < 6 {
+        cells.push("")
+        for n in 1..6 { let k = 6 - n; if k < cells.len() { cells[k] = cells[k - 1].clone() } }
+        cells[0] = if cells.len() == 6 { "0" } else { "*" }
+    }
+    let random: Vec<u64> = []
+    for n in 0..6 {
+        let r: u64 = 0
+        for k in 0..4 { r = r * 256 + (if n * 4 + k < seed.len() { seed[n * 4 + k].to_u64() } else { 0 }) }
+        random.push(r)
+    }
+    let week = kit.until(cells[5], 0, '#')
+    let nth: i64 = 0
+    if week < cells[5].len() {
+        nth = lead(cells[5], week + 1, cells[5].len())
+        let odd = time.digits(cells[5], week + 1) < cells[5].len()
+        for b in [44u8, 45, 47] { odd = odd || kit.until(cells[5], 0, b) < cells[5].len() }
+        if odd || nth < 1 || nth > 5 { fail wrong(cells[5]) }
+    }
+    let month = field(cells[4], true, 1, 12, 12, false, random[3])?
+    let one = month.set & (month.set - 1) == 0
+    let top = if one { days_in(above(month.set, 0)) } else { 31 }
+    let day = field(cells[3], false, 1, 31, top, true, random[4])?
+    let weekday = field(cells[5][0..week].clone(), true, 0, 7, 7, true, random[5])?
+    let c = Cron {
+        second: field(cells[0], false, 0, 59, 59, false, random[0])?.set,
+        minute: field(cells[1], false, 0, 59, 59, false, random[1])?.set,
+        hour: field(cells[2], false, 0, 23, 23, false, random[2])?.set,
+        day: day.set,
+        month: month.set,
+        weekday: weekday.set,
+        any_day: cells[3] == "*" || cells[3] == "?",
+        any_weekday: cells[5] == "*" || cells[5] == "?",
+        last_day: kit.until(cells[3], 0, 'L') < cells[3].len(),
+        nth,
+    }
+    if kit.until(cells[5], 0, 'L') < cells[5].len() {
+        for n in 0..8 { let n = n.to_i64(); if has(weekday.set, n) { c.last_weekday = c.last_weekday | (1 << (n % 7).to_u64()) } }
+        for l in weekday.lasts { c.last_weekday = c.last_weekday | (1 << ((if l > 9 { l / 10 } else { l }) % 7).to_u64()) }
+    }
+    if one {
+        // One month: days it does not have are dropped, unless none would be left.
+        let kept = day.set & ((2 << top.to_u64()) - 1)
+        if kept != 0 || !day.lasts.is_empty() { c.day = kept }
+        else if day.twice || (!c.last_day && c.any_weekday) { fail time.stop("That month never has the chosen day.") }
+    }
+    c
+}
+
+/// The smallest value in `set` above `after`, or -1.
+@inline(never)
+priv fn above(set: u64, after: i64) -> i64 {
+    let n = after + 1
+    while n < 64 { if has(set, n) { return n }; n += 1 }
+    -1
+}
+
+@inline(never)
+priv fn has(set: u64, n: i64) -> bool { n >= 0 && n < 64 && (set >> n.to_u64()) & 1 == 1 }
+
+priv const DAY: i64 = 86_400_000
+priv const HOUR: i64 = 3_600_000
+priv const MINUTE: i64 = 60_000
+
+/// A local time that moves forward. `east` is the offset from UTC in milliseconds, and `limit` the
+/// end of the known offsets: going past it sets `lost`.
+priv struct Walk {
+    zone: kit.Zone
+    limit: i64
+    lost: bool = false
+    ts: i64 = 0
+    east: i64 = 0
+    c: kit.Clock
+    /// First skipped hour, the hour after the gap, and the hour that repeats.
+    gap: i64 = -1
+    landing: i64 = -1
+    again: i64 = -1
+    all_hours: bool
+    changes_day: i64 = -1
+    changes: bool = false
+}
+
+priv fn Walk.offset(mut w: Walk, ms: i64) -> i64 {
+    if ms >= w.limit { w.lost = true }
+    time.offset(w.zone, ms) * 1000
+}
+
+@inline(never)
+priv fn Walk.go(mut w: Walk, ts: i64) {
+    w.ts = ts
+    w.east = w.offset(ts)
+    w.c = kit.clock(ts + w.east)
+}
+
+/// Moves to a wall-clock time. Skipped times keep the earlier offset.
+@inline(never)
+priv fn Walk.set(mut w: Walk, wall: i64) {
+    let ts = wall - w.east
+    let two = w.offset(ts)
+    if two != w.east {
+        ts = wall - two
+        let three = w.offset(ts)
+        if three != two { ts = wall - std.num.min(two, three) }
+    }
+    w.go(ts)
+}
+
+/// Moves to the start of the current `unit` of wall-clock time.
+priv fn Walk.floor(mut w: Walk, unit: i64) {
+    let wall = w.ts + w.east
+    let rest = wall % unit
+    if rest < 0 { rest += unit }
+    w.set(wall - rest)
+}
+
+priv fn Walk.next_day(mut w: Walk) {
+    w.set(w.ts + w.east + DAY)
+    w.floor(DAY)
+}
+
+priv fn Walk.next_month(mut w: Walk) {
+    let year = w.c.year + w.c.month / 12
+    let month = w.c.month % 12 + 1
+    // The same day of the next month first: near a clock change it decides which offset is used.
+    let first = kit.days_from(year, month, 1)
+    let day = std.num.min(w.c.day, last_of(year, month))
+    w.set((first + day - 1) * DAY + (w.ts + w.east) % DAY)
+    w.set(first * DAY)
+}
+
+/// Moves on by a second, minute or hour and notes hours that were skipped or repeat.
+@inline(never)
+priv fn Walk.step(mut w: Walk, unit: i64) {
+    let hour = w.c.hour
+    let east = w.east
+    w.go(w.ts + unit)
+    if unit > 1000 { w.floor(unit) }
+    if w.all_hours { return }
+    let ahead = (w.c.hour - hour + 24) % 24
+    if w.east > east && ahead >= 2 {
+        w.gap = (hour + 1) % 24
+        w.landing = w.c.hour
+    } else if ahead == 0 && w.c.minute == 0 && w.c.second == 0 { w.again = w.c.hour }
+}
+
+/// Whether the offset changes during the current day.
+priv fn Walk.changing(mut w: Walk) -> bool {
+    let day = (w.ts + w.east) / DAY
+    if w.changes_day != day {
+        let now = w.ts
+        w.floor(DAY)
+        let first = w.east
+        w.next_day()
+        w.changes = w.offset(w.ts - 1) != first
+        w.changes_day = day
+        w.go(now)
+    }
+    w.changes
+}
+
+priv fn Cron.day_fits(k: Cron, c: kit.Clock) -> bool {
+    let top = last_of(c.year, c.month)
+    let by_day = has(k.day, c.day) || (k.last_day && c.day == top)
+    let by_week = (has(k.weekday, c.weekday) && (k.nth == 0 || (c.day + 6) / 7 == k.nth)) || (c.day > top - 7 && has(k.last_weekday, c.weekday))
+    if k.any_weekday { by_day } else { by_week || (by_day && !k.any_day) }
+}
+
+priv fn Walk.low(mut w: Walk, k: Cron, minutes: bool) {
+    let c = w.c
+    let minute = if minutes { above(k.minute, -1) } else { c.minute }
+    if minutes { w.set(w.ts + w.east + (minute - c.minute) * MINUTE) }
+    w.set(w.ts + w.east + (above(k.second, -1) - w.c.second) * 1000)
+}
+
+priv fn Walk.hour_fits(mut w: Walk, k: Cron) -> bool {
+    let hour = w.c.hour
+    if w.gap >= 0 && w.landing == hour {
+        let n = w.gap
+        while n != hour {
+            if has(k.hour, n) { return true }
+            n = (n + 1) % 24
+        }
+    }
+    if w.again == hour {
+        w.again = -1
+        w.step(HOUR)
+        return false
+    }
+    if has(k.hour, hour) { return true }
+    w.gap = -1
+    w.landing = -1
+    let next = above(k.hour, hour)
+    if next < 0 { w.next_day(); return false }
+    if w.changing() {
+        for _i in 0..next - hour {
+            w.step(HOUR)
+            if w.c.hour >= next { break }
+        }
+    } else { w.set(w.ts + w.east + (next - hour) * HOUR) }
+    w.low(k, true)
+    false
+}
+
+/// Moves to the next run; false when none is near.
+priv fn Walk.run(mut w: Walk, k: Cron) -> bool {
+    let start = w.ts
+    if w.c.ms > 0 {
+        w.set(w.ts + w.east - w.c.ms)
+        w.step(1000)
+    }
+    for _i in 0..9999 {
+        if w.lost { return false }
+        if !k.day_fits(w.c) { w.next_day(); continue }
+        if !has(k.month, w.c.month) { w.next_month(); continue }
+        if !w.hour_fits(k) { continue }
+        if !has(k.minute, w.c.minute) {
+            let next = above(k.minute, w.c.minute)
+            if next < 0 { w.step(HOUR); w.low(k, true) } else {
+                w.set(w.ts + w.east + (next - w.c.minute) * MINUTE)
+                w.low(k, false)
+            }
+            continue
+        }
+        if !has(k.second, w.c.second) {
+            let next = above(k.second, w.c.second)
+            if next < 0 { w.step(MINUTE); w.low(k, false) } else { w.set(w.ts + w.east + (next - w.c.second) * 1000) }
+            continue
+        }
+        if w.ts == start { w.step(1000); continue }
+        return !w.lost
+    }
+    false
+}
+
+/// The next `count` runs after now, and the zone they were found in.
+pub fn runs(k: Cron, env: kit.Env, zone: str, count: u64) -> (Vec<i64>, kit.Zone) fails { kit.Fail } {
+    let now = std.num.clamp(env.now_ms, 0, 100_000_000_000_000)
+    let year = kit.clock(now).year
+    for ahead in [1i64, 40, 300] {
+        let z = env.zone(zone, year, year + ahead)?
+        let limit = if z.spans.len() == 1 && z.spans[0].0 < -time.dates.MAX { time.dates.MAX * 2 } else { kit.days_from(year + ahead + 1, 1, 1) * DAY }
+        let w = Walk { zone: move z, limit, c: kit.clock(0), all_hours: k.hour == 0xFF_FFFF }
+        w.go(now)
+        let out: Vec<i64> = []
+        while out.len() < count && w.run(k) { out.push(w.ts) }
+        if out.len() == count { return (out, w.zone) }
+        if !w.lost { break }
+    }
+    fail time.stop("Invalid expression, loop limit exceeded")
+}
+
+namespace time.cron_parser
+
+pub fn spec() -> kit.Spec {
+    time.form("a~input~0 9 * * 1-5~*/15 * * * *~~Cron Expression", "Parse", "cron.json")
+}
+
+/// The zone's long name, from an answer such as `12/31/2026, Central Standard Time`.
+priv fn long_name(answer: str) -> str {
+    let from: u64 = 0
+    for i in 0..answer.len() {
+        if i + 3 <= answer.len() && answer.byte(i) == 'G' && answer.byte(i + 1) == 'M' && answer.byte(i + 2) == 'T' { from = i; break }
+        if std.text.is_ascii_digit(answer.byte(i)) || answer.byte(i) == ',' { from = i + 1 }
+    }
+    kit.trim(answer[answer.floor_char_boundary(from)..answer.len()])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let source = i.get("input")
+    let (found, z) = time.cron.runs(time.cron.parse(source, i.env.seed)?, i.env, "local", 8)?
+    let names: Vec<(i64, str)> = []
+    let j = time.json()
+    j.open("", "{")
+    j.text("expression", source)
+    j.open("nextRuns", "[")
+    for ms in found {
+        let east = time.offset(z, ms)
+        let k: u64 = 0
+        while k < names.len() && names[k].0 != east { k += 1 }
+        if k == names.len() { names.push((east, long_name(i.env.ask("date:$ms:{\"timeZoneName\":\"long\",\"numberingSystem\":\"latn\"}")?))) }
+        let c = kit.clock(ms + east * 1000)
+        let s = time.name3(time.DAYS, c.weekday)
+        kit.put(mut s, " ")
+        kit.put(mut s, time.name3(time.MONTHS, c.month - 1))
+        kit.put(mut s, " ")
+        kit.put(mut s, kit.pad(c.day, 2))
+        kit.put(mut s, " ")
+        kit.put(mut s, kit.pad(c.year, 4))
+        kit.put(mut s, " ")
+        kit.put(mut s, time.hms(c))
+        kit.put(mut s, if east < 0 { " GMT-" } else { " GMT+" })
+        kit.put(mut s, kit.pad(east.abs() / 3600, 2))
+        kit.put(mut s, kit.pad(east.abs() / 60 % 60, 2))
+        kit.put(mut s, " (")
+        kit.put(mut s, names[k].1)
+        kit.put(mut s, ")")
+        j.text("", s)
+    }
+    j.close("]")
+    j.close("}")
+    j.done()?
+}
+
+namespace time.cron_builder
+
+pub fn spec() -> kit.Spec {
+    let s = time.form("s:~schedule~Schedule frequency~minutes=Minutes;hourly=Hourly;daily=Daily;weekly=Weekly;monthly=Monthly^n:~interval~Minute interval~15~For the Minutes frequency: a run every N minutes.^n:~minute~Schedule minute~0^n:~hour~Schedule hour~9^n:~day~Schedule day~1~Weekly: 0 = Sunday to 6 = Saturday. Monthly: day of the month.^s:~zone~Preview timezone~UTC;local=Local timezone~Five-field cron. Configure your scheduler's timezone separately. Minute intervals restart each hour; dates 29–31 skip months without that date.", "", "cron.txt")
+    s.fields[0].value = "daily"
+    s.actions = []
+    s.live = true
+    s
+}
+
+priv fn number(mut ok: bool, text: str) -> i64 {
+    if kit.trim(text).is_empty() { return 0 }
+    let x = kit.to_num(text) ?? 0.5
+    if !kit.is_whole(x) { ok = false }
+    std.num.clamp(x, -1000.0, 1000.0).to_i64()
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let ok = true
+    let minute = number(mut ok, i.get("minute"))
+    let hour = number(mut ok, i.get("hour"))
+    let day = number(mut ok, i.get("day"))
+    let interval = number(mut ok, i.get("interval"))
+    let schedule = i.get("schedule")
+    if !ok { fail time.stop("Schedule values must be integers.") }
+    if minute < 0 || minute > 59 || hour < 0 || hour > 23 { fail time.stop("Choose a valid hour and minute.") }
+    let every = schedule == "minutes"
+    let weekly = schedule == "weekly"
+    let monthly = schedule == "monthly"
+    if every && (interval < 1 || interval > 59) { fail time.stop("Minute interval must be 1–59.") }
+    if weekly && (day < 0 || day > 6) { fail time.stop("Choose a weekday from 0 to 6.") }
+    if monthly && (day < 1 || day > 31) { fail time.stop("Choose a date from 1 to 31.") }
+    let cron = if every { "*/" } else { "" }
+    kit.put(mut cron, kit.pad(if every { interval } else { minute }, 1))
+    kit.put(mut cron, " ")
+    kit.put(mut cron, if every || schedule == "hourly" { "*" } else { kit.pad(hour, 1) })
+    kit.put(mut cron, " ")
+    kit.put(mut cron, if monthly { kit.pad(day, 1) } else { "*" })
+    kit.put(mut cron, " * ")
+    kit.put(mut cron, if weekly { kit.pad(day, 1) } else { "*" })
+    let zone = i.get("zone")
+    let (found, z) = time.cron.runs(time.cron.parse(cron, i.env.seed)?, i.env, zone, 5)?
+    let out = cron.clone()
+    kit.put(mut out, "\n\nNext 5 runs (")
+    kit.put(mut out, z.name)
+    kit.put(mut out, "):")
+    for ms in found {
+        let (east, name) = z.at(ms)
+        let c = kit.clock(ms + east * 1000)
+        kit.put(mut out, "\n")
+        kit.put(mut out, kit.pad(c.month, 1))
+        kit.put(mut out, "/")
+        kit.put(mut out, kit.pad(c.day, 1))
+        kit.put(mut out, "/")
+        kit.put(mut out, kit.pad(c.year, 1))
+        kit.put(mut out, ", ")
+        let half = c.hour / 12
+        c.hour = (c.hour + 11) % 12 + 1
+        let clock = time.hms(c)
+        kit.put(mut out, clock[(if c.hour < 10 { 1 } else { 0 })..clock.len()])
+        kit.put(mut out, if half > 0 { " PM " } else { " AM " })
+        kit.put(mut out, name)
+    }
+    kit.text(move out)
+}

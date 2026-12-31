@@ -1,0 +1,27 @@
+{
+  "id": "cron-builder",
+  "cases": [
+    {"env":{"now_ms":1798729445678},"out":["0 9 * * *\n\nNext 5 runs (UTC):\n1/1/2027, 9:00:00 AM UTC\n1/2/2027, 9:00:00 AM UTC\n1/3/2027, 9:00:00 AM UTC\n1/4/2027, 9:00:00 AM UTC\n1/5/2027, 9:00:00 AM UTC"]},
+    {"values":{"schedule":"minutes"},"env":{"now_ms":1798729445678},"out":["*/15 * * * *\n\nNext 5 runs (UTC):\n12/31/2026, 3:15:00 PM UTC\n12/31/2026, 3:30:00 PM UTC\n12/31/2026, 3:45:00 PM UTC\n12/31/2026, 4:00:00 PM UTC\n12/31/2026, 4:15:00 PM UTC"]},
+    {"values":{"schedule":"minutes","interval":"7"},"env":{"now_ms":1798729445678},"out":["*/7 * * * *\n\nNext 5 runs (UTC):\n12/31/2026, 3:07:00 PM UTC\n12/31/2026, 3:14:00 PM UTC\n12/31/2026, 3:21:00 PM UTC\n12/31/2026, 3:28:00 PM UTC\n12/31/2026, 3:35:00 PM UTC"]},
+    {"values":{"schedule":"minutes","interval":"60"},"env":{"now_ms":1798729445678},"error":"Minute interval must be 1–59."},
+    {"values":{"schedule":"minutes","interval":"0"},"env":{"now_ms":1798729445678},"error":"Minute interval must be 1–59."},
+    {"values":{"schedule":"hourly","minute":"30"},"env":{"now_ms":1798729445678},"out":["30 * * * *\n\nNext 5 runs (UTC):\n12/31/2026, 3:30:00 PM UTC\n12/31/2026, 4:30:00 PM UTC\n12/31/2026, 5:30:00 PM UTC\n12/31/2026, 6:30:00 PM UTC\n12/31/2026, 7:30:00 PM UTC"]},
+    {"values":{"schedule":"weekly","day":"0","hour":"0"},"env":{"now_ms":1798729445678},"out":["0 0 * * 0\n\nNext 5 runs (UTC):\n1/3/2027, 12:00:00 AM UTC\n1/10/2027, 12:00:00 AM UTC\n1/17/2027, 12:00:00 AM UTC\n1/24/2027, 12:00:00 AM UTC\n1/31/2027, 12:00:00 AM UTC"]},
+    {"values":{"schedule":"weekly","day":"7"},"env":{"now_ms":1798729445678},"error":"Choose a weekday from 0 to 6."},
+    {"values":{"schedule":"monthly","day":"31","hour":"23","minute":"59"},"env":{"now_ms":1798729445678},"out":["59 23 31 * *\n\nNext 5 runs (UTC):\n12/31/2026, 11:59:00 PM UTC\n1/31/2027, 11:59:00 PM UTC\n3/31/2027, 11:59:00 PM UTC\n5/31/2027, 11:59:00 PM UTC\n7/31/2027, 11:59:00 PM UTC"]},
+    {"values":{"schedule":"monthly","day":"0"},"env":{"now_ms":1798729445678},"error":"Choose a date from 1 to 31."},
+    {"values":{"schedule":"monthly","day":"32"},"env":{"now_ms":1798729445678},"error":"Choose a date from 1 to 31."},
+    {"values":{"minute":"60"},"env":{"now_ms":1798729445678},"error":"Choose a valid hour and minute."},
+    {"values":{"hour":"24"},"env":{"now_ms":1798729445678},"error":"Choose a valid hour and minute."},
+    {"values":{"hour":"-1"},"env":{"now_ms":1798729445678},"error":"Choose a valid hour and minute."},
+    {"values":{"hour":"9.5"},"env":{"now_ms":1798729445678},"error":"Schedule values must be integers."},
+    {"values":{"hour":"abc"},"env":{"now_ms":1798729445678},"error":"Schedule values must be integers."},
+    {"values":{"hour":"","minute":""},"env":{"now_ms":1798729445678},"out":["0 0 * * *\n\nNext 5 runs (UTC):\n1/1/2027, 12:00:00 AM UTC\n1/2/2027, 12:00:00 AM UTC\n1/3/2027, 12:00:00 AM UTC\n1/4/2027, 12:00:00 AM UTC\n1/5/2027, 12:00:00 AM UTC"]},
+    {"values":{"zone":"local"},"env":{"now_ms":1798729445678,"tz":"America/Chicago","have":{"zone:America/Chicago:2026:2027":"1767225600000 -21600 CST;1772956800000 -18000 CDT;1793516400000 -21600 CST;1805011200000 -18000 CDT;1825570800000 -21600 CST"}},"out":["0 9 * * *\n\nNext 5 runs (America/Chicago):\n1/1/2027, 9:00:00 AM CST\n1/2/2027, 9:00:00 AM CST\n1/3/2027, 9:00:00 AM CST\n1/4/2027, 9:00:00 AM CST\n1/5/2027, 9:00:00 AM CST"]},
+    {"values":{"zone":"local","hour":"2","minute":"30"},"env":{"now_ms":1804896000000,"tz":"America/Chicago","have":{"zone:America/Chicago:2027:2028":"1798761600000 -21600 CST;1805011200000 -18000 CDT;1825570800000 -21600 CST;1836460800000 -18000 CDT;1857020400000 -21600 CST"}},"out":["30 2 * * *\n\nNext 5 runs (America/Chicago):\n3/13/2027, 2:30:00 AM CST\n3/14/2027, 3:30:00 AM CDT\n3/15/2027, 2:30:00 AM CDT\n3/16/2027, 2:30:00 AM CDT\n3/17/2027, 2:30:00 AM CDT"]},
+    {"values":{"zone":"local","hour":"12"},"env":{"now_ms":1798729445678,"tz":"Asia/Calcutta","have":{"zone:Asia/Calcutta:2026:2027":"1767225600000 19800 GMT+5:30"}},"out":["0 12 * * *\n\nNext 5 runs (Asia/Calcutta):\n1/1/2027, 12:00:00 PM GMT+5:30\n1/2/2027, 12:00:00 PM GMT+5:30\n1/3/2027, 12:00:00 PM GMT+5:30\n1/4/2027, 12:00:00 PM GMT+5:30\n1/5/2027, 12:00:00 PM GMT+5:30"]},
+    {"values":{"zone":"local","hour":"1","minute":"30"},"env":{"now_ms":1792800000000,"tz":"Europe/London","have":{"zone:Europe/London:2026:2027":"1767225600000 0 GMT;1774746000000 3600 GMT+1;1792890000000 0 GMT;1806195600000 3600 GMT+1;1824944400000 0 GMT"}},"out":["30 1 * * *\n\nNext 5 runs (Europe/London):\n10/24/2026, 1:30:00 AM GMT+1\n10/25/2026, 1:30:00 AM GMT+1\n10/26/2026, 1:30:00 AM GMT\n10/27/2026, 1:30:00 AM GMT\n10/28/2026, 1:30:00 AM GMT"]},
+    {"values":{"schedule":"monthly","day":"29"},"env":{"now_ms":1801267200000},"out":["0 9 29 * *\n\nNext 5 runs (UTC):\n3/29/2027, 9:00:00 AM UTC\n4/29/2027, 9:00:00 AM UTC\n5/29/2027, 9:00:00 AM UTC\n6/29/2027, 9:00:00 AM UTC\n7/29/2027, 9:00:00 AM UTC"]}
+  ]
+}

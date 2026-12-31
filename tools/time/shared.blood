@@ -1,0 +1,136 @@
+/// Output and zone helpers shared by the date tools.
+namespace time
+
+/// Writes the two-space JSON these tools print, without building a tree first.
+pub struct Json { priv out: str = "", priv depth: u64 = 0, priv first: bool = true }
+
+pub fn json() -> Json { Json {} }
+
+/// Starts the next member: comma, line, indentation and, inside an object, its name.
+@inline(never)
+priv fn Json.next(mut j: Json, key: str) {
+    if j.depth > 0 {
+        kit.put(mut j.out, if j.first { "\n" } else { ",\n" })
+        for _i in 0..j.depth { kit.put(mut j.out, "  ") }
+    }
+    j.first = false
+    if key.is_empty() { return }
+    kit.push_json_str(mut j.out, key)
+    kit.put(mut j.out, ": ")
+}
+
+/// Opens `{` or `[`. Members of a list have an empty key.
+@inline(never)
+pub fn Json.open(mut j: Json, key: str, bracket: str) {
+    j.next(key)
+    kit.put(mut j.out, bracket)
+    j.depth += 1
+    j.first = true
+}
+
+@inline(never)
+pub fn Json.close(mut j: Json, bracket: str) {
+    j.depth -= std.num.min(j.depth, 1)
+    if !j.first {
+        kit.put(mut j.out, "\n")
+        for _i in 0..j.depth { kit.put(mut j.out, "  ") }
+    }
+    j.first = false
+    kit.put(mut j.out, bracket)
+}
+
+/// A number or word, already written as JSON.
+@inline(never)
+pub fn Json.raw(mut j: Json, key: str, value: str) {
+    j.next(key)
+    kit.put(mut j.out, value)
+}
+
+@inline(never)
+pub fn Json.text(mut j: Json, key: str, value: str) {
+    j.next(key)
+    kit.push_json_str(mut j.out, value)
+}
+
+@inline(never)
+pub fn Json.int(mut j: Json, key: str, n: i64) { j.raw(key, "$n") }
+
+pub fn Json.num(mut j: Json, key: str, x: f64) { j.raw(key, kit.num(x)) }
+
+pub fn Json.flag(mut j: Json, key: str, on: bool) { j.raw(key, if on { "true" } else { "false" }) }
+
+/// The text as the tool's result. The generated tools allowed two million characters.
+@inline(never)
+pub fn Json.done(j: Json) -> kit.Out fails { kit.Fail } {
+    if kit.js_len(j.out) > 2_000_000 { fail .Msg("Result exceeds 2 MB. Reduce the input or output size.") }
+    kit.text(j.out.clone())
+}
+
+/// A form with one button.
+pub fn form(fields: str, button: str, filename: str) -> kit.Spec {
+    kit.Spec {
+        fields: kit.form(fields),
+        actions: [kit.Action { label: button.clone() }],
+        filename: filename.clone(),
+        limit: if button == "Run tool" { 200_000 } else { 1_000_000 },
+    }
+}
+
+@inline(never)
+pub fn stop(msg: str) -> kit.Fail { .Msg(msg.clone()) }
+
+@inline(never)
+pub fn digit_at(s: str, i: u64) -> bool { i < s.len() && std.text.is_ascii_digit(s.byte(i)) }
+
+/// First position at or after `from` that holds no digit.
+@inline(never)
+pub fn digits(s: str, from: u64) -> u64 {
+    let i = from
+    while digit_at(s, i) { i += 1 }
+    i
+}
+
+/// The number written by the digits `from..to`. Numbers beyond 10^18 come out as some larger one.
+@inline(never)
+pub fn whole(s: str, from: u64, to: u64) -> i64 {
+    let n: i64 = 0
+    for i in from..to {
+        if n > 100_000_000_000_000_000 { return 1_000_000_000_000_000_009 }
+        n = n * 10 + (s.byte(i) - '0').to_i64()
+    }
+    n
+}
+
+/// Seconds east of UTC at an instant.
+@inline(never)
+pub fn offset(z: kit.Zone, ms: i64) -> i64 {
+    let lo: u64 = 0
+    let hi = z.spans.len()
+    while hi > lo + 1 {
+        let mid = lo + (hi - lo) / 2
+        if z.spans[mid].0 <= ms { lo = mid } else { hi = mid }
+    }
+    if lo < z.spans.len() { z.spans[lo].1 } else { 0 }
+}
+
+/// `Sun` and `Jan` style names. `n` counts from zero.
+@inline(never)
+pub fn name3(names: str, n: i64) -> str {
+    let at = n.to_u64() * 3
+    if n < 0 || at + 3 > names.len() { return "" }
+    names[at..at + 3].clone()
+}
+
+pub const DAYS: str = "SunMonTueWedThuFriSat"
+pub const MONTHS: str = "JanFebMarAprMayJunJulAugSepOctNovDec"
+
+/// `HH:MM:SS`.
+@inline(never)
+pub fn hms(c: kit.Clock) -> str {
+    let out = kit.pad(c.hour, 2)
+    kit.put(mut out, ":")
+    kit.put(mut out, kit.pad(c.minute, 2))
+    kit.put(mut out, ":")
+    kit.put(mut out, kit.pad(c.second, 2))
+    out
+}

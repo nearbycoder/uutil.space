@@ -1,0 +1,472 @@
+/// Meetings across zones, exact durations and working days.
+namespace time.meeting
+
+pub fn spec() -> kit.Spec {
+    time.form("a!~start~Meeting start (ISO timestamp with offset)~2026-09-14T15:00:00Z^a!~zones~IANA timezones (one per line)~UTC\nAmerica/Chicago\nEurope/London\nAsia/Tokyo^n!:~duration~Duration in minutes~60^n!:~workStart~Working day starts (hour, 0–23)~9^n!:~workEnd~Working day ends (hour, 1–24)~17^s:~weekends~Weekend availability~Unavailable;Available", "Run tool", "meeting-plan.json")
+}
+
+@derive(Copy)
+priv struct Rules { from: i64, to: i64, weekends: bool }
+
+priv fn free(z: kit.Zone, ms: i64, r: Rules) -> bool {
+    let c = kit.clock(ms + time.offset(z, ms) * 1000)
+    c.hour >= r.from && c.hour < r.to && (r.weekends || (c.weekday > 0 && c.weekday < 6))
+}
+
+/// The parts of a local time, as `Intl.DateTimeFormat` names them.
+priv fn parts(mut j: time.Json, key: str, z: kit.Zone, ms: i64) {
+    let shift = time.offset(z, ms)
+    let c = kit.clock(ms + shift * 1000)
+    let name = "GMT"
+    let away = shift.abs()
+    kit.put(mut name, if shift < 0 { "-" } else { "+" })
+    kit.put(mut name, kit.pad(away / 3600, 1))
+    if away % 3600 > 0 {
+        kit.put(mut name, ":")
+        kit.put(mut name, kit.pad(away / 60 % 60, 2))
+    }
+    if away % 60 > 0 {
+        kit.put(mut name, ":")
+        kit.put(mut name, kit.pad(away % 60, 2))
+    }
+    j.open(key, "{")
+    j.text("weekday", time.name3(time.DAYS, c.weekday))
+    j.text("month", kit.pad(c.month, 2))
+    j.text("day", kit.pad(c.day, 2))
+    // Years before 1 count backwards.
+    j.text("year", kit.pad(if c.year > 0 { c.year } else { 1 - c.year }, 1))
+    j.text("hour", kit.pad(c.hour, 2))
+    j.text("minute", kit.pad(c.minute, 2))
+    j.text("timeZoneName", name)
+    j.close("}")
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let start = time.dates.instant(i.get("start"))?
+    let minutes = kit.integer(i.get("duration"), 1, 480)?
+    let end = start + minutes * 60_000
+    let from = kit.integer(i.get("workStart"), 0, 23)?
+    let to = kit.integer(i.get("workEnd"), 1, 24)?
+    if to <= from { fail time.stop("Working-day end must be later than its start.") }
+    let rules = Rules { from, to, weekends: i.get("weekends") == "Available" }
+    let input = i.get("zones")
+    let names: Vec<str> = []
+    let at: u64 = 0
+    while at <= input.len() {
+        let stop = kit.until(input, at, '\n')
+        let name = kit.trim(input[at..stop])
+        at = stop + 1
+        let known = name.is_empty()
+        for n in names { if n == name { known = true } }
+        if known { continue }
+        if names.len() == 20 { fail time.stop("Use at most 20 timezones.") }
+        names.push(move name)
+    }
+    let zones: Vec<kit.Zone> = []
+    let fits: Vec<bool> = []
+    let all = true
+    for name in names {
+        let z: Result<kit.Zone, kit.Fail> = if name == "local" { .Err(.Msg("")) } else { try { i.env.zone(name, kit.clock(start).year, kit.clock(end).year)? } }
+        match move z {
+            .Ok(zone) => {
+                let ok = free(zone, end - 1, rules)
+                for m in 0..minutes { ok = ok && free(zone, start + m * 60_000, rules) }
+                all = all && ok
+                fits.push(ok)
+                zones.push(move zone)
+            },
+            .Err(.Need(what)) => fail .Need(move what),
+            .Err(.Msg(_)) => {
+                let msg = "Unknown timezone: "
+                kit.put(mut msg, name)
+                fail .Msg(move msg)
+            },
+        }
+    }
+    let j = time.json()
+    j.open("", "{")
+    j.text("startUtc", kit.iso(start))
+    j.text("endUtc", kit.iso(end))
+    j.int("durationMinutes", minutes)
+    j.flag("allAvailable", all)
+    j.open("meetings", "[")
+    for n in 0..zones.len() {
+        j.open("", "{")
+        j.text("zone", names[n])
+        parts(mut j, "start", zones[n], start)
+        parts(mut j, "end", zones[n], end)
+        j.flag("withinWorkingHours", fits[n])
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.done()?
+}
+
+namespace time.duration
+
+/// The next line feed or carriage return at or after `from`.
+pub fn line_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+    i
+}
+
+pub fn spec() -> kit.Spec {
+    time.form("a!~input~Durations (one per line)~1h 30m\n45m\n-15m^s:~format~Input format~Unit tokens;Clock;Seconds;Milliseconds^s:~operation~Operation~Sum;Subtract subsequent;Average;Minimum;Maximum^s:~rounding~Average rounding~Nearest millisecond;Truncate", "Run tool", "duration-result.json")
+}
+
+/// The largest duration of one line, in milliseconds.
+priv const MOST: i64 = 1_000_000_000_000_000_000
+
+/// Adds the decimal `s[from..to]` times `factor`; more than `MOST` stays more than `MOST`.
+priv fn scaled(mut sum: i64, s: str, from: u64, to: u64, factor: i64) fails { kit.Fail } {
+    let dot = time.digits(s, from)
+    let part: i64 = 0
+    if dot == from || dot > to { fail time.stop(DECIMAL) }
+    if dot < to {
+        let digits = to - dot - 1
+        if s.byte(dot) != '.' || time.digits(s, dot + 1) != to || digits == 0 || digits > 3 { fail time.stop(DECIMAL) }
+        let unit: i64 = if digits == 1 { 10 } else if digits == 2 { 100 } else { 1000 }
+        part = time.whole(s, dot + 1, to) * factor
+        if part % unit != 0 { fail time.stop("Durations must resolve to whole milliseconds.") }
+        part /= unit
+    }
+    let n = time.whole(s, from, dot)
+    sum = if n > MOST / factor { MOST + 1 } else { std.num.min(sum + n * factor + part, MOST + 1) }
+}
+
+priv const DECIMAL: str = "Use non-negative decimals with up to three fractional digits."
+
+/// `1h 30m 5.25s`.
+priv fn tokens(s: str) -> i64 fails { kit.Fail } {
+    let sum: i64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let end = time.digits(s, at)
+        if end > at && end + 1 < s.len() && s.byte(end) == '.' { end = time.digits(s, end + 1) }
+        let unit = kit.skip(s, end)
+        let factor: i64 = 0
+        let next = unit + 1
+        if end > at && unit < s.len() {
+            let b = s.byte(unit)
+            if b == 'm' && next < s.len() && s.byte(next) == 's' { factor = 1; next += 1 }
+            else if b == 's' { factor = 1000 } else if b == 'm' { factor = 60_000 }
+            else if b == 'h' { factor = 3_600_000 } else if b == 'd' { factor = 86_400_000 }
+        }
+        let known = factor > 0
+        if known {
+            let dot = time.digits(s, at)
+            known = dot == end || (end - dot > 1 && end - dot < 5)
+        }
+        if !known { fail time.stop("Use unit tokens such as 1h 30m 5.250s; one sign applies to the entire line.") }
+        scaled(mut sum, s, at, end, factor)?
+        at = kit.skip(s, next)
+    }
+    if s.is_empty() { fail time.stop("A duration is required.") }
+    sum
+}
+
+/// `hours:MM:SS.mmm`.
+priv fn clock(s: str) -> i64 fails { kit.Fail } {
+    let h = time.digits(s, 0)
+    let ok = h > 0 && s.len() >= h + 6 && s.byte(h) == ':' && s.byte(h + 3) == ':'
+        && time.digits(s, h + 1) == h + 3 && time.digits(s, h + 4) >= h + 6 && s.byte(h + 1) < '6' && s.byte(h + 4) < '6'
+    if ok && s.len() > h + 6 {
+        let digits = s.len() - h - 7
+        ok = s.byte(h + 6) == '.' && digits > 0 && digits < 4 && time.digits(s, h + 7) == s.len()
+    }
+    if !ok { fail time.stop("Clock format is hours:MM:SS with optional .mmm.") }
+    let sum: i64 = 0
+    scaled(mut sum, s, 0, h, 3_600_000)?
+    scaled(mut sum, s, h + 1, h + 3, 60_000)?
+    scaled(mut sum, s, h + 4, s.len(), 1000)?
+    sum
+}
+
+priv fn parse(text: str, format: str) -> i64 fails { kit.Fail } {
+    let s = kit.trim(text)
+    if kit.js_len(s) > 100 { fail time.stop("Keep duration lines below 100 characters.") }
+    let minus = s.starts_with("-")
+    let body = if minus || s.starts_with("+") { s[1..s.len()].clone() } else { s.clone() }
+    let sum: i64 = 0
+    if format == "Clock" { sum = clock(body)? }
+    else if format == "Unit tokens" { sum = tokens(body)? }
+    else { scaled(mut sum, body, 0, body.len(), if format == "Seconds" { 1000 } else { 1 })? }
+    if sum > MOST { fail time.stop("A duration exceeds 10^18 milliseconds.") }
+    if minus { -sum } else { sum }
+}
+
+/// A sum of up to a thousand lines, too large for one integer: `secs` and `ms` have the same sign.
+@derive(Copy)
+priv struct Total { secs: i64 = 0, ms: i64 = 0 }
+
+priv fn total(secs: i64, ms: i64) -> Total {
+    let t = Total { secs: secs + ms / 1000, ms: ms % 1000 }
+    if t.secs > 0 && t.ms < 0 { t = Total { secs: t.secs - 1, ms: t.ms + 1000 } }
+    if t.secs < 0 && t.ms > 0 { t = Total { secs: t.secs + 1, ms: t.ms - 1000 } }
+    t
+}
+
+@inline(never)
+priv fn describe(mut j: time.Json, t: Total) {
+    let minus = t.secs < 0 || t.ms < 0
+    let s = t.secs.abs()
+    let ms = kit.pad(t.ms.abs(), 3)
+    let sign = if minus { "-" } else { "" }
+    let all = sign.clone()
+    if s > 0 {
+        kit.put(mut all, kit.pad(s, 1))
+        kit.put(mut all, ms)
+    } else { kit.put(mut all, kit.pad(t.ms.abs(), 1)) }
+    j.text("milliseconds", all)
+    let secs = sign.clone()
+    kit.put(mut secs, kit.pad(s, 1))
+    kit.put(mut secs, ".")
+    kit.put(mut secs, ms)
+    j.text("seconds", secs)
+    let clock = sign.clone()
+    kit.put(mut clock, kit.pad(s / 3600, 1))
+    kit.put(mut clock, ":")
+    kit.put(mut clock, kit.pad(s / 60 % 60, 2))
+    kit.put(mut clock, ":")
+    kit.put(mut clock, kit.pad(s % 60, 2))
+    kit.put(mut clock, ".")
+    kit.put(mut clock, ms)
+    j.text("clock", clock)
+    j.open("parts", "{")
+    j.int("sign", if minus { -1 } else { 1 })
+    j.text("days", kit.pad(s / 86_400, 1))
+    j.int("hours", s / 3600 % 24)
+    j.int("minutes", s / 60 % 60)
+    j.int("seconds", s % 60)
+    j.int("milliseconds", t.ms.abs())
+    j.close("}")
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("input")
+    let format = i.get("format")
+    let operation = i.get("operation")
+    let values: Vec<i64> = []
+    let lines: Vec<i64> = []
+    // Every line is counted before the first is read, so a long list fails before a wrong line.
+    let texts: Vec<str> = []
+    let line: i64 = 0
+    let at: u64 = 0
+    while at <= input.len() {
+        let end = line_end(input, at)
+        line += 1
+        if kit.skip(input[at..end], 0) < end - at {
+            texts.push(input[at..end].clone())
+            lines.push(line)
+        }
+        at = end + (if end + 1 < input.len() && input.byte(end) == '\r' && input.byte(end + 1) == '\n' { 2 } else { 1 })
+        if texts.len() > 1000 { break }
+    }
+    if texts.is_empty() || texts.len() > 1000 { fail time.stop("Provide 1–1,000 duration lines.") }
+    let secs: i64 = 0
+    let ms: i64 = 0
+    let least = MOST
+    let most = -MOST
+    for n in 0..texts.len() {
+        let v = parse(texts[n], format) catch {
+            e => {
+                let msg = "Line "
+                kit.put(mut msg, kit.pad(lines[n], 1))
+                kit.put(mut msg, ": ")
+                if e is .Msg(m) { kit.put(mut msg, m) }
+                fail .Msg(move msg)
+            }
+        }
+        secs += v / 1000
+        ms += v % 1000
+        least = std.num.min(least, v)
+        most = std.num.max(most, v)
+        values.push(v)
+    }
+    let sum = total(secs, ms)
+    let result = sum
+    let rounded = false
+    if operation == "Subtract subsequent" { result = total(values[0] / 1000 * 2 - secs, values[0] % 1000 * 2 - ms) }
+    else if operation == "Minimum" { result = total(least / 1000, least % 1000) }
+    else if operation == "Maximum" { result = total(most / 1000, most % 1000) }
+    else if operation == "Average" {
+        let n = values.len().to_i64()
+        let rest = sum.secs % n * 1000 + sum.ms
+        let v = sum.secs / n * 1000 + rest / n
+        rest %= n
+        rounded = rest != 0
+        if i.get("rounding") == "Nearest millisecond" && rest.abs() * 2 >= n { v += if rest < 0 { -1 } else { 1 } }
+        result = total(v / 1000, v % 1000)
+    }
+    let j = time.json()
+    j.open("", "{")
+    j.int("count", values.len().to_i64())
+    j.text("operation", operation)
+    j.flag("rounded", rounded)
+    describe(mut j, result)
+    j.open("inputs", "[")
+    for n in 0..values.len() {
+        j.open("", "{")
+        j.int("line", lines[n])
+        describe(mut j, total(values[n] / 1000, values[n] % 1000))
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.done()?
+}
+
+namespace time.business
+
+pub fn spec() -> kit.Spec {
+    time.form("l!:~input~Start date~2026-09-04^l:~end~End date (count mode)~2026-09-11^s:~operation~Operation~Count between;Add business days^n!:~amount~Business days to add (negative goes backward)~5^s:~endpoints~Count-mode endpoints~Exclude start, include end;Include both;Exclude both;Include start, exclude end^a!~weekend~Weekend days (JSON array)~[\"Sat\",\"Sun\"]^a~holidays~Excluded dates (one per line)~2026-09-07^s:~details~Result detail~Summary;Include working dates", "Run tool", "business-days.json")
+}
+
+/// Days since 1970 for a date in the years 1 to 9999.
+priv fn date(text: str) -> i64 fails { kit.Fail } {
+    let s = kit.trim(text)
+    let ok = s.len() == 10 && s.byte(4) == '-' && s.byte(7) == '-' && time.digits(s, 0) == 4 && time.digits(s, 5) == 7 && time.digits(s, 8) == 10
+    if ok {
+        let (y, m, d) = (time.whole(s, 0, 4), time.whole(s, 5, 7), time.whole(s, 8, 10))
+        if y > 0 && m >= 1 && m <= 12 {
+            let days = kit.days_from(y, m, d)
+            if kit.date_of(days) == (y, m, d) { return days }
+        }
+    }
+    fail time.stop("Use valid YYYY-MM-DD dates in years 0001–9999.")
+}
+
+priv const FIRST: i64 = -719_162
+priv const LAST: i64 = 2_932_896
+
+/// Bit set of the weekdays named in a JSON list, and the names in order.
+priv fn weekend(text: str) -> (u32, Vec<str>) fails { kit.Fail } {
+    let set: u32 = 0
+    let names: Vec<str> = []
+    let t = kit.trim(text)
+    let ok = t.starts_with("[") && t.ends_with("]")
+    let at = kit.skip(t, 1)
+    let more = ok && at + 1 < t.len()
+    while more {
+        let hit: u32 = 7
+        if at + 5 < t.len() && t.byte(at) == '"' && t.byte(at + 4) == '"' {
+            for d in 0..7 {
+                let k: u64 = 0
+                while k < 3 && time.DAYS.byte(d * 3 + k) == t.byte(at + 1 + k) { k += 1 }
+                if k == 3 { hit = d.to_u32() }
+            }
+        }
+        if hit == 7 || (set >> hit) & 1 == 1 { ok = false; break }
+        set = set | (1 << hit)
+        names.push(time.name3(time.DAYS, hit.to_i64()))
+        at = kit.skip(t, at + 5)
+        if at + 1 == t.len() { break }
+        if t.byte(at) != ',' { ok = false; break }
+        at = kit.skip(t, at + 1)
+    }
+    if !ok || names.len() > 6 { fail time.stop("Choose unique Sun–Sat weekend names, leaving at least one working weekday.") }
+    (set, names)
+}
+
+/// Whether `day` is a working day. `off` is sorted.
+priv fn works(day: i64, closed: u32, off: [i64]) -> bool {
+    let w = (day + 4) % 7
+    if w < 0 { w += 7 }
+    if (closed >> w.to_u32()) & 1 == 1 { return false }
+    let lo: u64 = 0
+    let hi = off.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if off[mid] == day { return false }
+        if off[mid] < day { lo = mid + 1 } else { hi = mid }
+    }
+    true
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let start = date(i.get("input"))?
+    let (closed, names) = weekend(i.get("weekend"))?
+    let input = i.get("holidays")
+    let texts: Vec<str> = []
+    let at: u64 = 0
+    while at <= input.len() {
+        let end = time.duration.line_end(input, at)
+        let text = kit.trim(input[at..end])
+        at = end + 1
+        if !text.is_empty() { texts.push(move text) }
+    }
+    if texts.len() > 1000 { fail time.stop("Use at most 1,000 holiday lines.") }
+    let off: Vec<i64> = []
+    for t in texts {
+        let day = date(t)?
+        let k = off.len()
+        while k > 0 && off[k - 1] > day { k -= 1 }
+        if k > 0 && off[k - 1] == day { continue }
+        off.push(day)
+        for m in 0..off.len() - 1 - k { let n = off.len() - 1 - m; off[n] = off[n - 1] }
+        off[k] = day
+    }
+    let operation = i.get("operation")
+    let dates: Vec<i64> = []
+    let checked: i64 = 0
+    let end = start
+    let count: i64 = 0
+    if operation == "Add business days" {
+        count = kit.integer(i.get("amount"), -10000, 10000)?
+        let step: i64 = if count < 0 { -1 } else { 1 }
+        while dates.len().to_i64() < count.abs() {
+            end += step
+            checked += 1
+            if checked > 100_000 { fail time.stop("Search exceeds 100,000 calendar days.") }
+            if end < FIRST || end > LAST { fail time.stop("Result leaves the supported years 0001–9999.") }
+            if works(end, closed, off) { dates.push(end) }
+        }
+    } else {
+        end = date(i.get("end"))?
+        let step: i64 = if end < start { -1 } else { 1 }
+        let span = (end - start).abs()
+        if span > 36600 { fail time.stop("Keep count ranges within 36,600 calendar days.") }
+        let ends = i.get("endpoints")
+        let both = ends == "Include both"
+        for n in 0..span + 1 {
+            if n == 0 && !both && ends != "Include start, exclude end" { continue }
+            if n == span && !both && ends != "Exclude start, include end" { continue }
+            checked += 1
+            if works(start + n * step, closed, off) { dates.push(start + n * step) }
+        }
+        count = dates.len().to_i64() * step
+    }
+    let j = time.json()
+    j.open("", "{")
+    j.text("start", label(start))
+    j.text("end", label(end))
+    j.text("operation", operation)
+    j.int("businessDays", count)
+    j.int("calendarDayDifference", end - start)
+    j.int("checkedDates", checked)
+    j.int("excludedDates", checked - dates.len().to_i64())
+    j.open("weekend", "[")
+    for n in names { j.text("", n) }
+    j.close("]")
+    j.int("uniqueHolidays", off.len().to_i64())
+    j.flag("startIsWorking", works(start, closed, off))
+    j.flag("endIsWorking", works(end, closed, off))
+    if i.get("details") == "Include working dates" {
+        j.open("workingDates", "[")
+        for d in dates { j.text("", label(d)) }
+        j.close("]")
+    }
+    j.close("}")
+    j.done()?
+}
+
+/// `YYYY-MM-DD`.
+priv fn label(day: i64) -> str {
+    let s = kit.iso(day * 86_400_000)
+    s[0..std.num.min(10, s.len())].clone()
+}

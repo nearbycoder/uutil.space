@@ -16,10 +16,18 @@ pub fn Env.zone(e: Env, name: str, from_year: i64, to_year: i64) -> Zone fails {
     if utc { return Zone { name: move id, spans: [(-9_000_000_000_000_000, 0, "UTC")] } }
     let answer = e.ask("zone:$id:$from_year:$to_year")?
     let spans: Vec<(i64, i64, str)> = []
-    for part in answer.split(";") {
-        let cells = part.split(" ")
-        if cells.len() < 3 { continue }
-        spans.push((std.num.parse_i64(cells[0]) ?? 0, std.num.parse_i64(cells[1]) ?? 0, cells[2].clone()))
+    let from: u64 = 0
+    while from < answer.len() {
+        let end = until(answer, from, ';')
+        let first = until(answer, from, ' ')
+        if first < end {
+            let second = until(answer, first + 1, ' ')
+            if second < end {
+                let start = std.num.parse_i64(answer[from..first]) ?? 0
+                spans.push((start, std.num.parse_i64(answer[first + 1..second]) ?? 0, answer[second + 1..end].clone()))
+            }
+        }
+        from = end + 1
     }
     if spans.is_empty() { fail .Msg("Unknown time zone: $id") }
     Zone { name: move id, spans: move spans }

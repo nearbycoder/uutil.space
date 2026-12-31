@@ -17,41 +17,6 @@ pub fn form(id: str, fields: str) -> kit.Spec {
 
 // ── Reading ────────────────────────────────────────────────────────────────
 
-/// Width of the JavaScript white space character that starts at `i`, or 0.
-priv fn space_at(s: str, i: u64) -> u64 {
-    let b = s.byte(i)
-    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
-    if b < 0xC2 { return 0 }
-    let c: u32 = std.text.decode_char(s, i).c
-    if c == 0xA0 { return 2 }
-    if (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F
-        || c == 0x3000 || c == 0x1680 || c == 0xFEFF { 3 } else { 0 }
-}
-
-/// First byte at or after `from` that is not white space.
-pub fn skip(s: str, from: u64) -> u64 {
-    let i = from
-    while i < s.len() {
-        let w = space_at(s, i)
-        if w == 0 { break }
-        i += w
-    }
-    i
-}
-
-/// `text.trim()`.
-@inline(never)
-pub fn trim(s: str) -> str {
-    let from = skip(s, 0)
-    let end = s.len()
-    while end > from {
-        let at = s.floor_char_boundary(end - 1)
-        if space_at(s, at) == 0 { break }
-        end = at
-    }
-    s[from..end].clone()
-}
-
 /// Remembers the first problem.
 @inline(never)
 pub fn Job.bad(mut j: Job, msg: str) { if j.err.is_empty() { kit.put(mut j.err, msg) } }
@@ -66,14 +31,14 @@ pub fn Job.rows(mut j: Job, input: str, columns: u64) -> Vec<Vec<str>> {
     let at: u64 = 0
     while at <= input.len() {
         let end = kit.until(input, at, '\n')
-        let row = trim(input[at..end])
+        let row = kit.trim(input[at..end])
         at = end + 1
         if row.is_empty() { continue }
         let cells: Vec<str> = []
         let from: u64 = 0
         while from <= row.len() {
             let to = kit.until(row, from, '|')
-            cells.push(trim(row[from..to]))
+            cells.push(kit.trim(row[from..to]))
             from = to + 1
         }
         out.push(move cells)
@@ -108,7 +73,7 @@ priv fn decimal(t: str, places: u64, bare: bool) -> bool {
 /// A nonnegative decimal, or `min` when the text is not one.
 @inline(never)
 pub fn Job.amount(mut j: Job, value: str, label: str, min: f64, max: f64) -> f64 {
-    let t = trim(value)
+    let t = kit.trim(value)
     if !decimal(t, 1_000_000, true) { j.bad("$label: enter a nonnegative decimal number."); return min }
     let n = kit.read_num(t)
     if n < min || n > max { j.bad("$label: enter a number from ${kit.num(min)} to ${kit.num(max)}."); return min }
@@ -120,7 +85,7 @@ pub fn Job.quantity(mut j: Job, value: str) -> f64 { j.amount(value, "Quantity",
 /// A price in whole cents.
 @inline(never)
 pub fn Job.cents(mut j: Job, value: str) -> i64 {
-    if !decimal(trim(value), 2, false) { j.bad("Amounts must be nonnegative with at most two decimal places."); return 0 }
+    if !decimal(kit.trim(value), 2, false) { j.bad("Amounts must be nonnegative with at most two decimal places."); return 0 }
     round(j.amount(value, "Amount", 0.0, 1_000_000.0) * 100.0).to_i64()
 }
 

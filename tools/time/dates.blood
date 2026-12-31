@@ -1,0 +1,388 @@
+/// `new Date(text)` as Chrome reads it: the ISO form first, then the forgiving legacy grammar.
+/// The structure follows V8's date parser so that odd input gives the same date.
+namespace time.dates
+
+priv const NONE: i64 = -1_000_000_000
+
+@derive(Copy, Eq)
+priv enum Kind { End, Number, Symbol, Month, AmPm, Zone, Tee, Word, Space, Other }
+
+/// `n` is the number, the symbol's byte, or the keyword's value; `len` counts characters.
+@derive(Copy)
+priv struct Token { kind: Kind = .End, n: i64 = 0, len: u64 = 0 }
+
+priv struct Scan {
+    src: str
+    at: u64 = 0
+    peek: Token = Token {}
+    // Date parts in input order, and the named month.
+    day: [i64; 3] = [1, 1, 1]
+    days: u64 = 0
+    month: i64 = NONE
+    iso: bool = false
+    // Hour, minute, second, millisecond.
+    time: [i64; 4] = [0, 0, 0, 0]
+    times: u64 = 0
+    half: i64 = NONE
+    // Offset from UTC.
+    sign: i64 = 0
+    hour: i64 = NONE
+    minute: i64 = NONE
+}
+
+/// Keywords as three lower-case bytes (`.` fills short ones), the kind's letter and the value.
+priv const WORDS: str = "am.a0 pm.a12 ut.z0 utcz0 z..z0 gmtz0 cdtz-5 cstz-6 edtz-4 estz-5 mdtz-6 mstz-7 pdtz-7 pstz-8 t..t0 "
+
+priv fn keyword(word: str, len: u64) -> Token {
+    let m: u64 = 0
+    let months = "janfebmaraprmayjunjulaugsepoctnovdec"
+    while m < 12 {
+        if months[m * 3..m * 3 + 3] == word { return Token { kind: .Month, n: m.to_i64() + 1, len } }
+        m += 1
+    }
+    let at: u64 = 0
+    while len <= 3 && at < WORDS.len() {
+        let end = kit.until(WORDS, at, ' ')
+        if WORDS[at..at + 3] == word {
+            let neg = WORDS.byte(at + 4) == '-'
+            let n = time.whole(WORDS, if neg { at + 5 } else { at + 4 }, end)
+            let kind: Kind = match WORDS.byte(at + 3) { 'a' => .AmPm, 'z' => .Zone, _ => .Tee }
+            return Token { kind, n: if neg { -n } else { n }, len }
+        }
+        at = end + 1
+    }
+    Token { kind: .Word, len }
+}
+
+/// Reads the next token into `peek` and returns the one that was there.
+@inline(never)
+priv fn Scan.next(mut s: Scan) -> Token {
+    let old = s.peek
+    s.peek = s.read()
+    old
+}
+
+priv fn Scan.read(mut s: Scan) -> Token {
+    let from = s.at
+    if from >= s.src.len() { return Token {} }
+    let b = s.src.byte(from)
+    if std.text.is_ascii_digit(b) {
+        let end = time.digits(s.src, from)
+        s.at = end
+        let i = from
+        while i < end && s.src.byte(i) == '0' { i += 1 }
+        // Digits after the ninth significant one are ignored.
+        return Token { kind: .Number, n: time.whole(s.src, i, std.num.min(end, i + 9)), len: end - from }
+    }
+    let blank = kit.space_at(s.src, from)
+    if blank > 0 {
+        s.at = from + blank
+        return Token { kind: .Space, len: 1 }
+    }
+    if b >= 'A' {
+        let word = ""
+        let len: u64 = 0
+        while s.at < s.src.len() && s.src.byte(s.at) >= 'A' && kit.space_at(s.src, s.at) == 0 {
+            let w = s.width()
+            if len < 3 { kit.put(mut word, if w == 1 { s.src[s.at..s.at + 1] } else { "?" }) }
+            len += 1
+            s.at += w
+        }
+        for _i in len..3 { kit.put(mut word, ".") }
+        return keyword(std.text.ascii_lower_str(word), len)
+    }
+    s.at = from + 1
+    if b == '(' {
+        // Parenthesized text is a comment; an open one runs to the end.
+        let depth: u64 = 1
+        while s.at < s.src.len() && depth > 0 {
+            if s.src.byte(s.at) == '(' { depth += 1 }
+            if s.src.byte(s.at) == ')' { depth -= 1 }
+            s.at += 1
+        }
+        return Token { kind: .Other, len: 1 }
+    }
+    if b == ':' || b == '-' || b == '+' || b == '.' || b == ')' { return Token { kind: .Symbol, n: b.to_i64(), len: 1 } }
+    Token { kind: .Other, len: 1 }
+}
+
+/// Bytes of the character at the cursor.
+priv fn Scan.width(s: Scan) -> u64 {
+    let b = s.src.byte(s.at)
+    if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+}
+
+priv fn Token.is(t: Token, b: i64) -> bool { t.kind == .Symbol && t.n == b }
+
+priv fn Token.sign(t: Token) -> i64 { if t.is('+') { 1 } else if t.is('-') { -1 } else { 0 } }
+
+@inline(never)
+priv fn Scan.skip(mut s: Scan, b: i64) -> bool {
+    let hit = s.peek.is(b)
+    if hit { s.next() }
+    hit
+}
+
+/// Whether the next token is a number of exactly `len` digits between `lo` and `hi`.
+@inline(never)
+priv fn Scan.fixed(s: Scan, len: u64, lo: i64, hi: i64) -> bool {
+    s.peek.kind == .Number && s.peek.len == len && s.peek.n >= lo && s.peek.n <= hi
+}
+
+@inline(never)
+priv fn Scan.add_day(mut s: Scan, n: i64) -> bool {
+    if s.days >= 3 { return false }
+    s.day[s.days] = n
+    s.days += 1
+    true
+}
+
+@inline(never)
+priv fn Scan.add_time(mut s: Scan, n: i64) -> bool {
+    if s.times >= 4 { return false }
+    s.time[s.times] = n
+    s.times += 1
+    true
+}
+
+/// The first three digits of a fraction, as milliseconds.
+priv fn millis(t: Token) -> i64 {
+    let n = t.n
+    if t.len == 1 { return n * 100 }
+    if t.len == 2 { return n * 10 }
+    let len = std.num.min(t.len, 9)
+    while len > 3 {
+        n /= 10
+        len -= 1
+    }
+    n
+}
+
+/// Reads the ISO form. Answers the token the legacy grammar goes on with (`End` when all is read),
+/// or nothing when the text is wrong either way.
+priv fn Scan.iso_form(mut s: Scan) -> Option<Token> {
+    let sign = s.peek.sign()
+    if sign != 0 {
+        let t = s.next()
+        if s.peek.kind != .Number || s.peek.len != 6 { return .Some(t) }
+        let year = s.next().n
+        if sign < 0 && year == 0 { return .Some(t) }
+        s.add_day(sign * year)
+    } else if s.fixed(4, 0, 9999) {
+        s.add_day(s.next().n)
+    } else { return .Some(s.next()) }
+    if s.skip('-') {
+        if !s.fixed(2, 1, 12) { return .Some(s.next()) }
+        s.add_day(s.next().n)
+        if s.skip('-') {
+            if !s.fixed(2, 1, 31) { return .Some(s.next()) }
+            s.add_day(s.next().n)
+        }
+    }
+    if s.peek.kind != .Tee {
+        if s.peek.kind != .End { return .Some(s.next()) }
+        // A date alone is a UTC date.
+        s.sign = 1
+        s.hour = 0
+    } else {
+        s.next()
+        if !s.fixed(2, 0, 24) { return .None }
+        // 24:00 is the only time after 23:59.
+        let top: i64 = if s.peek.n == 24 { 0 } else { 59 }
+        s.add_time(s.next().n)
+        if !s.skip(':') || !s.fixed(2, 0, top) { return .None }
+        s.add_time(s.next().n)
+        if s.skip(':') {
+            if !s.fixed(2, 0, top) { return .None }
+            s.add_time(s.next().n)
+            if s.skip('.') {
+                if s.peek.kind != .Number || (top == 0 && s.peek.n > 0) { return .None }
+                s.add_time(millis(s.next()))
+            }
+        }
+        let zone = s.peek.sign()
+        if s.peek.kind == .Zone && s.peek.len == 1 {
+            s.next()
+            s.sign = 1
+            s.hour = 0
+        } else if zone != 0 {
+            s.next()
+            s.sign = zone
+            if s.peek.kind == .Number && s.peek.len == 4 {
+                let n = s.next().n
+                if n / 100 > 23 || n % 100 > 59 { return .None }
+                s.hour = n / 100
+                s.minute = n % 100
+            } else {
+                if !s.fixed(2, 0, 23) { return .None }
+                s.hour = s.next().n
+                if !s.skip(':') || !s.fixed(2, 0, 59) { return .None }
+                s.minute = s.next().n
+            }
+        }
+        if s.peek.kind != .End { return .None }
+    }
+    s.iso = true
+    .Some(Token {})
+}
+
+/// Whether `n` can be the next part of a time that has begun.
+priv fn Scan.expects(s: Scan, n: i64) -> bool { (s.times == 1 || s.times == 2) && n < 60 || s.times == 3 && n < 1000 }
+
+/// Takes one token of the legacy grammar; false when the text cannot be a date.
+priv fn Scan.legacy(mut s: Scan, t: Token, mut seen: bool) -> bool {
+    match t.kind {
+        .Number => {
+            seen = true
+            if s.skip(':') {
+                if s.skip(':') {
+                    if s.times > 0 { return false }
+                    s.add_time(t.n)
+                    s.add_time(0)
+                } else {
+                    if !s.add_time(t.n) { return false }
+                    s.skip('.')
+                }
+            } else if s.peek.is('.') && s.expects(t.n) {
+                s.next()
+                s.add_time(t.n)
+                if s.peek.kind != .Number { return false }
+                s.add_time(millis(s.next()))
+                s.times = 4
+            } else if s.hour != NONE && s.minute == NONE && t.n < 60 {
+                s.minute = t.n
+            } else if s.expects(t.n) {
+                s.add_time(t.n)
+                s.times = 4
+                let p = s.peek
+                if p.kind != .End && p.kind != .Space && !(p.kind == .Zone && p.len == 1) && p.sign() == 0 { return false }
+            } else {
+                if !s.add_day(t.n) { return false }
+                s.skip('-')
+            }
+        },
+        .Month => {
+            s.month = t.n
+            s.skip('-')
+        },
+        .AmPm | .Zone | .Tee | .Word => {
+            if t.kind == .AmPm && s.times > 0 { s.half = t.n }
+            else if t.kind == .Zone && seen {
+                s.sign = if t.n < 0 { -1 } else { 1 }
+                s.hour = t.n.abs()
+                s.minute = 0
+            } else if seen || s.peek.kind == .Number { return false }
+        },
+        .Symbol => {
+            let sign = t.sign()
+            if sign != 0 && (s.times > 0 || (s.hour == 0 && s.minute == 0)) {
+                s.sign = sign
+                let n: i64 = 0
+                let len: u64 = 0
+                if s.peek.kind == .Number {
+                    let d = s.next()
+                    n = d.n
+                    len = d.len
+                }
+                seen = true
+                s.hour = n
+                if s.peek.is(':') { s.minute = NONE }
+                else if len == 1 || len == 2 { s.minute = 0 }
+                else if len == 3 || len == 4 {
+                    s.hour = n / 100
+                    s.minute = n % 100
+                } else { return false }
+            } else if (sign != 0 || t.is(')')) && seen { return false }
+        },
+        _ => {},
+    }
+    true
+}
+
+/// UTC milliseconds, or nothing for an invalid date. Local times ask the page for the visitor's zone.
+@inline(never)
+pub fn parse(text: str, env: kit.Env) -> Option<i64> fails { kit.Fail } {
+    let s = Scan { src: text.clone() }
+    s.next()
+    let .Some(t) = s.iso_form() else { return .None }
+    let seen = s.days > 0
+    while t.kind != .End {
+        if !s.legacy(t, mut seen) { return .None }
+        t = s.next()
+    }
+    if s.days == 0 { return .None }
+    let inside = s.day[0] >= 1 && s.day[0] <= 31
+    let (year, month, day) = if s.month == NONE {
+        if s.iso || !inside { (s.day[0], s.day[1], s.day[2]) } else { (s.day[2], s.day[0], s.day[1]) }
+    } else if inside { (s.day[1], s.month, s.day[0]) } else { (s.day[0], s.month, s.day[1]) }
+    if !s.iso && year >= 0 && year < 100 { year += if year < 50 { 2000 } else { 1900 } }
+    if month < 1 || month > 12 || day < 1 || day > 31 || year.abs() > 400_000 { return .None }
+    if s.half != NONE {
+        if s.time[0] > 12 { return .None }
+        s.time[0] = s.time[0] % 12 + s.half
+    }
+    let rest = s.time[1] * 60_000 + s.time[2] * 1000 + s.time[3]
+    if s.time[0] > 24 || s.time[1] > 59 || s.time[2] > 59 || s.time[3] > 999 || (s.time[0] == 24 && rest > 0) { return .None }
+    let ms = kit.days_from(year, month, day) * 86_400_000 + s.time[0] * 3_600_000 + rest
+    if s.sign != 0 {
+        let hour = if s.hour == NONE { 0 } else { s.hour }
+        let minute = if s.minute == NONE { 0 } else { s.minute }
+        // V8 counts the offset in 32 bits.
+        let secs = (hour * 3600 + minute * 60) % 4_294_967_296
+        if secs > 2_147_483_647 { return .None }
+        ms -= s.sign * secs * 1000
+    } else {
+        if ms.abs() > MAX + 86_400_000 { return .None }
+        ms = env.zone("local", year - 1, year + 1)?.to_utc(ms)
+    }
+    if ms.abs() > MAX { .None } else { .Some(ms) }
+}
+
+/// The last instant a JavaScript date can hold.
+pub const MAX: i64 = 8_640_000_000_000_000
+
+/// An ISO 8601 instant with seconds and an explicit offset.
+pub fn instant(text: str) -> i64 fails { kit.Fail } {
+    let n: Vec<i64> = []
+    let shape = "0000-00-00T00:00:00"
+    let ok = text.len() > shape.len()
+    let part: i64 = 0
+    for i in 0..shape.len() {
+        if !ok { break }
+        let (b, want) = (text.byte(i), shape.byte(i))
+        if want == '0' {
+            if std.text.is_ascii_digit(b) { part = part * 10 + (b - '0').to_i64() } else { ok = false }
+        } else {
+            n.push(part)
+            part = 0
+            if b != want && !(want == 'T' && b == 't') { ok = false }
+        }
+    }
+    n.push(part)
+    let at = shape.len()
+    let ms: i64 = 0
+    if ok && text.byte(at) == '.' {
+        let end = time.digits(text, at + 1)
+        let len = end - at - 1
+        if len == 0 || len > 3 { ok = false }
+        else { ms = millis(Token { kind: .Number, n: time.whole(text, at + 1, end), len }) }
+        at = end
+    }
+    let zone: i64 = 0
+    let zoned = false
+    if ok {
+        let tail = text[at..text.len()]
+        if tail == "Z" || tail == "z" { zoned = true }
+        else if tail.len() == 6 && (tail.byte(0) == '+' || tail.byte(0) == '-') && tail.byte(3) == ':'
+            && time.digits(tail, 1) == 3 && time.digits(tail, 4) == 6 {
+            zoned = true
+            let (h, m) = (time.whole(tail, 1, 3), time.whole(tail, 4, 6))
+            zone = if h > 23 || m > 59 { NONE } else { (h * 60 + m) * (if tail.byte(0) == '-' { -60_000 } else { 60_000 }) }
+        }
+    }
+    if !zoned { fail time.stop("Use ISO 8601 with seconds and an explicit Z or ±HH:MM offset (up to 3 fractional digits).") }
+    let days = if n[1] >= 1 && n[1] <= 12 { kit.days_from(n[0], n[1], n[2]) } else { 0 }
+    if kit.date_of(days) != (n[0], n[1], n[2]) || n[3] > 23 || n[4] > 59 || n[5] > 59 { fail time.stop("Invalid calendar date or clock time.") }
+    if zone == NONE { fail time.stop("Invalid timezone offset.") }
+    days * 86_400_000 + n[3] * 3_600_000 + n[4] * 60_000 + n[5] * 1000 + ms - zone
+}
