@@ -7,7 +7,7 @@ tests, natively while pages are prerendered, and as WebAssembly in the browser.
 
     kit/                  tool model (model.blood), JSON, numbers, UTF-16 text, dates and zones
     tools/<package>/      one namespace per tool, `tools.txt` (tool-id, namespace)
-    tests/golden/<package>/<tool-id>.json   recorded results of the original TypeScript tools
+    tests/golden/<package>/<tool-id>.json   recorded results of the TypeScript version these tools were ported from (last in git at 0b9195b)
     golden/               replays those files (format in golden.blood)
     gen/                  `blood run gen.main` writes dispatch.blood, golden_tests.blood, registry/ and wasm/
     ui/                   decodes the submitted form, runs the tool, draws its blocks

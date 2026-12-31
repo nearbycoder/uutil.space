@@ -1,4 +1,4 @@
-text.woff2, stamp.woff2 and head.woff2 are further subsets (scripts/fonts.sh) of the OpenMono files that ship with the Blood website.
+text.woff2, stamp.woff2 and head.woff2 are further subsets of the OpenMono files that ship with the Blood website.
 
 The openmono-*.woff2 files in this folder are subsets of OpenMono 1.001, made by
 services/site/script/openmono.py from the app build (no ligatures, every
