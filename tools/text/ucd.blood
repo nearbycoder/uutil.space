@@ -101,14 +101,19 @@ priv fn ignorable(c: u32) -> bool {
     c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' || c == 0xA8 || c == 0xAD || c == 0xAF || c == 0xB4
         || c == 0xB7 || c == 0xB8 || (c >= 0x2B0 && c < 0x370) || c == 0x387 || (c >= 0x483 && c < 0x48A)
         || (c >= 0x591 && c < 0x5C8) || (c >= 0x610 && c < 0x61B) || (c >= 0x64B && c < 0x660)
-        || (c >= 0x1AB0 && c < 0x1B00) || (c >= 0x1DC0 && c < 0x1E00) || (c >= 0x200B && c < 0x2010)
+        || (c >= 0x1AB0 && c < 0x1B00) || (c >= 0x1D2C && c < 0x1D6B) || (c >= 0x1D9B && c < 0x1E00)
+        || c == 0x1FBD || (c >= 0x1FBF && c < 0x1FC2) || (c >= 0x200B && c < 0x2010)
         || c == 0x2018 || c == 0x2019 || c == 0x2024 || c == 0x2027 || (c >= 0x202A && c < 0x202F)
         || (c >= 0x2060 && c < 0x2070) || (c >= 0x20D0 && c < 0x20F1) || (c >= 0xFE00 && c < 0xFE10)
         || (c >= 0xFE20 && c < 0xFE30) || c == 0xFEFF || (c >= 0x1F3FB && c <= 0x1F3FF)
 }
 
+/// A letter that has case, even without a counterpart (ß, ς and most phonetic letters).
 priv fn cased(runs: [Run], c: u32) -> bool {
-    shift(runs, c, false) != c || shift(runs, c, true) != c || c == 0xDF || c == 0xAA || c == 0xBA
+    if c >= 0xDF && c < 0x2B0 { return c != 0xF7 && c != 0x1BB && (c < 0x1C0 || c > 0x1C3) && c != 0x294 && c != 0x295 }
+    c == 0xAA || c == 0xBA || (c >= 0x386 && c < 0x3F6) || (c >= 0x1D00 && c < 0x2000) || (c >= 0xAB30 && c < 0xAB69)
+        || (c >= 0xFB00 && c < 0xFB18)
+        || (c >= 0x1D400 && c < 0x1D7CC) || shift(runs, c, false) != c || shift(runs, c, true) != c
 }
 
 /// Whether the sigma in `s[i..i + 2]` ends a word and is written `ς`.

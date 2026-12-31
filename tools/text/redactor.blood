@@ -111,8 +111,8 @@ priv fn assignment(s: str, i: u64) -> Hit {
     let j: u64 = match std.text.ascii_lower(byte(s, at)) {
         'a' => { let k = joined(s, at, "api", "key"); if k > 0 { k } else { joined(s, at, "access", "token") } },
         'r' => joined(s, at, "refresh", "token"),
-        's' => joined(s, at, "secret", ""),
-        'p' => joined(s, at, "password", ""),
+        's' => if has(s, at, "secret") { at + 6 } else { 0 },
+        'p' => if has(s, at, "password") { at + 8 } else { 0 },
         _ => 0,
     }
     if j == 0 { return Hit { end: 0 } }
