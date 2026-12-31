@@ -5,7 +5,7 @@ pub fn spec() -> kit.Spec {
     kit.Spec {
         fields: [
             csv.field("count", "Record count", "10", .Number),
-            csv.field("seed", "Random seed", "42", .Number),
+            kit.Field { optional: true, ..csv.field("seed", "Random seed", "42", .Number) },
             kit.Field {
                 key: "fields", label: "Mock fields (name:type)", title: "Fields, one name:type per line", placeholder: "Mock fields (name:type)",
                 value: "id:id\nname:name\nemail:email\nactive:boolean", kind: .Area { rows: 6 },
