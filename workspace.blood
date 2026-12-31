@@ -11,6 +11,7 @@ Workspace {
         "wasm/core",
         "wasm/plan",
         "wasm/regex",
+        "wasm/diff",
         "wasm/time",
     ]
 }

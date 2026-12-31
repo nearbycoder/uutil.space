@@ -1,0 +1,295 @@
+/// Draws the changes as a table. Rows carry `data-k`: `same`, `del`, `add`, `gap` (hidden lines),
+/// `note`, and in the split view `both` for a removed line next to an added one.
+namespace time.diff
+
+/// Rows a page can still show without freezing. The patch always has everything.
+priv const ROWS: u64 = 10_000
+
+/// The table under construction.
+pub struct View { out: str = "", split: bool, detail: str, left: u64 = ROWS, cut: bool = false }
+
+/// White space removed, as UTF-16 units: what similarity is measured on.
+priv fn squeeze(text: str, s: Span) -> Vec<u16> {
+    let line = ""
+    let from = s.from
+    let i = from
+    while i <= s.to {
+        let w = if i < s.to { kit.space_at(text, i) } else { 1 }
+        if w > 0 {
+            kit.put(mut line, text[from..i])
+            from = i + w
+            i = from
+        } else { i += 1 }
+    }
+    time.units(line)
+}
+
+/// How much of two lines is a common start and a common end, from 0 to 1.
+@inline(never)
+priv fn alike(a: [u16], b: [u16]) -> f64 {
+    let least = std.num.min(a.len(), b.len())
+    if a.len() == b.len() && a.len() == 0 { return 1.0 }
+    if least == 0 { return 0.0 }
+    let head: u64 = 0
+    while head < least && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    (head + tail).to_f64() / std.num.max(a.len(), b.len()).to_f64()
+}
+
+/// When a block has more lines on one side, puts those lines next to each other that look alike.
+priv fn Pair.align(p: Pair, mut out: Vec<Part>, x: Part) {
+    let pairs = std.num.min(x.del, x.add)
+    let surplus = std.num.max(x.del, x.add) - pairs
+    let shift: u64 = 0
+    if pairs > 0 && surplus > 0 && pairs * (surplus + 1) <= 4096 {
+        let (old, new): (Vec<Vec<u16>>, Vec<Vec<u16>>) = ([], [])
+        for k in x.o..x.o + x.del { old.push(squeeze(p.text, p.old[k])) }
+        for k in x.n..x.n + x.add { new.push(squeeze(p.text, p.new[k])) }
+        let best: f64 = 0.0
+        for by in 0..=surplus {
+            let score: f64 = 0.0
+            for k in 0..pairs { score += alike(old[k + (if x.del > x.add { by } else { 0 })], new[k + (if x.del > x.add { 0 } else { by })]) }
+            if by == 0 { best = score + pairs.to_f64() * 0.5 } else if score > best {
+                best = score
+                shift = by
+            }
+        }
+    }
+    if shift == 0 { out.push(x); return }
+    let (o, n) = if x.del > x.add { (shift, 0u64) } else { (0u64, shift) }
+    out.push(Part { del: o, add: n, o: x.o, n: x.n })
+    out.push(Part { del: pairs, add: pairs, o: x.o + o, n: x.n + n })
+    if shift < surplus { out.push(Part { del: x.del - o - pairs, add: x.add - n - pairs, o: x.o + o + pairs, n: x.n + n + pairs }) }
+}
+
+/// Added or removed blank lines count as the first of the blank lines they belong to.
+priv fn Pair.lift(p: Pair, h: [Part]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for part in h {
+        let x = part
+        let at = out.len()
+        if at == 0 { out.push(x); continue }
+        let before = out[at - 1]
+        if x.same > 0 && before.same > 0 { out[at - 1].same += x.same; continue }
+        let slide: u64 = 0
+        if before.same > 0 && (x.del == 0 || x.add == 0) {
+            let ids = if x.add > 0 { p.b[x.n..x.n + x.add] } else { p.a[x.o..x.o + x.del] }
+            let line = if x.add > 0 { p.new[x.n] } else { p.old[x.o] }
+            if ids.len() > 0 && kit.trim(p.text[line.from..line.to]).is_empty() && all_same(ids) {
+                while slide < before.same && p.b[before.n + before.same - 1 - slide] == ids[0] { slide += 1 }
+                // The start of the hunk is not the start of the blank lines.
+                if at == 1 && slide == before.same { slide = 0 }
+            }
+        }
+        if slide == before.same && slide > 0 { out.truncate(at - 1) } else { out[at - 1].same -= slide }
+        x.o -= slide
+        x.n -= slide
+        out.push(x)
+        if slide > 0 { out.push(Part { same: slide, o: x.o + x.del, n: x.n + x.add }) }
+    }
+    out
+}
+
+priv fn all_same(ids: [u32]) -> bool {
+    for id in ids { if id != ids[0] { return false } }
+    true
+}
+
+/// Words, white space and single other characters.
+priv fn words(text: str, s: Span, whole: bool) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let at = s.from
+    let last: u8 = 0
+    while at < s.to {
+        let d = std.text.decode_char(text, at)
+        let (c, w) = (d.c, d.len)
+        let kind: u8 = if !whole { 0 } else if letter(c) { 1 } else if c != 10 && c != 13 && kit.space_at(text, at) > 0 { 2 } else { 0 }
+        if kind > 0 && kind == last { out[out.len() - 1].to = at + w } else { out.push(Span { from: at, to: at + w }) }
+        last = kind
+        at += w
+    }
+    out
+}
+
+priv fn letter(c: u32) -> bool {
+    if c < 128 { return (c | 32 >= 'a' && c | 32 <= 'z') || (c >= '0' && c <= '9') || c == '_' }
+    c == 0xAD || (c >= 0xC0 && c <= 0x2FF && c != 0xD7 && c != 0xF7 && c != 0x2C7 && !(c >= 0x2D8 && c <= 0x2DD)) || (c >= 0x1E00 && c <= 0x1EFF)
+}
+
+/// One old and one new line, with the parts that differ marked.
+priv fn Pair.mark(mut p: Pair, old: u64, new: u64, detail: str) -> (str, str) {
+    let (x, y) = (bare(p.text, p.old[old]), bare(p.text, p.new[new]))
+    let (a, b) = ("", "")
+    if detail == "none" || p.fuel <= 0 || kit.js_len(p.text[x.from..x.to]) > 1000 || kit.js_len(p.text[y.from..y.to]) > 1000 {
+        kit.esc(mut a, p.text[x.from..x.to])
+        kit.esc(mut b, p.text[y.from..y.to])
+        return (a, b)
+    }
+    let s = words(p.text, x, detail == "word")
+    let cut = s.len()
+    for w in words(p.text, y, detail == "word") { s.push(w) }
+    let ids = number(p.text, s)
+    let (i, k) = (0u64, cut)
+    for r in steps(ids[0..cut], ids[cut..ids.len()], mut p.fuel) {
+        if r.kind != ADD {
+            wrap(mut a, if r.kind == DEL { "del" } else { "" }, p.text[s[i].from..s[i + r.count - 1].to])
+            i += r.count
+        }
+        if r.kind != DEL {
+            wrap(mut b, if r.kind == ADD { "ins" } else { "" }, p.text[s[k].from..s[k + r.count - 1].to])
+            k += r.count
+        }
+    }
+    (a, b)
+}
+
+@inline(never)
+priv fn wrap(mut out: str, tag: str, text: str) {
+    if !tag.is_empty() { kit.put(mut out, "<$tag>") }
+    kit.esc(mut out, text)
+    if !tag.is_empty() { kit.put(mut out, "</$tag>") }
+}
+
+/// Starts a row, unless the table is full.
+@inline(never)
+priv fn View.row(mut v: View, kind: str) -> bool {
+    if v.left == 0 { v.cut = true; return false }
+    v.left -= 1
+    kit.put(mut v.out, "<tr data-k=$kind>")
+    true
+}
+
+/// A line number, or an empty cell for 0.
+@inline(never)
+priv fn View.at(mut v: View, n: u64) {
+    kit.put(mut v.out, "<td class=n>")
+    if n > 0 { kit.put(mut v.out, "$n") }
+}
+
+/// Side by side: number and text of one half. `kind` is empty where there is no line.
+@inline(never)
+priv fn View.half(mut v: View, kind: str, n: u64, html: str) {
+    v.at(n)
+    kit.put(mut v.out, if kind.is_empty() { "<td>" } else { "<td data-k=$kind>" })
+    kit.put(mut v.out, html)
+}
+
+/// Unchanged lines.
+priv fn Pair.same(p: Pair, mut v: View, o: u64, n: u64, len: u64) {
+    for k in 0..len {
+        if !v.row("same") { return }
+        let html = ""
+        let s = bare(p.text, p.old[o + k])
+        kit.esc(mut html, p.text[s.from..s.to])
+        if v.split {
+            v.half("", o + k + 1, html)
+            v.half("", n + k + 1, html)
+        } else {
+            v.at(o + k + 1)
+            v.half("", n + k + 1, html)
+        }
+    }
+}
+
+/// Unchanged lines between the hunks. More than one of them are folded.
+priv fn Pair.gap(p: Pair, mut v: View, o: u64, n: u64, len: u64) {
+    if len < 2 { p.same(mut v, o, n, len); return }
+    if !v.row("gap") { return }
+    kit.put(mut v.out, if v.split { "<td colspan=4>" } else { "<td colspan=3>" })
+    let text = "${count(len, "unmodified line")}"
+    if len >= v.left / 2 { kit.put(mut v.out, text); return }
+    kit.put(mut v.out, "<details><summary>$text</summary>")
+    v.table()
+    p.same(mut v, o, n, len)
+    kit.put(mut v.out, "</table></details>")
+}
+
+@inline(never)
+priv fn View.table(mut v: View) {
+    kit.put(mut v.out, "<table class=diff data-view=${if v.split { "split" } else { "unified" }}>")
+}
+
+/// The remark under the last line of a text without a final line break.
+priv fn View.remark(mut v: View, old: bool, new: bool) {
+    let said = "No newline at end of file"
+    if (old || new) && v.row("note") {
+        if v.split { v.half("", 0, if old { said } else { "" }) } else { v.at(0) }
+        v.half("", 0, if new || !v.split { said } else { "" })
+    }
+}
+
+/// A block of changes. The lines of both sides belong together in order.
+priv fn Pair.change(mut p: Pair, mut v: View, x: Part, last: bool, ends: (bool, bool)) {
+    let added: Vec<str> = []
+    for k in 0..std.num.max(x.del, x.add) {
+        if v.left == 0 { v.cut = true; return }
+        let (a, b) = ("", "")
+        if k < x.del && k < x.add {
+            let pair = p.mark(x.o + k, x.n + k, v.detail)
+            a = pair.0.clone()
+            b = pair.1.clone()
+        }
+        else if k < x.del { wrap(mut a, "", p.text[p.old[x.o + k].from..bare(p.text, p.old[x.o + k]).to]) }
+        else { wrap(mut b, "", p.text[p.new[x.n + k].from..bare(p.text, p.new[x.n + k]).to]) }
+        if v.split {
+            let _ = v.row(if k >= x.add { "del" } else if k >= x.del { "add" } else { "both" })
+            if k < x.del { v.half("del", x.o + k + 1, a) } else { v.half("", 0, "") }
+            if k < x.add { v.half("add", x.n + k + 1, b) } else { v.half("", 0, "") }
+        } else {
+            if k < x.del && v.row("del") {
+                v.at(x.o + k + 1)
+                v.half("", 0, a)
+            }
+            if k < x.add { added.push(move b) }
+        }
+    }
+    if v.split {
+        if last { v.remark(ends.0, ends.1) }
+        return
+    }
+    v.remark(x.del > 0 && ends.0 && x.o + x.del == p.old.len(), false)
+    for k in 0..added.len() {
+        if !v.row("add") { return }
+        v.at(0)
+        v.half("", x.n + k + 1, added[k])
+    }
+    v.remark(false, x.add > 0 && ends.1 && x.n + x.add == p.new.len())
+}
+
+pub fn Pair.view(mut p: Pair, hunks: [Vec<Part>], split: bool, detail: str) -> str {
+    let v = View { split, detail: detail.clone() }
+    v.table()
+    let (o, n) = (0u64, 0u64)
+    let ends = (open_end(p.text, p.old), open_end(p.text, p.new))
+    for raw in hunks {
+        // Neighbouring changes are one block, whatever their order was.
+        let h: Vec<Part> = []
+        let block = Part { o: 0, n: 0 }
+        for k in 0..=raw.len() {
+            if k < raw.len() && raw[k].same == 0 {
+                if block.del + block.add == 0 { block = raw[k] } else { block.del += raw[k].del; block.add += raw[k].add }
+                continue
+            }
+            if block.del + block.add > 0 { p.align(mut h, block) }
+            block = Part { o: 0, n: 0 }
+            if k < raw.len() { h.push(raw[k]) }
+        }
+        h = p.lift(h)
+        p.gap(mut v, o, n, h[0].o - o)
+        for k in 0..h.len() {
+            let x = h[k]
+            o = x.o + x.same + x.del
+            n = x.n + x.same + x.add
+            let last = k + 1 == h.len()
+            let done = (last && o == p.old.len() && ends.0, last && n == p.new.len() && ends.1)
+            if x.same == 0 { p.change(mut v, x, last, if v.split { done } else { ends }); continue }
+            p.same(mut v, x.o, x.n, x.same)
+            if last { if v.split { v.remark(done.0, done.1) } else { v.remark(done.0 || done.1, false) } }
+        }
+    }
+    p.gap(mut v, o, n, p.old.len() - o)
+    kit.put(mut v.out, "</table>")
+    if v.cut { kit.put(mut v.out, "<p>Only the first 10,000 rows are shown. The patch below has every change.</p>") }
+    v.out.clone()
+}

@@ -6,18 +6,6 @@ pub fn spec() -> kit.Spec {
     time.form("l~pattern~Regular expression pattern~\\b[a-zA-Z]{4}\\b~~Pattern^l~flags~Regular expression flags~g~~Flags^a~text~Text to test against~This sample has many four word items.~~Test text^l~replacement~Replacement string~[$&]", "Run Regex", "matches.json")
 }
 
-priv fn units(s: str) -> Vec<u16> {
-    let out: Vec<u16> = []
-    for ch in s.chars() {
-        let c: u32 = ch
-        if c < 0x10000 { out.push(c.to_u16()) } else {
-            out.push((0xD7C0 + (c >> 10)).to_u16())
-            out.push((0xDC00 + (c & 0x3FF)).to_u16())
-        }
-    }
-    out
-}
-
 /// Units as text. Half characters, which a pattern without `u` can cut out, become U+FFFD, or
 /// `\ud83d` in JSON.
 @inline(never)
@@ -75,7 +63,7 @@ priv fn compile(pattern: str, flags: str, env: kit.Env) -> (Machine, Vec<Name>) 
         }
         seen = seen | bit
     }
-    let p = Compiler { src: units(pattern), uni: seen & 0xA0 != 0, v: seen & 0x80 != 0, env: env.clone() }
+    let p = Compiler { src: time.units(pattern), uni: seen & 0xA0 != 0, v: seen & 0x80 != 0, env: env.clone() }
     let place = Place { flags: (if seen & 4 != 0 { FOLD } else { 0 }) + (if seen & 8 != 0 { LINES } else { 0 }) + (if seen & 16 != 0 { DOT_ALL } else { 0 }), left: false }
     try {
         p.scan()?
@@ -180,9 +168,9 @@ priv const MOST: i64 = 100_000
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let flags = i.get("flags")
     let (m, names) = compile(i.get("pattern"), flags, i.env)?
-    let text = units(i.get("text"))
+    let text = time.units(i.get("text"))
     m.text = text.clone()
-    let rule = units(i.get("replacement"))
+    let rule = time.units(i.get("replacement"))
     let every = kit.until(flags, 0, 'g') < flags.len()
     let sticky = kit.until(flags, 0, 'y') < flags.len()
     let j = time.json()

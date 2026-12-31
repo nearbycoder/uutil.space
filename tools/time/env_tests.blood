@@ -1,0 +1,33 @@
+/// What the recorded results cannot show: values written back into the form, and randomness.
+namespace time
+
+test "Now fills in the current second" {
+    let i = kit.Input { id: "unix-time-converter", action: 1 }
+    i.values.push(("input", "nonsense"))
+    i.env.now_ms = 1_773_557_999_999
+    let assert .Err(.Need(what)) = run(i)
+    i.env.have.push((what.clone(), "today"))
+    let assert .Ok(out) = run(i)
+    assert out.set.len() == 1 && out.set[0] == ("input", "1773557999")
+    i.action = 0
+    i.values = [("input", "1773557999")]
+    let assert .Ok(again) = run(i)
+    assert again.set.is_empty()
+    let assert .Text { text } = again.blocks[0]
+    let assert .Text { text: now } = out.blocks[0]
+    assert text == now
+}
+
+test "H takes every value of its range, and only those" {
+    let seen: u64 = 0
+    for n in 0..400u64 {
+        let seed: Vec<u8> = []
+        for k in 0..64u64 { seed.push(((n * 131 + k * 29 + n * k) % 256).to_u8()) }
+        let c = time.cron.parse("H(10-19) H * * *", seed)?
+        let (minute, hour) = (c.minute, c.hour)
+        assert minute & (minute - 1) == 0 && minute & ((1 << 10) - 1) == 0 && minute < 1 << 20
+        assert hour & (hour - 1) == 0 && hour > 0 && hour < 1 << 24
+        seen = seen | minute | (hour << 32)
+    }
+    assert seen == 0xFFC00 + (0xFF_FFFF << 32)
+}

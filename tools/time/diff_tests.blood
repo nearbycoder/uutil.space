@@ -1,0 +1,44 @@
+/// The diff table against tables written from the original parser and row order.
+namespace time.diff
+
+priv fn string(o: kit.JsonObj, key: str) -> str {
+    match o.get(key) { .Some(.Str(s)) => s.clone(), _ => "?" }
+}
+
+priv fn table(left: str, right: str, layout: str, detail: str) -> str fails { kit.Fail } {
+    let i = kit.Input { id: "text-diff" }
+    i.values = [("left", left.clone()), ("right", right.clone()), ("layout", layout.clone()), ("detail", detail.clone())]
+    let out = time.diff.run(i)?
+    for b in out.blocks { if b is .Markup(m) { return m.clone() } }
+    ""
+}
+
+test "tables match the original rows" {
+    let raw = provide { std.sys.Host } { std.sys.Fs.read_text("tests/golden/time-views/text-diff.json")? }
+    let json = kit.parse_json(raw)?
+    let assert .Arr(all) = json
+    let seen: u64 = 0
+    for x in all {
+        let assert .Obj(c) = x
+        let got = table(string(c, "left"), string(c, "right"), string(c, "layout"), string(c, "detail"))?
+        if got != string(c, "html") {
+            provide { std.sys.Host } { std.sys.Stdio.eprintln("  case $seen ${string(c, "layout")} ${string(c, "detail")}\n  want ${string(c, "html")}\n  got  $got") }
+        }
+        assert got == string(c, "html")
+        seen += 1
+    }
+    assert seen == all.len() && seen > 0
+}
+
+test "large texts stay bounded" {
+    let (a, b) = ("", "")
+    for n in 0..30_000 { kit.put(mut a, "left $n\n"); kit.put(mut b, "right ${n * 7}\n") }
+    let html = table(a, b, "split", "char")?
+    assert html.len() < 4_000_000 && html.contains("first 10,000 rows")
+    // The same long lines all over, with small changes: many steps for a small result.
+    let row = "ab".repeat(480)
+    let (c, d) = ("", "")
+    for n in 0..500 { kit.put(mut c, "$row\n"); kit.put(mut d, "${"ba".repeat(479)}$n\n") }
+    assert table(c, d, "unified", "char")?.contains("<ins>")
+    assert table("\n".repeat(400_000), "\n".repeat(300_000), "split", "word")?.contains("unmodified lines")
+}

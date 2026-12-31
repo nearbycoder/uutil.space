@@ -139,3 +139,16 @@ pub fn hms(c: kit.Clock) -> str {
     kit.put(mut out, kit.pad(c.second, 2))
     out
 }
+
+/// The text as JavaScript stores it.
+pub fn units(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for ch in s.chars() {
+        let c: u32 = ch
+        if c < 0x10000 { out.push(c.to_u16()) } else {
+            out.push((0xD7C0 + (c >> 10)).to_u16())
+            out.push((0xDC00 + (c & 0x3FF)).to_u16())
+        }
+    }
+    out
+}

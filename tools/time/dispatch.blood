@@ -12,6 +12,7 @@ pub fn spec(id: str) -> Option<kit.Spec> {
         "cron-job-parser" => .Some(time.cron_parser.spec()),
         "cron-builder" => .Some(time.cron_builder.spec()),
         "regexp-tester" => .Some(time.regex.spec()),
+        "text-diff" => .Some(time.diff.spec()),
         _ => .None,
     }
 }
@@ -27,6 +28,7 @@ pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
         "cron-job-parser" => try { time.cron_parser.run(i)? },
         "cron-builder" => try { time.cron_builder.run(i)? },
         "regexp-tester" => try { time.regex.run(i)? },
+        "text-diff" => try { time.diff.run(i)? },
         _ => .Err(.Msg("Unknown tool.")),
     }
 }
