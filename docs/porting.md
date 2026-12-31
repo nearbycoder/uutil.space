@@ -20,7 +20,7 @@ See `tools/core/json_format.blood`. Each namespace has
     pub fn spec() -> kit.Spec
     pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail }
 
-- `spec().fields` is in reading order. `?input=`, `?input2=` … fill the fields that are not `setting`, in that order.
+- `spec().fields` is in reading order. `?input=`, `?input2=` … fill the text-entry fields (text, number, date, area), in that order; lists, checkboxes, sliders and files are skipped.
 - `Field.label` is the storage key of saved presets and links. It must equal the label the original gave
   `useWorkspaceField`: for `ToolTextarea` and `ToolTextInput` that is `aria-label ?? placeholder ?? id ?? type`;
   for `local-tools` and productivity tools it is `field.label`. Add `title` when that reads badly on screen.

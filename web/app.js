@@ -191,8 +191,10 @@ async function restart(form) {
 }
 
 const effects = {
+	fail: (form) => { delete form.lastChild.dataset.stale; },
 	done(form, button) {
 		if (form !== tool) return;
+		delete tool.lastChild.dataset.stale;
 		if (tool.dataset.live) return;
 		const s = load();
 		if (s.historyEnabled) {
@@ -338,6 +340,7 @@ addEventListener("input", (e) => {
 	if (f.dataset.label) count(f);
 	if (f.dataset.mirror) write(f.form.elements[f.dataset.mirror], f.value);
 	const form = f.form;
+	if (form === tool && form) tool.lastChild.dataset.stale = "";
 	if (!form?.dataset.live || f.type === "file" || e.isComposing || f.dataset.quiet !== undefined) return;
 	clearTimeout(typing);
 	if ((f.value?.length || 0) < 2e4) run(form);
