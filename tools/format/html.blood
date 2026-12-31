@@ -9,7 +9,8 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let out = beautify(src)?
     // A line break moved by the first pass can count as one the author made, so settle first.
     for _pass in 0..3 {
-        let next = beautify(out)?
+        // A late `</p>` is only accepted right after its paragraph, so this pass can fail.
+        let next = beautify(out) catch { kit.Fail.Msg(_) | kit.Fail.Need(_) => { break } }
         if next == out { break }
         out = move next
     }

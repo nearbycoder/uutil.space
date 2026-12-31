@@ -96,6 +96,11 @@ fn Tree.put(mut t: Tree, up: u32, a: u64, b: u64) {
 
 fn space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
 
+priv fn all_space(s: str) -> bool {
+    for i in 0..s.len() { if !space(s.byte(i)) { return false } }
+    true
+}
+
 /// Reads the attributes after `t.i`. Leaves `t.i` at `>` or `/>`.
 fn Tree.attributes(mut t: Tree) -> Vec<Attr> fails { kit.Fail } {
     let out: Vec<Attr> = []
@@ -107,11 +112,14 @@ fn Tree.attributes(mut t: Tree) -> Vec<Attr> fails { kit.Fail } {
         if c == '>' { return move out }
         if c == '/' {
             if format.chars.at(t.s, t.i + 1) == '>' { return move out }
-            t.i += 1
-            continue
+            fail t.oops(from, "This tag is not terminated")
         }
         let x = Attr { a: t.i, b: t.i }
-        while t.i < t.s.len() && !space(t.s.byte(t.i)) && t.s.byte(t.i) != '>' && t.s.byte(t.i) != '/' && (t.s.byte(t.i) != '=' || t.i == x.a) { t.i += 1 }
+        while t.i < t.s.len() && !space(t.s.byte(t.i)) && t.s.byte(t.i) != '>' && t.s.byte(t.i) != '/' && (t.s.byte(t.i) != '=' || t.i == x.a) {
+            // A quote here means the value before it ended too early.
+            if t.s.byte(t.i) == '"' || t.s.byte(t.i) == '\'' { fail t.oops(from, "This tag is not terminated") }
+            t.i += 1
+        }
         x.b = t.i
         let p = t.i
         while space(format.chars.at(t.s, p)) { p += 1 }
@@ -164,8 +172,8 @@ fn Tree.open_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
     if !raw && !(format.chars.listed("title textarea", t.n[id].name) && !svg) { return id }
     let end = "</${format.chars.lower(t.n[id].name)}"
     let e = format.chars.find_fold(t.s, end, t.i)
+    if e >= t.s.len() { fail t.oops(from, "This <${t.n[id].name}> has no closing tag") }
     t.put(id, t.i, e)
-    if e >= t.s.len() { return parent }
     t.i = format.chars.find(t.s, ">", e)
     if t.i >= t.s.len() { fail t.oops(e, "This tag has no >") }
     t.i += 1
@@ -204,6 +212,17 @@ fn Tree.close_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
         if !format.chars.listed(LOOSE, t.n[k].name) { break }
         k = t.n[k].up
     }
+    // A block after `<br>` has already closed this paragraph. Browsers accept the late `</p>`.
+    if low == "p" {
+        let c = t.n[up].last
+        while c != 0 {
+            if t.n[c].name == "p" && t.n[c].close == 0 {
+                let _id = t.add(up, Node { k: .Comment, a: from, b: t.i, void: true, show: .Block })
+                return up
+            }
+            c = t.n[c].prev
+        }
+    }
     fail t.oops(from, "Unexpected closing tag </$name>")
 }
 
@@ -230,16 +249,21 @@ fn parse(move s: str) -> Tree fails { kit.Fail } {
         if n == '/' { up = t.close_tag(up)? } else if n == '!' || n == '?' {
             let comment = format.chars.starts(t.s, from, "<!--")
             let data = format.chars.starts(t.s, from, "<![CDATA[")
-            let end = if comment { "-->" } else if data { "]]>" } else { ">" }
+            let php = format.chars.starts_fold(t.s, from, "<?php") || format.chars.starts(t.s, from, "<?=")
+            let end = if comment { "-->" } else if data { "]]>" } else if php && format.chars.find(t.s, "?>", from) < t.s.len() { "?>" } else { ">" }
             let e = format.chars.find(t.s, end, if comment { from + 4 } else { from })
             if e >= t.s.len() { fail t.oops(from, if comment { "This comment is not closed" } else { "This tag has no >" }) }
             t.i = e + end.len()
-            if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if comment { .Comment } else { .Doctype }, a: from, b: t.i, void: true }) }
+            if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if format.chars.starts_fold(t.s, from, "<!doctype") { .Doctype } else { .Comment }, a: from, b: t.i, void: true }) }
         } else { up = t.open_tag(up)? }
         text = t.i
     }
     t.put(up, text, t.s.len())
     t.n[0].b = t.s.len()
+    for n in t.n {
+        // Printing this one would lose its text.
+        if n.name == "pre" && n.close == 0 && !n.void && n.last != 0 && t.n[n.last].k != .Text { fail t.oops(n.a, "This <pre> has no closing tag") }
+    }
     move t
 }
 
@@ -257,7 +281,7 @@ fn Tree.measure(mut t: Tree) {
         if t.n[id].k != .Root && t.n[id].k != .Element { continue }
         let keep = t.n[id].raw || t.n[id].pre
         let first = t.n[id].first
-        if first != 0 && !t.n[id].pre && t.n[first].next == 0 && t.n[first].k == .Text && format.chars.trimmed(t.n[first].text).is_empty() {
+        if first != 0 && !t.n[id].pre && t.n[first].next == 0 && t.n[first].k == .Text && all_space(t.n[first].text) {
             t.n[id].hollow = true
             t.n[id].first = 0
             t.n[id].last = 0

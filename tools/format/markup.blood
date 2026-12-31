@@ -52,6 +52,31 @@ priv fn put_tag(mut out: str, s: str, a: u64, b: u64, erb: bool) {
     if from < b { kit.put(mut out, s[from..b]) }
 }
 
+/// The next `mark` (`<pre`, `</script`) that is a whole tag name.
+priv fn find_tag(s: str, mark: str, i: u64) -> u64 {
+    let e = i
+    loop {
+        e = format.chars.find_fold(s, mark, e)
+        let c = format.chars.at(s, e + mark.len())
+        if e >= s.len() || !(std.text.is_ascii_alnum(c) || c == '-') { return e }
+        e += mark.len()
+    }
+}
+
+/// Where the content that starts at `i` ends. A `<pre>` may hold others, so it ends at its own tag.
+priv fn raw_end(s: str, name: str, i: u64) -> u64 {
+    let end = "</$name"
+    let e = find_tag(s, end, i)
+    let q = i
+    while name == "pre" && e < s.len() {
+        q = find_tag(s, "<pre", q)
+        if q >= e { break }
+        q += 4
+        e = find_tag(s, end, e + end.len())
+    }
+    e
+}
+
 /// Shortens whitespace that does not show. HTML also loses its comments.
 /// `<% %>` tags, quoted values, `<pre>`, `<textarea>`, `<script>` and `<style>` stay as they are.
 pub fn minify(s: str, erb: bool) -> str {
@@ -112,7 +137,7 @@ pub fn minify(s: str, erb: bool) -> str {
                 p = e
             }
             if !close && format.chars.listed(RAW, name) {
-                e = format.chars.find_fold(s, "</$name", p)
+                e = raw_end(s, name, p)
                 kit.put(mut out, s[p..e])
                 p = e
             }

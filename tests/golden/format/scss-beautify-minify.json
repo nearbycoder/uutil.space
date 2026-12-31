@@ -15,5 +15,15 @@
 {"action":1,"values":{"in":".a { width: calc(1px + #{$b}); }"},"out":[".a{width:calc(1px + #{$b})}"]},
 {"action":0,"values":{"in":".é{content:\"日本 😀\"}\r\n"},"out":[".é {\n  content: \"日本 😀\";\n}\n"]},
 {"action":0,"values":{"in":"@include breakpoint($md){.a{b:c}}\n@include foo;"},"out":["@include breakpoint($md) {\n  .a {\n    b: c;\n  }\n}\n@include foo;\n"]},
-{"action":0,"values":{"in":"$z:1!default;$b:map-get($map,\"k\")!global;"},"out":["$z: 1 !default;\n$b: map-get($map, \"k\") !global;\n"]}
+{"action":0,"values":{"in":"$z:1!default;$b:map-get($map,\"k\")!global;"},"out":["$z: 1 !default;\n$b: map-get($map, \"k\") !global;\n"]},
+{"action":0,"values":{"in":"a{box-shadow:var(--tw-ring-inset,) 0 0 0 1px red;filter:var(--tw-blur,) var(--tw-brightness,)}"},"out":["a {\n  box-shadow: var(--tw-ring-inset,) 0 0 0 1px red;\n  filter: var(--tw-blur,) var(--tw-brightness,);\n}\n"]},
+{"action":0,"values":{"in":"a{--y: var(--z,);color:var(--x, );b:VAR(--x,);c:foo(a,)}"},"out":["a {\n  --y: var(--z,);\n  color: var(--x,);\n  b: VAR(--x,);\n  c: foo(a);\n}\n"]},
+{"action":0,"values":{"in":"@#{$name} foo{a:b}"},"out":["@#{$name} foo {\n  a: b;\n}\n"]},
+{"action":0,"values":{"in":"@#{$media-query}{.a{b:c}}"},"out":["@#{$media-query} {\n  .a {\n    b: c;\n  }\n}\n"]},
+{"action":0,"values":{"in":"@-#{$n}-x foo{a:b}"},"out":["@-#{$n}-x foo {\n  a: b;\n}\n"]},
+{"action":0,"values":{"in":"@foo-#{$n} a{a:b}"},"out":["@foo-#{$n} a {\n  a: b;\n}\n"]},
+{"action":0,"values":{"in":"@foo#{$n} a{a:b}"},"out":["@foo#{$n} a {\n  a: b;\n}\n"]},
+{"action":0,"values":{"in":"@media #{$q}{a{b:c}}"},"out":["@media #{$q} {\n  a {\n    b: c;\n  }\n}\n"]},
+{"action":0,"values":{"in":"@media#{$q}{a{b:c}}"},"out":["@media#{$q} {\n  a {\n    b: c;\n  }\n}\n"]},
+{"action":0,"values":{"in":"@include#{$q};"},"out":["@include#{$q};\n"]}
 ]}

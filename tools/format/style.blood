@@ -410,7 +410,7 @@ priv fn Style.at_rule(mut p: Style) -> u32 fails { kit.Fail } {
             let x = p.d.cat([format.doc.SPACE, head, if whole || gap == format.doc.HARD { gap } else { format.doc.LINE }])
             head = p.d.group(x)
             gap = format.doc.NIL
-        } else if !(less && p.s.byte(a) == '(' && format.chars.at(p.s, format.chars.skip(p.s, a + 1)) == ')') { head = p.d.cat([format.doc.SPACE, head]) }
+        } else if !(less && p.s.byte(a) == '(' && format.chars.at(p.s, format.chars.skip(p.s, a + 1)) == ')') { if !(p.lang == .Scss && a == e && p.s.byte(a) == '#') { head = p.d.cat([format.doc.SPACE, head]) } }
     }
     let tail = semi
     if stop.by == '{' {

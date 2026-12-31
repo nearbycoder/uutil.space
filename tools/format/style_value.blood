@@ -235,14 +235,14 @@ priv fn Style.list(mut p: Style, mut v: Val, c: Ctx) -> u32 {
     }
     let open = p.d.text("(")
     let end = p.d.text(")")
+    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
     if docs.is_empty() { return p.d.cat([open, end]) }
     for k in 0..docs.len() {
         if k > 0 { out.push(format.doc.LINE) }
         out.push(docs[k])
-        if k + 1 < docs.len() || (last_comma && p.lang != .Scss) { out.push(comma) }
+        if k + 1 < docs.len() || (last_comma && (p.lang != .Scss || fun == "var")) { out.push(comma) }
         if k + 1 < docs.len() && gaps[k] { out.push(format.doc.HARD) }
     }
-    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
     let sole = docs.len() == 1 && single
     if c.own && fun == "url" && docs.len() == 1 {
         out.push(end)
