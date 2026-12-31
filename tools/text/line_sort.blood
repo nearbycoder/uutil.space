@@ -1,0 +1,39 @@
+namespace text.line_sort
+
+pub fn spec() -> kit.Spec {
+    text.button([
+        text.input("One value per line", "Lines", "banana\nApple\nbanana\ncherry", 12),
+        text.check("ignoreCase", "Ignore case", true),
+        text.check("dedupe", "Dedupe", true),
+        text.check("descending", "Descending", false),
+        text.check("trim", "Trim lines", true),
+    ], "Sort & Dedupe")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let fold = text.is(i, "ignoreCase", "true")
+    let dedupe = text.is(i, "dedupe", "true")
+    let descending = text.is(i, "descending", "true")
+    let input = text.crlf(text.arg(i, "in"))
+    let seen: Map<str, u64> = Map.new()
+    let lines: Vec<str> = []
+    // The comparison key and place of each line.
+    let keys: Vec<(str, u64)> = []
+    for raw in text.cut(input, "\n") {
+        let line = if text.is(i, "trim", "true") { text.trim(raw).to_owned() } else { raw.to_owned() }
+        if line.is_empty() { continue }
+        let key = if fold { text.ucd.lower(line) } else { line.clone() }
+        if dedupe {
+            if seen.contains(key) { continue }
+            seen.insert(key.clone(), 1)
+        }
+        keys.push((move key, lines.len()))
+        lines.push(move line)
+    }
+    let out = ""
+    for k in text.sorted(keys, if descending { .Down } else { .Up }) {
+        if !out.is_empty() { kit.put(mut out, "\n") }
+        kit.put(mut out, lines[k])
+    }
+    kit.text(move out)
+}

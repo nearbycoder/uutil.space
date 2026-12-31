@@ -1,0 +1,79 @@
+namespace text.ranges
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Source text", "INFO Starting application\nINFO Loading configuration\nWARN Using defaults\nINFO Server ready\nDEBUG Health check\nINFO Request complete"),
+        text.line("ranges", "Line ranges", "1-3, 6-"),
+        text.pick("selection", "Selection", "Include|Exclude"),
+        text.pick("bounds", "Out-of-bounds ranges", "Error|Clamp"),
+        text.pick("numbers", "Original line numbers", "Include|Omit"),
+    ], "selected-lines.txt")
+}
+
+priv const MAX: u64 = 9007199254740991
+
+priv fn digits_end(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && std.text.is_ascii_digit(s.byte(j)) { j += 1 }
+    j
+}
+
+/// Reads `4`, `4-8` or `4-` as inclusive 1-based lines.
+priv fn range(part: str, lines: u64) -> (u64, u64) fails { kit.Fail } {
+    let a = digits_end(part, 0)
+    let ok = a > 0
+    let end: Option<str> = .None
+    if a < part.len() {
+        let dash = text.skip_space(part, a)
+        ok = ok && dash < part.len() && part.byte(dash) == '-'
+        if ok {
+            let from = text.skip_space(part, dash + 1)
+            ok = digits_end(part, from) == part.len()
+            end = .Some(part[from..part.len()].clone())
+        }
+    }
+    if !ok { fail .Msg("Use ranges such as 1-3, 5, 9-.") }
+    let first = text.whole(part[0..a], 1, MAX)?
+    let .Some(last) = end else { return (first, first) }
+    if last.is_empty() { return (first, lines) }
+    let to = text.whole(last, 1, MAX)?
+    if to < first { fail .Msg("Range end must not be before its start.") }
+    (first, to)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = text.lf(text.arg(i, "input"))
+    let body = if text.has_end(input, "\n") { input[0..input.len() - 1].clone() } else { move input }
+    let lines = text.cut(body, "\n")
+    let list = i.get("ranges")
+    let parts = text.cut(list, ",")
+    if lines.len() > 50_000 || parts.len() > 1000 { fail .Msg("Limit to 50,000 lines and 1,000 ranges.") }
+    let delta = Vec.filled<i32>(lines.len() + 1, 0)
+    let strict = text.is(i, "bounds", "Error")
+    for part in parts {
+        let (from, to) = range(text.trim(part), lines.len())?
+        if strict && (from > lines.len() || to > lines.len()) {
+            fail .Msg("A range exceeds the ${lines.len()} source lines.")
+        }
+        if from > lines.len() { continue }
+        delta[from - 1] += 1
+        delta[std.num.min(to, lines.len())] -= 1
+    }
+    let include = text.is(i, "selection", "Include")
+    let numbers = text.is(i, "numbers", "Include")
+    let active: i32 = 0
+    let out = ""
+    let first = true
+    for n in 0..lines.len() {
+        active += delta[n]
+        if (active > 0) != include { continue }
+        if !first { kit.put(mut out, "\n") }
+        first = false
+        if numbers {
+            std.text.push_u64(mut out, n + 1)
+            kit.put(mut out, ": ")
+        }
+        kit.put(mut out, lines[n])
+    }
+    text.done(move out)?
+}

@@ -1,0 +1,55 @@
+namespace text.literal
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Delimited text or JSON string array", "alpha | beta | | gamma"),
+        text.pick("operation", "Operation", "Split to JSON|Join JSON array"),
+        text.pick("separatorType", "Separator type", "Custom literal|Newline|Tab"),
+        text.line("separator", "Literal separator", "|"),
+        text.pick("trim", "Item whitespace", "Trim|Preserve"),
+        text.pick("empty", "Empty items", "Keep|Remove"),
+        text.pick("duplicates", "Duplicate items", "Keep|Remove"),
+    ], "split-join.txt")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let kind: view str = text.arg(i, "separatorType")
+    let separator = if kind == "Newline" { "\n" } else if kind == "Tab" { "\t" } else { i.get("separator") }
+    let split = text.is(i, "operation", "Split to JSON")
+    let raw: Vec<str> = []
+    if split {
+        if separator.is_empty() { fail .Msg("Literal separator is required.") }
+        let input = if kind == "Newline" { text.crlf(text.arg(i, "input")) } else { i.get("input") }
+        for part in text.cut(input, separator) { raw.push(part.to_owned()) }
+    } else {
+        let v = kit.strict_json(i.get("input"))?
+        let .Arr(list) = v else { fail .Msg("Enter a JSON array with at most 10000 items.") }
+        if list.len() > 10_000 { fail .Msg("Enter a JSON array with at most 10000 items.") }
+        for item in list {
+            let .Str(s) = item else { fail .Msg("Use at most 10,000 string items.") }
+            raw.push(s.clone())
+        }
+    }
+    if raw.len() > 10_000 { fail .Msg("Use at most 10,000 string items.") }
+    let clean = text.is(i, "trim", "Trim")
+    let compact = text.is(i, "empty", "Remove")
+    let unique = text.is(i, "duplicates", "Remove")
+    let seen: Map<str, u64> = Map.new()
+    let items: Vec<str> = []
+    let size: u64 = 0
+    for item in move raw {
+        let s = if clean { text.trim(item).to_owned() } else { move item }
+        if compact && s.is_empty() { continue }
+        if unique {
+            if seen.contains(s) { continue }
+            seen.insert(s.clone(), 1)
+        }
+        size += kit.js_len(s) + kit.js_len(separator)
+        items.push(move s)
+    }
+    if size > 1_000_000 { fail .Msg("Output exceeds 1 MB; shorten the separator or data.") }
+    if !split { return text.done(text.join(items, separator))? }
+    let r = text.report()
+    text.push_list(mut r, items)
+    text.done(r.out)?
+}

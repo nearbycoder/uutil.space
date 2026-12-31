@@ -1,0 +1,249 @@
+/// Shared form parts, whole-number fields and the JSON report writer.
+namespace text
+
+/// A multi-line input of a generated tool.
+@inline(never)
+pub fn area(key: str, label: str, value: str) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: value.clone(), kind: .Area { rows: 7 }, optional: false }
+}
+
+/// A one-line setting.
+@inline(never)
+pub fn line(key: str, label: str, value: str) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: value.clone(), kind: .Line, optional: false, setting: true }
+}
+
+/// A whole-number setting.
+@inline(never)
+pub fn count(key: str, label: str, value: str) -> kit.Field {
+    let f = line(key, label, value)
+    f.kind = .Number
+    f
+}
+
+/// A closed list. `options` is separated by `|`; the first one is the default.
+@inline(never)
+pub fn pick(key: str, label: str, options: str) -> kit.Field {
+    let list: Vec<(str, str)> = []
+    for o in cut(options, "|") { list.push((o.to_owned(), o.to_owned())) }
+    let first = list[0].0.clone()
+    kit.Field { key: key.clone(), label: label.clone(), value: move first, kind: .Select(move list), setting: true }
+}
+
+/// The same field, but allowed to stay empty.
+pub fn free(move f: kit.Field) -> kit.Field {
+    f.optional = true
+    f
+}
+
+/// A generated tool: one "Run tool" button and the 200,000 character limit.
+@inline(never)
+pub fn local(move fields: Vec<kit.Field>, filename: str) -> kit.Spec {
+    kit.Spec {
+        fields: move fields,
+        actions: [kit.Action { label: "Run tool" }],
+        filename: filename.clone(),
+        limit: 200_000,
+    }
+}
+
+/// The result of a generated tool, with its size limit.
+@inline(never)
+pub fn done(move s: str) -> kit.Out fails { kit.Fail } {
+    if kit.js_len(s) > 2_000_000 { fail .Msg("Result exceeds 2 MB. Reduce the input or output size.") }
+    kit.text(move s)
+}
+
+/// The field's text, borrowed.
+@inline(never)
+pub fn arg(i: kit.Input, key: str) -> view str from { i } {
+    for n in 0..i.values.len() { if i.values[n].0 == key { return i.values[n].1 } }
+    ""
+}
+
+/// Whether the field holds exactly `want`.
+@inline(never)
+pub fn is(i: kit.Input, key: str, want: str) -> bool { arg(i, key) == want }
+
+/// The digits of `t` as a number, or `.None` for a digit outside `radix`. Stops growing at 10^18.
+priv fn digits(t: str, radix: u64) -> Option<u64> {
+    if t.is_empty() { return .None }
+    let n: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if (c | 32) >= 'a' && (c | 32) <= 'z' { (c | 32) - 'a' + 10 } else { 99 }
+        if d.to_u64() >= radix { return .None }
+        if n < 1_000_000_000_000_000 { n = n * radix + d.to_u64() } else { n = 1_000_000_000_000_000_000 }
+    }
+    .Some(n)
+}
+
+/// `Number(text)` when it is a whole number, including `5.0`, `1e3` and `0x10`. Negative
+/// numbers are `.None`, because no field accepts them.
+priv fn parse_whole(text: str) -> Option<u64> {
+    let t: view str = trim(text)
+    if t.len() > 2 && t.byte(0) == '0' {
+        let k = t.byte(1) | 32
+        let radix: u64 = if k == 'x' { 16 } else if k == 'o' { 8 } else if k == 'b' { 2 } else { 0 }
+        if radix > 0 { return digits(t[2..t.len()], radix) }
+    }
+    let i: u64 = 0
+    let minus = has_at(t, 0, "-")
+    if minus || has_at(t, 0, "+") { i = 1 }
+    let ds = ""
+    let point: i64 = -1
+    while i < t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' { ds.push_byte(c) }
+        else if c == '.' && point < 0 { point = ds.len().to_i64() }
+        else { break }
+        i += 1
+    }
+    if ds.is_empty() { return .None }
+    if point < 0 { point = ds.len().to_i64() }
+    if i < t.len() {
+        if (t.byte(i) | 32) != 'e' { return .None }
+        i += 1
+        let down = i < t.len() && t.byte(i) == '-'
+        if down || (i < t.len() && t.byte(i) == '+') { i += 1 }
+        let .Some(e) = digits(t[i..t.len()], 10) else { return .None }
+        point += if down { -(e.to_i64()) } else { e.to_i64() }
+    }
+    let n: u64 = 0
+    for k in 0..ds.len() {
+        let d = (ds.byte(k) - '0').to_u64()
+        if k.to_i64() >= point {
+            if d > 0 { return .None }
+        } else if n < 1_000_000_000_000_000 {
+            n = n * 10 + d
+        } else {
+            let more = point - k.to_i64() > 1
+            n = if more { 1_000_000_000_000_000_000 } else { n * 10 + d }
+        }
+    }
+    if n > 0 {
+        let pad = point - ds.len().to_i64()
+        while pad > 0 && n < 1_000_000_000_000_000_000 { n = n * 10; pad -= 1 }
+    }
+    if minus && n > 0 { .None } else { .Some(n) }
+}
+
+/// The original tools' whole-number check.
+@inline(never)
+pub fn whole(value: str, min: u64, max: u64) -> u64 fails { kit.Fail } {
+    if parse_whole(value) is .Some(n) && n >= min && n <= max { return n }
+    fail .Msg("Enter a whole number between $min and $max.")
+}
+
+/// Writes what `JSON.stringify(value, null, 2)` writes, without building the value first.
+pub struct Report {
+    pub out: str = ""
+    priv depth: u64 = 0
+    priv first: bool = true
+}
+
+pub fn report() -> Report { Report {} }
+
+priv fn indent(mut r: Report) {
+    kit.put(mut r.out, "\n")
+    for _d in 0..r.depth { kit.put(mut r.out, "  ") }
+}
+
+/// Starts the next member or item.
+@inline(never)
+pub fn next(mut r: Report) {
+    if !r.first { kit.put(mut r.out, ",") }
+    r.first = false
+    if r.depth > 0 { indent(mut r) }
+}
+
+/// Opens `{` or `[` as the value being written.
+@inline(never)
+pub fn open(mut r: Report, bracket: str) {
+    kit.put(mut r.out, bracket)
+    r.depth += 1
+    r.first = true
+}
+
+@inline(never)
+pub fn close(mut r: Report, bracket: str) {
+    if r.depth > 0 { r.depth -= 1 }
+    if !r.first { indent(mut r) }
+    kit.put(mut r.out, bracket)
+    r.first = false
+}
+
+/// Writes `"name": ` and leaves the value to the caller.
+@inline(never)
+pub fn key(mut r: Report, name: str) {
+    next(mut r)
+    kit.push_json_str(mut r.out, name)
+    kit.put(mut r.out, ": ")
+}
+
+@inline(never)
+pub fn put_str(mut r: Report, name: str, v: str) {
+    key(mut r, name)
+    kit.push_json_str(mut r.out, v)
+}
+
+@inline(never)
+pub fn put_int(mut r: Report, name: str, n: u64) {
+    key(mut r, name)
+    std.text.push_u64(mut r.out, n)
+}
+
+/// A member whose value is already JSON.
+@inline(never)
+pub fn put_raw(mut r: Report, name: str, v: str) {
+    key(mut r, name)
+    kit.put(mut r.out, v)
+}
+
+pub fn put_bool(mut r: Report, name: str, v: bool) { put_raw(mut r, name, if v { "true" } else { "false" }) }
+
+/// A member holding an array of strings.
+@inline(never)
+pub fn put_list(mut r: Report, name: str, items: [str]) {
+    key(mut r, name)
+    push_list(mut r, items)
+}
+
+@inline(never)
+pub fn push_list(mut r: Report, items: [str]) {
+    open(mut r, "[")
+    for s in items {
+        next(mut r)
+        kit.push_json_str(mut r.out, s)
+    }
+    close(mut r, "]")
+}
+
+/// `String(Number(x.toFixed(places)))` for `0 <= x < 2^53` and at most 4 places, without the exact
+/// float printer: the fraction is peeled off digit by digit from the bits of `x`.
+@inline(never)
+pub fn rounded(x: f64, places: u32) -> str {
+    let n = x.to_u64()
+    let bits = (x - n.to_f64()).to_bits()
+    // `frac / 2^60` is the fraction. Doubles below 2^-8 lose bits that cannot reach the last place.
+    let exp = (bits >> 52) & 2047
+    let mantissa = (bits & 0xFFFFFFFFFFFFF) + 0x10000000000000
+    let down = 1015 - (if exp > 1015 { 1015 } else { exp })
+    let frac = if bits == 0 || down > 60 { 0 } else if exp > 1015 { mantissa << (exp - 1015) } else { mantissa >> down }
+    let scale: u64 = 1
+    for _p in 0..places {
+        n = n * 10 + ((frac * 10) >> 60)
+        frac = (frac * 10) & 0xFFFFFFFFFFFFFFF
+        scale = scale * 10
+    }
+    if frac >= 0x800000000000000 { n += 1 }
+    while scale > 1 && n % 10 == 0 { n = n / 10; scale = scale / 10 }
+    let out = "${n / scale}"
+    if scale > 1 {
+        kit.put(mut out, ".")
+        let rest = n % scale
+        while scale > rest * 10 && scale > 10 { kit.put(mut out, "0"); scale = scale / 10 }
+        std.text.push_u64(mut out, rest)
+    }
+    out
+}

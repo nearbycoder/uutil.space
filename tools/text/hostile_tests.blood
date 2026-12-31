@@ -1,0 +1,101 @@
+/// Every tool must return for every input. A trap here would kill the page's WASM instance.
+namespace text
+
+priv const IDS: str = "text-set-operations text-reflow-wrap text-range-extractor text-line-affixes text-column-aligner text-indentation text-line-numbering text-ngram-analyzer text-literal-splitter invisible-character-cleaner safe-template-renderer glob-pattern-tester line-sort-dedupe string-inspector string-case-converter readability-analyzer lorem-ipsum backslash-escape text-redactor unicode-inspector text-similarity text-truncate word-frequency-analyzer unicode-normalizer slug-generator"
+
+priv fn times(s: str, n: u64) -> str {
+    let out = ""
+    fill(mut out, s, n)
+    out
+}
+
+priv fn hostile() -> Vec<str> {
+    let out: Vec<str> = [
+        "", " ", "a", "é", "漢", "😀", "\u{301}", "\u{200D}", "\u{FEFF}", "\u{10FFFF}", "\u{1F1EB}", "\u{94D}",
+        "\0", "\0\u{1}\u{7F}\u{80}\u{9F}", "\r\n\r\n\r\n", "\r", "\n", "\t\u{B}\u{C}",
+        "\\", "\\u", "\\u{", "\\u{110000}", "\\x", "\\uD83D", "\"", "'", "{", "}", "{{", "{{}}", "{{a.b.c}}", "[", "]", "[[", "[]", "[[]]", "{}", "null", "[null]", "[[null]]",
+        "-1", "0", "-0", "00", "0.5", "1e400", "-1e400", "1e-400", "1e99999999999999999999", "99999999999999999999999999", "9007199254740993", "18446744073709551616", "0x", "0xFFFFFFFFFFFFFFFFFF", "1.", ".1", ".", "+", "-", "1e", "NaN", "Infinity",
+        "[1e400]", "[[1e400,-0]]", "1-", "-1-", "1-99999999999999999999", "1-2,", ",", "**/**/**", "*?*?", "a@b.c", "@", "eyJ.", "sk-", "+1 ", "1.2.3.", "Σ", "ΣΣ", "İ", "ß", "가\u{11A8}", "&", "constructor", "__proto__",
+    ]
+    out.push(times("[", 5000))
+    out.push(times("{\"a\":", 5000))
+    out.push(times("{{", 5000))
+    out.push(times("(", 5000))
+    out.push("${times("[", 60)}1${times("]", 60)}")
+    out.push(times("x", 30_000))
+    out.push(times("a ", 10_000))
+    out.push(times("漢", 5000))
+    out.push(times("\u{301}\u{323}", 5000))
+    out.push(times("👩\u{200D}", 3000))
+    out.push(times("a\n", 3000))
+    out.push(times("eyJ-", 3000))
+    out.push(times("a@a.", 3000))
+    out.push(times("sk-\"password=", 2000))
+    out.push(times("\t", 5000))
+    out
+}
+
+priv fn input_of(id: str, s: kit.Spec, action: u64) -> kit.Input {
+    let i = kit.Input { id: id.clone(), action }
+    i.env.seed = Vec.filled<u8>(64, 7)
+    for f in s.fields { i.values.push((f.key.clone(), f.value.clone())) }
+    i
+}
+
+/// Runs once. Word boundaries come from the page, so the hostile text also stands in for its answer.
+priv fn survives(mut i: kit.Input, bad: str) -> u64 {
+    let question = "words:${i.get("locale")}\n${i.get("input")}"
+    i.env.have = [(move question, "en-US\n$bad")]
+    match run(i) { .Ok(out) => out.blocks.len(), .Err(_) => 1 }
+}
+
+priv fn attack(ids: [str], each: [str]) -> u64 {
+    let done: u64 = 0
+    for id in ids {
+        let .Some(s) = spec(id) else { continue }
+        for action in 0..std.num.max(s.actions.len(), 1) + 1 {
+            for bad in each {
+                for n in 0..s.fields.len() + 1 {
+                    let i = input_of(id, s, action)
+                    // One field at a time, then every field at once.
+                    for k in 0..s.fields.len() {
+                        if n == s.fields.len() || k == n { i.values[k].1 = bad.clone() }
+                    }
+                    assert survives(mut i, bad) > 0
+                    done += 1
+                }
+                // Every option of every list, with the text fields hostile.
+                for n in 0..s.fields.len() {
+                    let .Select(options) = s.fields[n].kind else { continue }
+                    for o in options {
+                        let i = input_of(id, s, action)
+                        for k in 0..s.fields.len() { if s.fields[k].kind is .Area { .. } | .Line { i.values[k].1 = bad.clone() } }
+                        i.values[n].1 = o.0.clone()
+                        assert survives(mut i, bad) > 0
+                        done += 1
+                    }
+                }
+            }
+        }
+    }
+    done
+}
+
+test "hostile input never traps" {
+    let ids = IDS.split(" ")
+    assert ids.len() == 25
+    assert attack(ids, hostile()) > 20_000
+}
+
+test "large input stays fast and safe" {
+    let ids = IDS.split(" ")
+    let big: Vec<str> = [times("Ünï ΑΣ 漢 a@b.co\r\n", 9000), times("é", 199_000), times("a-", 99_000)]
+    for id in ids {
+        let assert .Some(s) = spec(id)
+        for text in big {
+            let i = input_of(id, s, 0)
+            i.values[0].1 = text.clone()
+            assert survives(mut i, text) > 0
+        }
+    }
+}

@@ -8,6 +8,7 @@ Package {
         Dep { name: "csv" },
         Dep { name: "math" },
         Dep { name: "net" },
+        Dep { name: "text" },
         Dep { name: "kit" },
     ]
 }

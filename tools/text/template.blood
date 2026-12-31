@@ -1,0 +1,101 @@
+namespace text.template
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("template", "Text template", "Hello {{user.name}},\nYour order {{order.id}} contains {{order.items}} items."),
+        text.area("data", "Template data (JSON)", "{\"user\":{\"name\":\"Alex\"},\"order\":{\"id\":\"DEMO-42\",\"items\":3}}"),
+        text.pick("escape", "Value escaping", "Plain text|HTML text|JSON string content"),
+        text.pick("missing", "Missing variables", "Error|Keep placeholder|Empty string"),
+    ], "rendered-template.txt")
+}
+
+/// `/^[\w$-]+(?:\.[\w$-]+)*$/`
+priv fn is_path(p: str) -> bool {
+    let empty = true
+    for k in 0..p.len() {
+        let b = p.byte(k)
+        if b == '.' {
+            if empty { return false }
+            empty = true
+        } else if text.is_word(b) || b == '$' || b == '-' {
+            empty = false
+        } else {
+            return false
+        }
+    }
+    !empty
+}
+
+/// The value at `path` as text, or `.None` when a step is missing.
+priv fn resolve(data: kit.Json, path: str) -> Option<str> fails { kit.Fail } {
+    let steps = text.cut(path, ".")
+    descend(data, steps, 0)?
+}
+
+priv fn descend(v: kit.Json, steps: [view str], n: u64) -> Option<str> fails { kit.Fail } {
+    if n >= steps.len() {
+        return .Some(if v is .Str(s) { s.clone() } else { kit.json_text(v, "") })
+    }
+    let key: view str = steps[n]
+    if key == "__proto__" || key == "constructor" || key == "prototype" { fail .Msg("Prototype-related paths are not allowed.") }
+    match v {
+        .Obj(o) => if o.get(key) is .Some(child) { return descend(child, steps, n + 1)? },
+        .Arr(list) => {
+            if key == "length" { return descend(.Num(list.len().to_f64()), steps, n + 1)? }
+            if kit.array_index(key) is .Some(k) && k < list.len() { return descend(list[k], steps, n + 1)? }
+        },
+        _ => {},
+    }
+    .None
+}
+
+/// Appends `s` with HTML's five special characters escaped.
+priv fn html(s: str) -> str {
+    let raw = ""
+    kit.esc(mut raw, s)
+    text.swap(raw, "'", "&#39;")
+}
+
+/// End of `[^{}]+` followed by `}}`, or 0. `i` is the byte after `{{`.
+priv fn placeholder_end(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() && s.byte(j) != '{' && s.byte(j) != '}' { j += 1 }
+    if j > i && text.has_at(s, j, "}}") { j } else { 0 }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let data = kit.strict_json(i.get("data"))?
+    if !(data is .Obj(_) | .Arr(_)) { fail .Msg("Template data must be a JSON object or array.") }
+    let s: view str = text.arg(i, "template")
+    let missing: view str = text.arg(i, "missing")
+    let escape: view str = text.arg(i, "escape")
+    let size = kit.js_len(s)
+    let out = ""
+    let from: u64 = 0
+    let k: u64 = 0
+    while k + 1 < s.len() {
+        if !text.has_at(s, k, "{{") { k += 1; continue }
+        let end = placeholder_end(s, k + 2)
+        if end == 0 { k += 1; continue }
+        let path: view str = text.trim(s[k + 2..end])
+        if !is_path(path) { fail .Msg("Only dotted property paths are supported; expressions are never evaluated.") }
+        let whole: view str = s[k..end + 2]
+        let value = match move resolve(data, path)? {
+            .Some(v) => if escape == "HTML text" { html(v) }
+                else if escape == "JSON string content" { text.json_content(v) }
+                else { v.clone() },
+            .None => {
+                if missing == "Error" { fail .Msg("Missing variable: $path") }
+                if missing == "Keep placeholder" { whole.to_owned() } else { "" }
+            },
+        }
+        size = size + kit.js_len(value) - kit.js_len(whole)
+        if size > 2_000_000 { fail .Msg("Rendered output exceeds 2 MB.") }
+        kit.put(mut out, s[from..k])
+        kit.put(mut out, value)
+        k = end + 2
+        from = k
+    }
+    kit.put(mut out, s[from..s.len()])
+    text.done(move out)?
+}

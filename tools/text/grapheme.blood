@@ -1,0 +1,71 @@
+/// Extended grapheme clusters (UAX #29), as `Intl.Segmenter` reports them.
+namespace text.ucd
+
+priv const EXTEND: u32 = 1
+priv const SPACING: u32 = 2
+priv const PREPEND: u32 = 3
+priv const CONTROL: u32 = 4
+priv const L: u32 = 5
+priv const V: u32 = 6
+priv const T: u32 = 7
+priv const PICTURE: u32 = 8
+priv const CONSONANT: u32 = 10
+priv const LINKER: u32 = 11
+priv const LV: u32 = 12
+priv const LVT: u32 = 13
+priv const JOINER: u32 = 14
+priv const FLAG: u32 = 15
+
+pub fn breaks() -> Vec<Span> { spans(GRAPHEME, 16) }
+
+@inline(never)
+priv fn kind(breaks: [Span], c: u32) -> u32 {
+    if c >= 0x20 && c < 0x7F { return 0 }
+    if c == 0x200D { return JOINER }
+    if c >= 0x1F1E6 && c <= 0x1F1FF { return FLAG }
+    if c >= 0xAC00 && c <= 0xD7A3 { return if (c - 0xAC00) % 28 == 0 { LV } else { LVT } }
+    class(breaks, c)
+}
+
+/// End of the cluster that starts at byte `i`.
+@inline(never)
+pub fn cluster_end(breaks: [Span], s: str, i: u64) -> u64 {
+    if i >= s.len() { return s.len() }
+    let c = text.at(s, i)
+    let j = i + text.width(c)
+    // Most text is plain ASCII, where every character stands alone.
+    if c < 128 && c != 13 && (j >= s.len() || s.byte(j) < 128) { return j }
+    let k = kind(breaks, c)
+    let flags: u64 = if k == FLAG { 1 } else { 0 }
+    // 1: a pictograph and its extenders. 2: the joiner after them.
+    let picture: u32 = if k == PICTURE { 1 } else { 0 }
+    // 1: a consonant. 2: a consonant followed by a linker.
+    let conjunct: u32 = if k == CONSONANT { 1 } else { 0 }
+    while j < s.len() {
+        let d = text.at(s, j)
+        let m = kind(breaks, d)
+        let extends = m == EXTEND || m == LINKER || m == JOINER
+        let join = if c == 13 && d == 10 { true }
+            else if k == CONTROL || m == CONTROL { false }
+            else {
+                extends || m == SPACING || k == PREPEND
+                    || (k == L && (m == L || m == V || m == LV || m == LVT))
+                    || ((k == LV || k == V) && (m == V || m == T))
+                    || ((k == LVT || k == T) && m == T)
+                    || (m == CONSONANT && conjunct == 2)
+                    || (m == PICTURE && picture == 2)
+                    || (m == FLAG && flags % 2 == 1)
+            }
+        if !join { break }
+        picture = if m == PICTURE || (picture == 1 && extends && m != JOINER) { 1 }
+            else if picture == 1 && m == JOINER { 2 } else { 0 }
+        if m == CONSONANT { conjunct = 1 }
+        else if m == LINKER { if conjunct > 0 { conjunct = 2 } }
+        else if !extends || d == 0x200C { conjunct = 0 }
+        if m == FLAG { flags += 1 } else { flags = 0 }
+        c = d
+        k = m
+        j += text.width(d)
+    }
+    j
+}

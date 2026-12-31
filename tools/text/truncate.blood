@@ -1,0 +1,56 @@
+namespace text.truncate
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text to shorten", "/api/projects/123/deployments/456"),
+        text.count("limit", "Maximum output length (including marker)", "24"),
+        text.pick("unit", "Length unit", "Grapheme clusters|Code points|UTF-8 bytes"),
+        text.pick("position", "Remove text from", "End|Start|Middle"),
+        text.free(text.line("marker", "Truncation marker", "…")),
+    ], "truncated-text.txt")
+}
+
+/// Where each piece of `s` starts, with the end of the text last.
+priv fn cuts(s: str, breaks: [text.ucd.Span], points: bool) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < s.len() {
+        at = if points { at + text.width(text.at(s, at)) } else { text.ucd.cluster_end(breaks, s, at) }
+        out.push(at)
+    }
+    out
+}
+
+priv fn weight(parts: [u64], bytes: bool, k: u64) -> u64 { if bytes { parts[k + 1] - parts[k] } else { 1 } }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let limit = text.whole(text.arg(i, "limit"), 0, 100_000)?
+    let unit: view str = text.arg(i, "unit")
+    let bytes = unit == "UTF-8 bytes"
+    let points = unit == "Code points"
+    let input = i.get("input")
+    let marker: view str = text.arg(i, "marker")
+    let breaks: Vec<text.ucd.Span> = if points { [] } else { text.ucd.breaks() }
+    let parts = cuts(input, breaks, points)
+    let n = parts.len() - 1
+    if (if bytes { input.len() } else { n }) <= limit { return text.done(move input)? }
+    let cost = if bytes { marker.len() } else { cuts(marker, breaks, points).len() - 1 }
+    if cost > limit { fail .Msg("The truncation marker exceeds the output budget.") }
+    let budget = limit - cost
+    let position: view str = text.arg(i, "position")
+    let head: u64 = 0
+    let used: u64 = 0
+    if position != "Start" {
+        let most = if position == "Middle" { (budget + 1) / 2 } else { budget }
+        while head < n && used + weight(parts, bytes, head) <= most { used += weight(parts, bytes, head); head += 1 }
+    }
+    let tail = n
+    if position != "End" {
+        while tail > head && used + weight(parts, bytes, tail - 1) <= budget { used += weight(parts, bytes, tail - 1); tail -= 1 }
+    }
+    let out = ""
+    kit.put(mut out, input[0..parts[head]])
+    kit.put(mut out, marker)
+    kit.put(mut out, input[parts[tail]..input.len()])
+    text.done(move out)?
+}

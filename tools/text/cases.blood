@@ -1,0 +1,53 @@
+namespace text.cases
+
+pub fn spec() -> kit.Spec { text.live([text.input("text value", "Input string", "hello world from uutil", 10)]) }
+
+/// Lowercase ASCII words of `s`, split at other characters and at camelCase humps.
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let last: u8 = 0
+    for k in 0..s.len() {
+        let b = s.byte(k)
+        let up = std.text.is_ascii_upper(b)
+        let next: u8 = if k + 1 < s.len() { s.byte(k + 1) } else { 0 }
+        // "fooBar" splits before B, "HTMLPage" before P.
+        let hump = up && (std.text.is_ascii_lower(last) || std.text.is_ascii_digit(last)
+            || (std.text.is_ascii_upper(last) && std.text.is_ascii_lower(next)))
+        let keep = std.text.is_ascii_alnum(b)
+        if (hump || !keep) && !word.is_empty() { out.push(move std.mem.take(mut word)) }
+        if keep { word.push_byte(std.text.ascii_lower(b) & 127) }
+        last = b
+    }
+    if !word.is_empty() { out.push(move word) }
+    out
+}
+
+/// Joins words, capitalizing each one from number `from` on.
+priv fn build(words: [str], sep: str, from: u64) -> str {
+    let out = ""
+    for n in 0..words.len() {
+        if n > 0 { kit.put(mut out, sep) }
+        let w: view str = words[n]
+        if n < from { kit.put(mut out, w); continue }
+        out.push_byte(std.text.ascii_upper(w.byte(0)) & 127)
+        kit.put(mut out, w[1..w.len()])
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s: view str = text.arg(i, "in")
+    let list = words(s)
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_str(mut r, "camelCase", build(list, "", 1))
+    text.put_str(mut r, "pascalCase", build(list, "", 0))
+    text.put_str(mut r, "snakeCase", build(list, "_", std.u64.MAX))
+    text.put_str(mut r, "kebabCase", build(list, "-", std.u64.MAX))
+    text.put_str(mut r, "titleCase", build(list, " ", 0))
+    text.put_str(mut r, "upperCase", text.ucd.upper(s))
+    text.put_str(mut r, "lowerCase", text.ucd.lower(s))
+    text.close(mut r, "}")
+    kit.text(r.out)
+}

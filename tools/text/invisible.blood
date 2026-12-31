@@ -1,0 +1,72 @@
+namespace text.invisible
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text to clean", "Hello\u{200B} world\u{A0}!\u{FEFF}"),
+        text.pick("hidden", "Zero-width spaces, word joiners, BOM and soft hyphens", "Remove|Preserve"),
+        text.pick("spaces", "Special spacing characters", "Convert to ordinary spaces|Preserve"),
+        text.pick("bidi", "Bidirectional text controls", "Preserve|Remove"),
+        text.pick("lines", "Line endings", "Preserve|LF|CRLF"),
+        text.pick("format", "Output format", "Change report|Cleaned text"),
+    ], "cleaned-text.txt")
+}
+
+/// 1 hidden, 2 spacing, 3 bidirectional control, 0 anything else.
+priv fn group(c: u32) -> u8 {
+    if c == 0xAD || c == 0x200B || c == 0x2060 || c == 0xFEFF { 1 }
+    else if c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000 { 2 }
+    else if c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) { 3 }
+    else { 0 }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input: view str = text.arg(i, "input")
+    // What each group does: "preserved", "removed" or "replaced with space".
+    let hidden = if text.is(i, "hidden", "Remove") { "removed" } else { "preserved" }
+    let spaces = if text.is(i, "spaces", "Preserve") { "preserved" } else { "replaced with space" }
+    let bidi = if text.is(i, "bidi", "Remove") { "removed" } else { "preserved" }
+    let found: Vec<(u32, u64, str)> = []
+    let cleaned = ""
+    let from: u64 = 0
+    let k: u64 = 0
+    while k < input.len() {
+        let c = text.at(input, k)
+        let end = k + text.width(c)
+        let g = group(c)
+        if g > 0 {
+            let action = if g == 1 { hidden } else if g == 2 { spaces } else { bidi }
+            if action != "preserved" {
+                kit.put(mut cleaned, input[from..k])
+                if g == 2 { kit.put(mut cleaned, " ") }
+                from = end
+            }
+            let known = false
+            for e in mut found { if e.0 == c { e.1 += 1; known = true } }
+            if !known { found.push((c, 1, action.clone())) }
+        }
+        k = end
+    }
+    kit.put(mut cleaned, input[from..input.len()])
+    let ends: view str = text.arg(i, "lines")
+    let output = if ends == "Preserve" { cleaned.clone() } else { text.lf(cleaned) }
+    if ends == "CRLF" { output = text.swap(output, "\n", "\r\n") }
+    if text.is(i, "format", "Cleaned text") { return text.done(move output)? }
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_str(mut r, "cleaned", output)
+    text.put_bool(mut r, "changed", output != input)
+    text.put_bool(mut r, "lineEndingsChanged", output != cleaned)
+    text.key(mut r, "characters")
+    text.open(mut r, "[")
+    for e in found {
+        text.next(mut r)
+        text.open(mut r, "{")
+        text.put_str(mut r, "codePoint", text.code_point(e.0))
+        text.put_int(mut r, "count", e.1)
+        text.put_str(mut r, "action", e.2)
+        text.close(mut r, "}")
+    }
+    text.close(mut r, "]")
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

@@ -1,0 +1,93 @@
+namespace text.backslash
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [text.input("Text with or without escapes", "Input", "Line one\nLine two\tTabbed", 10)],
+        actions: [kit.Action { label: "Escape" }, kit.Action { label: "Unescape", ghost: true }],
+    }
+}
+
+/// `s[from..to]` as a hexadecimal number, when every character is a hexadecimal digit.
+priv fn hex(s: str, from: u64, to: u64) -> Option<u32> {
+    if from >= to || to > s.len() { return .None }
+    let n: u32 = 0
+    for k in from..to {
+        let b = s.byte(k)
+        if !std.text.is_ascii_hexdigit(b) { return .None }
+        n = n * 16 + (if b <= '9' { b - '0' } else { (b | 32) - 'a' + 10 }).to_u32()
+    }
+    .Some(n)
+}
+
+/// Text whose escapes may name the two halves of a surrogate pair separately.
+priv struct Units { out: str = "", high: u32 = 0 }
+
+/// Appends one UTF-16 unit or code point. A half without its partner becomes U+FFFD.
+priv fn emit(mut u: Units, c: u32) {
+    if u.high > 0 {
+        let high = u.high
+        u.high = 0
+        if c >= 0xDC00 && c < 0xE000 {
+            std.text.push_scalar(mut u.out, 0x10000 + (high - 0xD800) * 1024 + (c - 0xDC00))
+            return
+        }
+        std.text.push_scalar(mut u.out, 0xFFFD)
+    }
+    if c >= 0xD800 && c < 0xDC00 { u.high = c } else { std.text.push_scalar(mut u.out, c) }
+}
+
+/// The value of the escape whose letter is at `s[k]`, and the byte after it.
+priv fn escape(s: str, k: u64) -> Option<(u32, u64)> {
+    let b = s.byte(k)
+    let simple: u32 = match b {
+        'b' => 8,
+        't' => 9,
+        'n' => 10,
+        'v' => 11,
+        'f' => 12,
+        'r' => 13,
+        '\\' | '"' | '\'' => b.to_u32(),
+        _ => 0,
+    }
+    if simple > 0 || b == '0' { return .Some((simple, k + 1)) }
+    if b == 'x' {
+        if hex(s, k + 1, k + 3) is .Some(n) { return .Some((n, k + 3)) }
+    }
+    if b != 'u' { return .None }
+    if k + 1 < s.len() && s.byte(k + 1) == '{' {
+        let end = k + 2
+        while end < s.len() && end < k + 9 && s.byte(end) != '}' { end += 1 }
+        if end < s.len() && s.byte(end) == '}' && end <= k + 8 && hex(s, k + 2, end) is .Some(n) && n <= 0x10FFFF {
+            return .Some((n, end + 1))
+        }
+    }
+    if hex(s, k + 1, k + 5) is .Some(n) { return .Some((n, k + 5)) }
+    .None
+}
+
+priv fn unescape(s: str) -> str {
+    let u = Units {}
+    let k: u64 = 0
+    while k < s.len() {
+        let c = text.at(s, k)
+        k += text.width(c)
+        if c != '\\' || k >= s.len() { emit(mut u, c); continue }
+        if escape(s, k) is .Some((n, end)) {
+            emit(mut u, n)
+            k = end
+        } else {
+            // An unknown escape keeps its backslash and the character after it.
+            emit(mut u, c)
+            let d = text.at(s, k)
+            emit(mut u, d)
+            k += text.width(d)
+        }
+    }
+    if u.high > 0 { std.text.push_scalar(mut u.out, 0xFFFD) }
+    u.out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s: view str = text.arg(i, "in")
+    kit.text(if i.action == 1 { unescape(s) } else { text.json_content(s) })
+}

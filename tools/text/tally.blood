@@ -1,0 +1,72 @@
+/// Word counting shared by the frequency tools.
+namespace text
+
+/// 1 letter, 2 number, 3 mark, 0 anything else.
+@inline(never)
+pub fn letter_class(classes: [text.ucd.Span], c: u32) -> u32 {
+    if c < 128 {
+        let b = c.to_u8()
+        return if std.text.is_ascii_alpha(b) { 1 } else if std.text.is_ascii_digit(b) { 2 } else { 0 }
+    }
+    text.ucd.class(classes, c)
+}
+
+@inline(never)
+pub fn tally(mut counts: Map<str, u64>, move word: str) {
+    let n = counts.lookup(word) ?? 0
+    counts.insert(move word, n + 1)
+}
+
+/// Entries counted at least `minimum` times: most frequent first, then in JavaScript string order.
+@inline(never)
+pub fn ranked(move counts: Map<str, u64>, minimum: u64) -> Vec<(str, u64)> {
+    let all = counts.into_entries()
+    all.retain { e => e.1 >= minimum }
+    let out: Vec<(str, u64)> = []
+    for k in sorted(all, .Frequent) { out.push((all[k].0.clone(), all[k].1)) }
+    out
+}
+
+/// By text in JavaScript string order, up or down, or by highest number and then text.
+@derive(std.Eq, Copy)
+pub enum Order { Up, Down, Frequent }
+
+priv fn compare(a: (str, u64), b: (str, u64), order: Order) -> i64 {
+    if order == .Frequent && a.1 != b.1 { return if a.1 > b.1 { -1 } else { 1 } }
+    let o = js_order(a.0, b.0)
+    let way: i64 = if o == .Less { -1 } else if o == .Greater { 1 } else { 0 }
+    if order == .Down { -way } else { way }
+}
+
+/// The places of `entries` in sorted order, equal ones as they came. A plain merge sort: the
+/// standard one is six times the size.
+@inline(never)
+pub fn sorted(entries: [(str, u64)], order: Order) -> Vec<u64> {
+    let n = entries.len()
+    let from: Vec<u64> = []
+    for k in 0..n { from.push(k) }
+    let run: u64 = 1
+    while run < n {
+        let to: Vec<u64> = []
+        let start: u64 = 0
+        while start < n {
+            let a = start
+            let mid = std.num.min(start + run, n)
+            let b = mid
+            let end = std.num.min(mid + run, n)
+            while a < mid || b < end {
+                if b == end || (a < mid && compare(entries[from[a]], entries[from[b]], order) <= 0) {
+                    to.push(from[a])
+                    a += 1
+                } else {
+                    to.push(from[b])
+                    b += 1
+                }
+            }
+            start = end
+        }
+        from = move to
+        run *= 2
+    }
+    from
+}

@@ -1,0 +1,103 @@
+namespace text.glob
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Paths (one per line)", "src/index.ts\nsrc/lib/parse.ts\nsrc/app.tsx\nREADME.md"),
+        text.line("pattern", "Glob pattern", "src/**/*.ts"),
+        text.pick("case", "Case comparison", "Sensitive|Insensitive"),
+        text.pick("output", "Output", "Report|Matched paths|Unmatched paths"),
+    ], "glob-results.txt")
+}
+
+/// `?`, `*`, `**` and `**/`, as values no character can have.
+priv const ONE: u32 = 0x110000
+priv const STAR: u32 = 0x110001
+priv const ALL: u32 = 0x110002
+priv const DIRS: u32 = 0x110003
+
+priv fn compile(p: str) -> Vec<u32> fails { kit.Fail } {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < p.len() {
+        let c = text.at(p, i)
+        i += text.width(c)
+        if c == '\\' {
+            if i >= p.len() { fail .Msg("A backslash must escape a following character.") }
+            c = text.at(p, i)
+            i += text.width(c)
+        } else if c == '[' || c == ']' || c == '{' || c == '}' {
+            fail .Msg("Character classes and brace expansion are not supported; escape brackets for literals.")
+        } else if c == '?' {
+            c = ONE
+        } else if c == '*' {
+            if text.has_at(p, i, "*/") { c = DIRS; i += 2 }
+            else if text.has_at(p, i, "*") { c = ALL; i += 1 }
+            else { c = STAR }
+        }
+        out.push(c)
+    }
+    out
+}
+
+/// Runs the pattern over the whole path, tracking every reachable position at once.
+priv fn matches(tokens: [u32], path: str) -> bool {
+    let chars: Vec<u32> = []
+    let i: u64 = 0
+    while i < path.len() {
+        let c = text.at(path, i)
+        chars.push(c)
+        i += text.width(c)
+    }
+    let on = Vec.filled<bool>(chars.len() + 1, false)
+    on[0] = true
+    for t in tokens {
+        // `old` is the previous row's value one place back; `any` is whether one was set before it.
+        let old = on[0]
+        let any = on[0]
+        if t < STAR { on[0] = false }
+        for j in 1..on.len() {
+            let c = chars[j - 1]
+            let above = on[j]
+            on[j] = if t == STAR || t == ALL { above || (on[j - 1] && (t == ALL || c != '/')) }
+                else if t == DIRS { above || (any && c == '/') }
+                else if t == ONE { old && c != '/' }
+                else { old && c == t }
+            any = any || above
+            old = above
+        }
+    }
+    on[chars.len()]
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input: view str = text.arg(i, "input")
+    let pattern: view str = text.arg(i, "pattern")
+    let clean = text.crlf(input)
+    let paths = text.cut(clean, "\n")
+    paths.retain { p => !p.is_empty() }
+    if paths.len() > 1000 || kit.js_len(input) > 100_000 || kit.js_len(pattern) > 256 {
+        fail .Msg("Limit to 1,000 paths, 100,000 input characters and a 256-character pattern.")
+    }
+    if text.has_break(pattern) { fail .Msg("Use a single-line pattern.") }
+    let fold = text.is(i, "case", "Insensitive")
+    let tokens = compile(if fold { text.ucd.lower(pattern) } else { pattern.to_owned() })?
+    let hit: Vec<str> = []
+    let miss: Vec<str> = []
+    for p in paths {
+        let ok = if fold { matches(tokens, text.ucd.lower(p)) } else { matches(tokens, p) }
+        if ok { hit.push(p.to_owned()) } else { miss.push(p.to_owned()) }
+    }
+    let output: view str = text.arg(i, "output")
+    if output == "Matched paths" { return text.done(text.join(hit, "\n"))? }
+    if output == "Unmatched paths" { return text.done(text.join(miss, "\n"))? }
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_str(mut r, "pattern", pattern)
+    text.put_int(mut r, "total", paths.len())
+    text.put_int(mut r, "matchedCount", hit.len())
+    text.put_int(mut r, "unmatchedCount", miss.len())
+    text.put_list(mut r, "matched", hit)
+    text.put_list(mut r, "unmatched", miss)
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

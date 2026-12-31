@@ -1,0 +1,67 @@
+namespace text.numbering
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "Text lines", "first step\n\nsecond step\nthird step"),
+        text.pick("operation", "Operation", "Add numbers|Remove numbers"),
+        text.count("start", "Starting number", "1"),
+        text.count("step", "Increment", "1"),
+        text.line("separator", "Number separator", ". "),
+        text.pick("padding", "Number padding", "None|Spaces|Zeros"),
+        text.pick("blank", "Blank lines", "Skip|Number"),
+    ], "numbered-lines.txt")
+}
+
+/// Where the text after `  12<separator>` starts, or 0.
+priv fn numbered(line: str, separator: str) -> u64 {
+    let k: u64 = 0
+    while k < line.len() && line.byte(k) == ' ' { k += 1 }
+    let from = k
+    while k < line.len() && std.text.is_ascii_digit(line.byte(k)) { k += 1 }
+    if k > from && text.has_at(line, k, separator) { k + separator.len() } else { 0 }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let separator: view str = text.arg(i, "separator")
+    let gap = kit.js_len(separator)
+    if gap > 1000 { fail .Msg("Keep the separator at most 1,000 characters long.") }
+    let input = text.crlf(text.arg(i, "input"))
+    let trailing = text.has_end(input, "\n")
+    let end = if trailing { input.len() - 1 } else { input.len() }
+    let body = input[0..end].clone()
+    let lines = text.cut(body, "\n")
+    if lines.len() > 10_000 || text.has_break(separator) {
+        fail .Msg("Use at most 10,000 lines and a single-line separator.")
+    }
+    let start = text.whole(text.arg(i, "start"), 0, 1_000_000)?
+    let step = text.whole(text.arg(i, "step"), 1, 1_000_000)?
+    let every = text.is(i, "blank", "Number")
+    let count: u64 = 0
+    for line in lines { if every || !text.is_blank(line) { count += 1 } }
+    let last = "${start + (if count > 0 { count - 1 } else { 0 }) * step}"
+    let add = text.is(i, "operation", "Add numbers")
+    if add && kit.js_len(input) + count * (last.len() + gap) > 1_000_000 {
+        fail .Msg("Numbered output exceeds 1 MB; shorten the separator or reduce lines.")
+    }
+    let padding: view str = text.arg(i, "padding")
+    let wide = if padding == "None" { 0 } else { last.len() }
+    let pad = if padding == "Zeros" { "0" } else { " " }
+    let number = start
+    let out = ""
+    for k in 0..lines.len() {
+        if k > 0 { kit.put(mut out, "\n") }
+        let line: view str = lines[k]
+        if !add {
+            kit.put(mut out, line[numbered(line, separator)..line.len()])
+            continue
+        }
+        if every || !text.is_blank(line) {
+            text.put_padded(mut out, number, wide, pad)
+            kit.put(mut out, separator)
+            number += step
+        }
+        kit.put(mut out, line)
+    }
+    if trailing { kit.put(mut out, "\n") }
+    text.done(move out)?
+}

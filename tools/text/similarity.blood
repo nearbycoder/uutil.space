@@ -1,0 +1,105 @@
+namespace text.similarity
+
+pub fn spec() -> kit.Spec {
+    text.local([
+        text.area("input", "First text", "kitten"),
+        text.free(text.area("other", "Second text (may be empty)", "sitting")),
+        text.pick("unit", "Comparison units", "Code points|Grapheme clusters|Whitespace-separated words"),
+        text.pick("case", "Letter case", "Preserve|Ignore case"),
+        text.pick("normalization", "Unicode normalization", "NFC|None"),
+        text.pick("whitespace", "Whitespace", "Preserve|Trim and collapse"),
+    ], "text-similarity.json")
+}
+
+priv fn prepare(i: kit.Input, field: str) -> str fails { kit.Fail } {
+    let s = i.get(field)
+    if kit.js_len(s) > 20_000 { fail .Msg("Each text must be at most 20,000 characters.") }
+    let nfc = text.is(i, "normalization", "NFC")
+    if nfc { s = text.ucd.normalize(s, "NFC") }
+    if text.is(i, "case", "Ignore case") { s = text.ucd.lower(s) }
+    if text.is(i, "whitespace", "Trim and collapse") { s = text.join(words(s), " ") }
+    if nfc { text.ucd.normalize(s, "NFC") } else { s }
+}
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = text.skip_space(s, 0)
+    while from < s.len() {
+        let end = text.skip_word(s, from)
+        out.push(s[from..end].clone())
+        from = text.skip_space(s, end)
+    }
+    out
+}
+
+/// The units of `s`, each replaced by its number in `seen`.
+priv fn units(s: str, unit: str, breaks: [text.ucd.Span], mut seen: Map<str, u32>) -> Vec<u32> {
+    let parts: Vec<str> = []
+    if unit == "Whitespace-separated words" {
+        parts = words(s)
+    } else {
+        let from: u64 = 0
+        while from < s.len() {
+            let end = if unit == "Code points" { from + text.width(text.at(s, from)) } else { text.ucd.cluster_end(breaks, s, from) }
+            parts.push(s[from..end].clone())
+            from = end
+        }
+    }
+    let out: Vec<u32> = []
+    for p in move parts {
+        let id = seen.lookup(p) ?? seen.len().to_u32()
+        if id.to_u64() == seen.len() { seen.insert(move p, id) }
+        out.push(id)
+    }
+    out
+}
+
+/// Levenshtein distance with one row of state.
+priv fn distance(a: [u32], b: [u32]) -> u64 {
+    let row: Vec<u32> = []
+    for j in 0..b.len() + 1 { row.push(j.to_u32()) }
+    for x in a {
+        let diagonal = row[0]
+        row[0] = diagonal + 1
+        for j in 0..b.len() {
+            let above = row[j + 1]
+            let best = diagonal + (if x == b[j] { 0 } else { 1 })
+            if above + 1 < best { best = above + 1 }
+            if row[j] + 1 < best { best = row[j] + 1 }
+            row[j + 1] = best
+            diagonal = above
+        }
+    }
+    row[b.len()].to_u64()
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let unit: view str = text.arg(i, "unit")
+    let breaks: Vec<text.ucd.Span> = if unit == "Grapheme clusters" { text.ucd.breaks() } else { [] }
+    let seen: Map<str, u32> = Map.new()
+    let left = prepare(i, "input")?
+    let right = prepare(i, "other")?
+    let a = units(left, unit, breaks, mut seen)
+    let b = units(right, unit, breaks, mut seen)
+    if a.len() > 2000 || b.len() > 2000 { fail .Msg("Use at most 2,000 comparison units per text.") }
+    let d = distance(a, b)
+    let longest = std.num.max(a.len(), b.len())
+    let shortest = std.num.min(a.len(), b.len())
+    let prefix: u64 = 0
+    while prefix < shortest && a[prefix] == b[prefix] { prefix += 1 }
+    let suffix: u64 = 0
+    while suffix < shortest - prefix && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix] { suffix += 1 }
+    let score = if longest == 0 { 100.0 } else { 100.0 * (1.0 - d.to_f64() / longest.to_f64()) }
+    let r = text.report()
+    text.open(mut r, "{")
+    text.put_str(mut r, "units", unit)
+    text.put_int(mut r, "firstLength", a.len())
+    text.put_int(mut r, "secondLength", b.len())
+    text.put_int(mut r, "editDistance", d)
+    text.put_raw(mut r, "similarityPercent", text.rounded(score, 4))
+    text.put_bool(mut r, "equal", d == 0)
+    text.put_int(mut r, "commonPrefixUnits", prefix)
+    text.put_int(mut r, "commonSuffixUnits", suffix)
+    text.close(mut r, "}")
+    text.done(r.out)?
+}

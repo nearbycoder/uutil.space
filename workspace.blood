@@ -14,6 +14,7 @@ Workspace {
         "tools/csv",
         "tools/math",
         "tools/net",
+        "tools/text",
         "wasm/auth",
         "wasm/core",
         "wasm/css",
@@ -29,6 +30,8 @@ Workspace {
         "wasm/netcalc",
         "wasm/netlist",
         "wasm/shell",
+        "wasm/text",
+        "wasm/unicode",
     ]
     // The HTTP server uses the clock, certificate files and sockets.
     grants: [

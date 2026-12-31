@@ -1,0 +1,90 @@
+namespace text
+
+/// Turns figures and notes into text blocks, because fixtures compare text only.
+priv fn flat(i: kit.Input) -> Result<kit.Out, kit.Fail> {
+    match move run(i) {
+        .Ok(out) => {
+            let texts: Vec<kit.Block> = []
+            for b in out.blocks {
+                match b {
+                    .Metrics(items) => {
+                        for m in items {
+                            texts.push(.Text { text: m.0.clone() })
+                            texts.push(.Text { text: m.1.clone() })
+                        }
+                    },
+                    .Note { text, .. } => texts.push(.Text { text: text.clone() }),
+                    _ => {},
+                }
+            }
+            .Ok(kit.blocks(move texts))
+        },
+        .Err(e) => .Err(move e),
+    }
+}
+
+test "text metrics golden" {
+    provide { std.sys.Host } {
+        let bad = golden.replay("tests/golden/text-metrics", spec, flat)
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.len() == 0
+    }
+}
+
+priv fn lorem_of(count: str, seed: u8) -> str {
+    let i = kit.Input { id: "lorem-ipsum", values: [("count", count.clone())] }
+    i.env.seed = Vec.filled<u8>(64, seed)
+    match run(i) {
+        .Ok(out) => if out.blocks[0] is .Text { text, .. } { text.clone() } else { "" },
+        .Err(_) => "",
+    }
+}
+
+test "lorem ipsum keeps the original shape" {
+    let words = "lorem ipsum dolor sit amet consectetur adipiscing elit integer viverra phasellus ornare placerat volutpat fermentum ultricies facilisi dictum scelerisque tempor".split(" ")
+    let counts = Vec.filled<u64>(words.len(), 0)
+    let lengths = Vec.filled<u64>(20, 0)
+    let out = lorem_of("300", 1)
+    let paragraphs = out.split("\n\n")
+    assert paragraphs.len() == 300
+    for p in 0..paragraphs.len() {
+        let sentences = paragraphs[p].split(". ")
+        assert sentences.len() == 3 + p % 3
+        for s in sentences {
+            assert std.text.is_ascii_upper(s.byte(0))
+            let list = s.split(" ")
+            assert list.len() >= 8 && list.len() <= 16
+            lengths[list.len()] += 1
+            for w in list {
+                let word = swap(std.text.ascii_lower_str(w), ".", "")
+                let known = false
+                for k in 0..words.len() { if words[k] == word { counts[k] += 1; known = true } }
+                assert known
+            }
+        }
+    }
+    // 1,200 sentences of about 12 words: each word is expected 720 times, each length 133 times.
+    for n in counts { assert n > 580 && n < 860 }
+    for k in 8..17 { assert lengths[k] > 85 && lengths[k] < 185 }
+    assert lorem_of("3", 1) != lorem_of("3", 2)
+    assert lorem_of("3", 1) == lorem_of("3", 1)
+}
+
+test "lorem ipsum reads its count like parseInt" {
+    for one in ["", "0", "-4", "abc", "1.9", "1"] { assert lorem_of(one, 3).split("\n\n").len() == 1 }
+    assert lorem_of(" +12abc", 3).split("\n\n").len() == 12
+    assert lorem_of("1001", 3) == ""
+}
+
+test "unicode inspector refuses text that would exhaust memory" {
+    let long = ""
+    fill(mut long, "a", 50_001)
+    assert run(kit.Input { id: "unicode-inspector", values: [("in", move long)] }) is .Err(_)
+}
+
+test "a sigma ends a word only where JavaScript says so" {
+    assert text.ucd.lower("ΑΣ") == "ας"
+    assert text.ucd.lower("Σ ΑΣ. ΑΣ.Α ΑΣ'") == "σ ας. ασ.α ας'"
+    assert text.ucd.lower("ΑΣϼ ϼΣ ΑΣµ ΑΣı ΑΣⅎ") == "ασϼ ϼς ασµ ασı ασⅎ"
+    assert text.ucd.lower("ΑΣᱸ ΑΣᱸΑ ΑΣ漢") == "αςᱸ ασᱸα ας漢"
+}

@@ -1,0 +1,49 @@
+namespace text.code_points
+
+pub fn spec() -> kit.Spec {
+    text.button([text.input("Text, emoji, or symbols", "Unicode text", "Hello 👋 café", 12)], "Inspect Characters")
+}
+
+/// Each character becomes about 200 bytes of report, so long text would exhaust the page's memory.
+priv const LIMIT: u64 = 50_000
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s: view str = text.arg(i, "in")
+    if text.chars(s) > LIMIT { fail .Msg("Inspect at most 50,000 characters at a time.") }
+    let r = text.report()
+    text.open(mut r, "[")
+    let position: u64 = 0
+    let k: u64 = 0
+    while k < s.len() {
+        let c = text.at(s, k)
+        let end = k + text.width(c)
+        text.next(mut r)
+        text.open(mut r, "{")
+        text.put_int(mut r, "position", position)
+        let name = if c == ' ' { "SPACE" } else if c == '\n' { "\\n" } else if c == '\r' { "\\r" } else if c == '\t' { "\\t" } else { "" }
+        text.put_str(mut r, "character", if name.is_empty() { s[k..end] } else { name })
+        text.put_str(mut r, "codePoint", text.code_point(c))
+        text.put_int(mut r, "decimal", c.to_u64())
+        let utf8 = ""
+        for b in k..end {
+            if b > k { kit.put(mut utf8, " ") }
+            std.text.push_hex_u64_upper(mut utf8, s.byte(b).to_u64(), 2)
+        }
+        text.put_str(mut r, "utf8", utf8)
+        let utf16 = ""
+        if c < 0x10000 {
+            std.text.push_hex_u64_upper(mut utf16, c.to_u64(), 4)
+            position += 1
+        } else {
+            std.text.push_hex_u64_upper(mut utf16, (0xD800 + (c - 0x10000) / 1024).to_u64(), 4)
+            kit.put(mut utf16, " ")
+            std.text.push_hex_u64_upper(mut utf16, (0xDC00 + (c - 0x10000) % 1024).to_u64(), 4)
+            position += 2
+        }
+        text.put_str(mut r, "utf16", utf16)
+        text.close(mut r, "}")
+        k = end
+    }
+    text.close(mut r, "]")
+    kit.text(r.out)
+}
