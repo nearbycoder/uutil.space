@@ -1,0 +1,76 @@
+namespace json.query_string
+
+pub fn spec() -> kit.Spec {
+    json.converter("converted.txt", ("?tag=api&tag=tools&page=2", "{\"tag\":[\"api\",\"tools\"],\"page\":2,\"active\":true}"), ("JSON → Query", "Query → JSON"))
+}
+
+/// `application/x-www-form-urlencoded` text.
+priv fn encode(mut out: str, s: str) {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '*' || c == '-' || c == '.' || c == '_' {
+            json.put_byte(mut out, c)
+        } else if c == ' ' {
+            kit.put(mut out, "+")
+        } else {
+            kit.put(mut out, "%")
+            json.put_hex(mut out, c, 'A')
+        }
+    }
+}
+
+priv fn to_json(text: str) -> kit.Json {
+    let q = json.trim(text)
+    let from: u64 = 0
+    // The first `?` ends an address; two more may be stray.
+    if q.contains("?") { from = (q.find("?") ?? 0) + 1 }
+    for _n in 0..2 { if from > 0 && from < q.len() && q.byte(from) == '?' { from += 1 } }
+    let keys: Map<str, u64> = Map.new()
+    let items: Vec<(str, Vec<kit.Json>)> = []
+    while from < q.len() {
+        let end = q.find_from("&", from) ?? q.len()
+        if end > from {
+            let pair: view str = q[from..end]
+            let eq = pair.find("=") ?? pair.len()
+            let key = json.percent_decode(pair[0..eq], true)
+            let val: kit.Json = .Str(if eq < pair.len() { json.percent_decode(pair[eq + 1..pair.len()], true) } else { "" })
+            if keys.lookup(key) is .Some(at) {
+                items[at].1.push(move val)
+            } else {
+                keys.insert(key.clone(), items.len())
+                items.push((move key, [move val]))
+            }
+        }
+        from = end + 1
+    }
+    let out: Vec<(str, kit.Json)> = []
+    for pair in move items {
+        let (key, vals) = move pair
+        out.push((move key, (if vals.len() == 1 { vals[0].clone() } else { .Arr(move vals) })))
+    }
+    .Obj(kit.JsonObj.from_items(move out))
+}
+
+priv fn append(mut out: str, key: str, v: kit.Json) {
+    if !out.is_empty() { kit.put(mut out, "&") }
+    encode(mut out, key)
+    kit.put(mut out, "=")
+    if v is .Null { return }
+    encode(mut out, json.scalar(v))
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let text = i.get("in")
+    if i.action == 1 { return kit.text(kit.print(to_json(text))) }
+    let v = kit.parse_json(text)?
+    let .Obj(o) = v else { fail kit.bad("Query string input must be a JSON object.") }
+    let out = ""
+    for p in o.items {
+        if p.1 is .Arr(xs) {
+            for x in xs { append(mut out, p.0, x) }
+        } else {
+            append(mut out, p.0, p.1)
+        }
+    }
+    kit.text(move out)
+}

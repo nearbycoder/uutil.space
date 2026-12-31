@@ -1,0 +1,16 @@
+namespace json.format
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "{\"foo\":\"bar\"}", title: "JSON", placeholder: "{\"foo\":\"bar\"}", value: "{\"project\":\"uutil.space\",\"ok\":true}", kind: .Area { rows: 14 } },
+        ],
+        actions: [kit.Action { label: "Format" }, kit.Action { label: "Minify", ghost: true }, kit.Action { label: "Validate", ghost: true }],
+        filename: "formatted.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let v = kit.parse_json(i.get("in"))?
+    kit.text(if i.action == 2 { "Valid JSON" } else { kit.json_text(v, if i.action == 1 { "" } else { "  " }) })
+}

@@ -4,9 +4,9 @@ Package {
     src: "."
     caps: []
     deps: [
-        Dep { name: "core" },
         Dep { name: "csv" },
         Dep { name: "encode" },
+        Dep { name: "json" },
         Dep { name: "math" },
         Dep { name: "net" },
         Dep { name: "text" },

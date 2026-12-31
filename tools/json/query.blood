@@ -1,0 +1,119 @@
+namespace json.query
+
+priv const FIELDS: [[str; 5]; 8] = [
+    ["area", "input", "JSON records", "[{\"name\":\"Alex\",\"status\":\"active\",\"score\":92},{\"name\":\"Sam\",\"status\":\"inactive\",\"score\":88},{\"name\":\"Riley\",\"status\":\"active\",\"score\":95}]", ""],
+    ["line?", "key", "Filter property", "status", "Exact top-level property name. Leave blank to include all records."],
+    ["choice", "operator", "Comparison", "Equals", "Equals|Not equals|Contains|Greater than|Less than|Exists|Missing"],
+    ["line?", "value", "Comparison value (JSON scalar)", "\"active\"", "Use quoted strings, numbers, booleans, or null. Not used by Exists/Missing."],
+    ["area?", "columns", "Output properties (one per line)", "name\nscore", "Leave blank for all properties. Missing selected properties are omitted."],
+    ["line?", "sort", "Sort property", "score", ""],
+    ["choice", "order", "Sort direction", "Descending", "Ascending|Descending"],
+    ["line", "limit", "Result limit", "100", ""],
+]
+
+pub fn spec() -> kit.Spec { json.form("queried-records.json", FIELDS) }
+
+/// Orders two scalars: null, false and true, numbers, then text.
+priv fn compare(a: kit.Json, b: kit.Json) -> Ordering {
+    match a {
+        .Str(x) => if b is .Str(y) { return json.order(x, y) },
+        .Num(x) => if b is .Num(y) { return if x < y { .Less } else if x > y { .Greater } else { .Equal } },
+        .Bool(x) => if b is .Bool(y) { return if x == y { .Equal } else if y { .Less } else { .Greater } },
+        .Null => if b is .Null { return .Equal },
+        _ => {},
+    }
+    .Less
+}
+
+priv fn keep(row: kit.JsonObj, key: str, op: str, want: kit.Json) -> bool {
+    if key.is_empty() { return true }
+    let .Some(v) = row.get(key) else { return op == "Missing" }
+    match op {
+        "Exists" => true,
+        "Missing" => false,
+        "Equals" => compare(v, want) == .Equal,
+        "Not equals" => compare(v, want) != .Equal,
+        "Contains" => if v is .Str(s) && want is .Str(part) { s.contains(part) } else { false },
+        _ => if v is .Num(_) && want is .Num(_) { compare(v, want) == (if op == "Less than" { Ordering.Less } else { Ordering.Greater }) } else { false },
+    }
+}
+
+/// The scalar to compare with, checked against the operator.
+priv fn comparison(op: str, text: str) -> kit.Json fails { kit.Fail } {
+    let want = kit.strict_json(text)?
+    if want is .Arr(_) | .Obj(_) { fail kit.bad("Comparison must be a JSON scalar.") }
+    if op.ends_with(" than") && !(want is .Num(_)) { fail kit.bad("Numeric comparisons require a number.") }
+    if op == "Contains" && !(want is .Str(_)) { fail kit.bad("Contains requires a string.") }
+    want
+}
+
+priv fn sort_rows(mut rows: Vec<view kit.JsonObj>, key: str, descending: bool) fails { kit.Fail } {
+    let kind = ""
+    for row in rows {
+        let .Some(v) = row.get(key) else { continue }
+        let t = json.type_name(v)
+        if t == "null" { continue }
+        if t == "array" || t == "object" || (!kind.is_empty() && kind != t) {
+            fail kit.bad("Sort values must share one primitive type.")
+        }
+        kind = move t
+    }
+    rows.sort_by { a, b => ranked(a.get(key), b.get(key), descending) }
+}
+
+/// Missing and null values stay last in both directions.
+priv fn ranked(a: Option<view kit.Json>, b: Option<view kit.Json>, descending: bool) -> Ordering {
+    if a is .Some(x) && !(x is .Null) {
+        if b is .Some(y) && !(y is .Null) { return if descending { compare(y, x) } else { compare(x, y) } }
+        return .Less
+    }
+    if b is .Some(y) && !(y is .Null) { .Greater } else { .Equal }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.strict_json(i.get("input"))?
+    let key = i.get("key")
+    let op = i.get("operator")
+    let all: Vec<view kit.JsonObj> = []
+    let ok = false
+    if doc is .Arr(xs) {
+        ok = xs.len() <= 5000
+        for x in xs {
+            let .Obj(o) = x else { ok = false; break }
+            let row: view kit.JsonObj = o
+            all.push(row)
+        }
+    }
+    if !ok { fail kit.bad("Provide an array of at most 5,000 JSON objects.") }
+    let limit = kit.integer(i.get("limit"), 1, 5000)?.to_u64()
+    let want: kit.Json = if key.is_empty() || op == "Exists" || op == "Missing" { .Null } else { comparison(op, i.get("value"))? }
+    let total = all.len()
+    let rows: Vec<view kit.JsonObj> = []
+    for row in all { if keep(row, key, op, want) { rows.push(row) } }
+    let matched = rows.len()
+    let sort = i.get("sort")
+    if !sort.is_empty() { sort_rows(mut rows, sort, i.get("order") != "Ascending")? }
+    let columns: Vec<str> = []
+    let seen: Map<str, u64> = Map.new()
+    for c in json.lines(i.get("columns")) {
+        if c.is_empty() { continue }
+        if seen.contains(c) { fail kit.bad("Output properties must be unique.") }
+        seen.insert(c.clone(), 0)
+        columns.push(c.clone())
+    }
+    let out: Vec<kit.Json> = []
+    for row in rows {
+        if out.len() == limit { break }
+        if columns.is_empty() { out.push(.Obj(row.to_owned())); continue }
+        let items: Vec<(str, kit.Json)> = []
+        for c in columns { if row.get(c) is .Some(v) { items.push((c.clone(), v.to_owned())) } }
+        out.push(.Obj(kit.JsonObj.from_items(move items)))
+    }
+    json.printed(json.record([
+        ("total", json.count(total)),
+        ("matched", json.count(matched)),
+        ("returned", json.count(out.len())),
+        ("truncated", .Bool(matched > limit)),
+        ("rows", .Arr(move out)),
+    ]))?
+}

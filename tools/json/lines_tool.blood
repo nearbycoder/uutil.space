@@ -1,0 +1,26 @@
+namespace json.lines_tool
+
+pub fn spec() -> kit.Spec {
+    json.converter("converted.json", ("One JSON value per line or a JSON array", "{\"event\":\"deploy\",\"status\":\"started\"}\n{\"event\":\"deploy\",\"status\":\"complete\"}"), ("JSONL to JSON", "JSON to JSONL"))
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let text = i.get("in")
+    if i.action == 1 {
+        let v = kit.parse_json(text)?
+        let .Arr(xs) = v else { return kit.text(kit.json_text(v, "")) }
+        let out = ""
+        for n in 0..xs.len() {
+            if n > 0 { kit.put(mut out, "\n") }
+            kit.push_json(mut out, xs[n], "")
+        }
+        return kit.text(move out)
+    }
+    let all: Vec<kit.Json> = []
+    for raw in json.lines(text) {
+        let t = json.trim(raw).to_owned()
+        if t.is_empty() { continue }
+        all.push(kit.parse_json(t) catch { _ => fail kit.bad("Line ${all.len() + 1} is not valid JSON.") })
+    }
+    kit.text(kit.print(.Arr(move all)))
+}

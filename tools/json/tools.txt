@@ -1,0 +1,22 @@
+# tool-id  namespace
+json-format-validate           format
+json-path-explorer             path
+json-lines-converter           lines_tool
+env-json-converter             env
+query-string-converter         query_string
+json-structural-diff           diff
+json-merge-patch               merge_patch
+json-pointer-editor            pointer
+json-key-sorter                sorter
+json-schema-inference          infer
+json-sql-insert                sql_insert
+json-flatten-unflatten         flatten
+json-array-query               query
+json-array-chunker             chunker
+json-record-indexer            indexer
+json-array-zip                 zip
+json-tree-inspector            tree
+json-string-codec              codec
+json-array-set                 sets
+sql-in-clause                  sql_in
+json-schema-validator          schema

@@ -1,0 +1,57 @@
+namespace json.codec
+
+priv const FIELDS: [[str; 5]; 4] = [
+    ["area", "input", "Text or JSON string literal", "Hello \"developer\"\nA second line", ""],
+    ["choice", "operation", "Operation", "Encode", "Encode|Decode"],
+    ["line", "layers", "Encoding / decoding layers", "1", ""],
+    ["choice", "ascii", "Encoded characters", "Keep Unicode", "Keep Unicode|ASCII escapes"],
+]
+
+pub fn spec() -> kit.Spec { json.form("json-string.txt", FIELDS) }
+
+/// `\uXXXX` for one UTF-16 unit.
+priv fn push_unit(mut out: str, unit: u32) {
+    kit.put(mut out, "\\u")
+    for part in [unit >> 8, unit & 255] { json.put_hex(mut out, part.to_u8(), 'a') }
+}
+
+/// Escapes everything outside printable ASCII, emoji as surrogate pairs.
+priv fn ascii(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) < 127 { i += 1; continue }
+        kit.put(mut out, s[from..i])
+        let d = std.text.decode_char(s, i)
+        let c: u32 = d.c
+        if c >= 0x10000 {
+            push_unit(mut out, 0xD800 + ((c - 0x10000) >> 10))
+            push_unit(mut out, 0xDC00 + ((c - 0x10000) & 1023))
+        } else {
+            push_unit(mut out, c)
+        }
+        i += d.len
+        from = i
+    }
+    kit.put(mut out, s[from..s.len()])
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let text = i.get("input")
+    let encode = i.get("operation") != "Decode"
+    for n in 1..=kit.integer(i.get("layers"), 1, 8)? {
+        if encode {
+            let quoted = ""
+            kit.push_json_str(mut quoted, text)
+            text = if i.get("ascii") == "ASCII escapes" { ascii(quoted) } else { quoted }
+        } else {
+            let v = kit.parse_json(text) catch { _ => fail kit.bad("Layer $n is not a valid quoted JSON string.") }
+            let .Str(s) = v else { fail kit.bad("Layer $n must decode to a string.") }
+            text = s.clone()
+        }
+        if kit.js_len(text) > 1_000_000 { fail kit.bad("Intermediate output exceeds 1 MB. Use fewer layers.") }
+    }
+    json.finish(move text)?
+}

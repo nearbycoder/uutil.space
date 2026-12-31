@@ -1,0 +1,525 @@
+/// Checks a value against a schema with the messages of the original validator (jsonschema 1.x):
+/// keywords run in the order they are written, and errors inside `anyOf` and `oneOf` are listed.
+namespace json.schema
+
+/// One problem and the JSON Pointer of the value that has it.
+pub struct Issue { path: str, property: kit.Json, message: str }
+
+pub struct Checker {
+    /// Steps left before the check gives up.
+    budget: u64 = 30_000_000
+    depth: u64 = 0
+    /// Keys and positions from the document's root to the current value.
+    path: Vec<kit.Json> = []
+    issues: Vec<Issue> = []
+    /// Compiled patterns by their text.
+    known: Map<str, u64> = Map.new()
+    programs: Vec<json.regex.Program> = []
+    env: kit.Env
+}
+
+/// Nested checks allowed at once; each level takes stack space.
+priv const DEEPEST: u64 = 800
+
+@inline(never)
+pub fn Checker.spend(mut c: Checker, steps: u64) fails { kit.Fail } {
+    if c.budget <= steps { fail json.too_slow() }
+    c.budget -= steps
+}
+
+@inline(never)
+priv fn Checker.issue(mut c: Checker, message: str) -> Issue fails { kit.Fail } {
+    let path = ""
+    let property: kit.Json = .Str("")
+    for i in 0..c.path.len() {
+        property = c.path[i].clone()
+        json.push_segment(mut path, json.scalar(property))
+    }
+    c.spend(message.len() + path.len() + 50)?
+    Issue { path: move path, property: move property, message: message.clone() }
+}
+
+@inline(never)
+priv fn Checker.report(mut c: Checker, message: str) fails { kit.Fail } {
+    let issue = c.issue(message)?
+    c.issues.push(move issue)
+}
+
+/// Keeps a place for an error that comes before those of a subschema.
+priv fn Checker.reserve(mut c: Checker) -> u64 {
+    c.issues.push(Issue { path: "", property: .Null, message: "" })
+    c.issues.len() - 1
+}
+
+/// Fills the reserved `place`, or gives it up when no errors followed.
+@inline(never)
+priv fn Checker.head(mut c: Checker, place: u64, message: str) fails { kit.Fail } {
+    if c.issues.len() == place + 1 { return c.issues.truncate(place) }
+    c.issues[place] = c.issue(message)?
+}
+
+/// Whether `pattern` is found in `s`.
+@inline(never)
+pub fn Checker.matches(mut c: Checker, pattern: str, s: str) -> bool fails { kit.Fail } {
+    let at = c.known.lookup(pattern) ?? c.programs.len()
+    if at == c.programs.len() {
+        c.spend(pattern.len() * 10)?
+        c.programs.push(json.regex.compile(pattern, c.env)?)
+        c.known.insert(pattern.clone(), at)
+    }
+    json.regex.is_match(c.programs[at], s, mut c.budget)?
+}
+
+priv fn wrong(what: str) -> kit.Fail { kit.bad(glue("The schema's \"", what, "\" keyword is not valid.")) }
+
+/// Checks `v`, or a missing property when there is none.
+priv fn check(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view kit.Json, base: str) fails { kit.Fail } {
+    c.depth += 1
+    if c.depth > DEEPEST { fail kit.bad("The schema refers to itself too many times. Simplify the schema or input.") }
+    let at = schema
+    let here = base.clone()
+    let hops: u64 = 0
+    while true {
+        let target = match at {
+            .Str(s) => s.clone(),
+            .Obj(o) => if o.get("$$ref") is .Some(r) && r is .Str(s) { s.clone() } else { "" },
+            _ => "",
+        }
+        if target.is_empty() { break }
+        hops += 1
+        c.spend(target.len() + here.len())?
+        if hops > 200 { fail kit.bad("The schema refers to itself without end.") }
+        here = resolve(here, target)?
+        at = find(ids, here)?
+    }
+    if at is .Bool(ok) {
+        if !ok && v.is_some() { c.report("is not of a type(s) ")? }
+    } else if at is .Obj(o) {
+        for i in 0..o.items.len() {
+            c.spend(1)?
+            nested(ids, mut c, v, o, o.items[i].0, o.items[i].1, here)?
+        }
+    } else if !truthy(at) {
+        fail kit.bad("A subschema must be an object or boolean.")
+    }
+    c.depth -= 1
+}
+
+/// Checks a value one step further down, which may sit under its own `$id`.
+priv fn child(ids: Ids, mut c: Checker, v: Option<view kit.Json>, schema: view kit.Json, base: str, move step: kit.Json) fails { kit.Fail } {
+    c.path.push(move step)
+    if id_of(schema) is .Some(id) {
+        check(ids, mut c, v, schema, resolve(base, id)?)?
+    } else {
+        check(ids, mut c, v, schema, base)?
+    }
+    let _ = c.path.try_pop()
+}
+
+/// Whether `v` satisfies `schema`. Errors stay in the list for the caller to keep or drop.
+priv fn passes(ids: Ids, mut c: Checker, v: view kit.Json, schema: view kit.Json, base: str) -> bool fails { kit.Fail } {
+    let mark = c.issues.len()
+    check(ids, mut c, .Some(v), schema, base)?
+    c.issues.len() == mark
+}
+
+/// `then` and `else` do not lengthen the path but may have an `$id`.
+priv fn branch(ids: Ids, mut c: Checker, v: view kit.Json, schema: view kit.Json, base: str) fails { kit.Fail } {
+    let here = if id_of(schema) is .Some(id) { resolve(base, id)? } else { base.clone() }
+    check(ids, mut c, .Some(v), schema, here)?
+}
+
+priv fn is_schema(v: kit.Json) -> bool { v is .Obj(_) || v is .Arr(_) || v is .Bool(_) }
+
+/// The keywords that hold other schemas; the rest go to `plain`. Each has its own function so that
+/// deep schemas only pay stack space for the keywords they use.
+priv fn nested(ids: Ids, mut c: Checker, v: Option<view kit.Json>, o: view kit.JsonObj, key: str, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Some(x) = v else {
+        if key == "required" && arg is .Bool(true) { c.report("is required")? }
+        return
+    }
+    match key {
+        "properties" => properties(ids, mut c, x, arg, base)?,
+        "additionalProperties" => {
+            if o.get("patternProperties") is .Some(p) && truthy(p) { return }
+            others(ids, mut c, x, .Null, o, base)?
+        },
+        "patternProperties" => others(ids, mut c, x, arg, o, base)?,
+        "propertyNames" => names(ids, mut c, x, arg, base)?,
+        "items" => items(ids, mut c, x, o, arg, base)?,
+        "contains" => contains(ids, mut c, x, arg, base)?,
+        "anyOf" | "oneOf" | "allOf" => combine(ids, mut c, x, key, arg, base)?,
+        "if" => choose(ids, mut c, x, o, arg, base)?,
+        "dependencies" => {
+            let .Obj(m) = x else { return }
+            let .Obj(d) = arg else { return }
+            for i in 0..d.items.len() {
+                if m.has(d.items[i].0) { depend(ids, mut c, x, m, d.items[i].0, d.items[i].1, base)? }
+            }
+        },
+        "type" => types(ids, mut c, x, arg, base)?,
+        "not" | "disallow" => {
+            // Either keyword runs both, `not` first, as the original does.
+            let rule = arg
+            if o.get("not") is .Some(n) && truthy(n) { rule = n } else if o.get("disallow") is .Some(n) { rule = n }
+            if !truthy(rule) { return }
+            if rule is .Arr(xs) {
+                for i in 0..xs.len() { prohibit(ids, mut c, x, xs[i], base)? }
+            } else {
+                prohibit(ids, mut c, x, rule, base)?
+            }
+        },
+        _ => plain(mut c, x, o, key, arg)?,
+    }
+}
+
+@inline(never)
+priv fn properties(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Obj(m) = x else { return }
+    let .Obj(p) = arg else { return }
+    for i in 0..p.items.len() {
+        if p.items[i].1 is .Null { fail wrong("properties") }
+        child(ids, mut c, m.get(p.items[i].0), p.items[i].1, base, .Str(p.items[i].0.clone()))?
+    }
+}
+
+/// `patternProperties`, and `additionalProperties` for what they leave over. `patterns` may be null.
+@inline(never)
+priv fn others(ids: Ids, mut c: Checker, x: view kit.Json, patterns: view kit.Json, o: view kit.JsonObj, base: str) fails { kit.Fail } {
+    let .Obj(m) = x else { return }
+    for i in 0..m.items.len() {
+        c.spend(1)?
+        let name = m.items[i].0
+        let hit = false
+        if patterns is .Obj(p) {
+            for k in 0..p.items.len() {
+                if p.items[k].1 is .Null { fail wrong("patternProperties") }
+                if !c.matches(p.items[k].0, name)? { continue }
+                hit = true
+                child(ids, mut c, .Some(m.items[i].1), p.items[k].1, base, .Str(name.clone()))?
+            }
+        }
+        if o.get("properties") is .Some(p) && p is .Obj(known) && known.has(name) { continue }
+        let .Some(rule) = o.get("additionalProperties") else { continue }
+        if hit || !(rule is .Bool(false)) {
+            if !hit && truthy(rule) { child(ids, mut c, .Some(m.items[i].1), rule, base, .Str(name.clone()))? }
+            continue
+        }
+        let message = "is not allowed to have the additional property "
+        kit.push_json_str(mut message, name)
+        c.report(message)?
+    }
+}
+
+@inline(never)
+priv fn names(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Obj(m) = x else { return }
+    if !is_schema(arg) { fail wrong("propertyNames") }
+    for i in 0..m.items.len() {
+        let name: kit.Json = .Str(m.items[i].0.clone())
+        branch(ids, mut c, name, arg, base)?
+    }
+}
+
+@inline(never)
+priv fn items(ids: Ids, mut c: Checker, x: view kit.Json, o: view kit.JsonObj, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Arr(xs) = x else { return }
+    for i in 0..xs.len() {
+        let rule: Option<view kit.Json> = .Some(arg)
+        if arg is .Arr(rules) { rule = if i < rules.len() { .Some(rules[i]) } else { o.get("additionalItems") } }
+        let .Some(r) = rule else { return }
+        if r is .Bool(false) { return c.report("additionalItems not permitted")? }
+        if r is .Null { fail wrong("items") }
+        child(ids, mut c, .Some(xs[i]), r, base, json.count(i))?
+    }
+}
+
+@inline(never)
+priv fn contains(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Arr(xs) = x else { return }
+    if !is_schema(arg) { fail wrong("contains") }
+    let mark = c.issues.len()
+    for i in 0..xs.len() {
+        let before = c.issues.len()
+        child(ids, mut c, .Some(xs[i]), arg, base, json.count(i))?
+        if c.issues.len() == before { return c.issues.truncate(mark) }
+    }
+    c.issues.truncate(mark)
+    c.report("must contain an item matching given schema")?
+}
+
+/// `anyOf`, `oneOf` and `allOf`.
+@inline(never)
+priv fn combine(ids: Ids, mut c: Checker, x: view kit.Json, key: str, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let .Arr(xs) = arg else { fail wrong(key) }
+    let mark = c.issues.len()
+    let hits: u64 = 0
+    for i in 0..xs.len() {
+        if key == "allOf" {
+            let place = c.reserve()
+            let _ = passes(ids, mut c, x, xs[i], base)?
+            all_of(mut c, xs[i], i, place)?
+        } else if passes(ids, mut c, x, xs[i], base)? {
+            hits += 1
+            if key == "anyOf" { break }
+        }
+    }
+    if key == "allOf" { return }
+    if hits == 1 { return c.issues.truncate(mark) }
+    let list = if key == "anyOf" { "is not any of " } else { "is not exactly one from " }
+    for i in 0..xs.len() {
+        if i > 0 { kit.put(mut list, ",") }
+        kit.put(mut list, name_of(xs[i], i, key == "anyOf"))
+    }
+    c.report(list)?
+}
+
+@inline(never)
+priv fn all_of(mut c: Checker, v: view kit.Json, i: u64, place: u64) fails { kit.Fail } {
+    if c.issues.len() == place + 1 { return c.issues.truncate(place) }
+    c.head(place, "does not match allOf schema ${name_of(v, i, false)} with ${c.issues.len() - place - 1} error[s]:")?
+}
+
+/// `if`, `then` and `else`.
+@inline(never)
+priv fn choose(ids: Ids, mut c: Checker, x: view kit.Json, o: view kit.JsonObj, arg: view kit.Json, base: str) fails { kit.Fail } {
+    if !is_schema(arg) { fail wrong("if") }
+    let mark = c.issues.len()
+    let next = if passes(ids, mut c, x, arg, base)? { "then" } else { "else" }
+    c.issues.truncate(mark)
+    if o.get(next) is .Some(s) {
+        if !is_schema(s) { fail wrong(next) }
+        branch(ids, mut c, x, s, base)?
+    }
+}
+
+@inline(never)
+priv fn types(ids: Ids, mut c: Checker, x: view kit.Json, arg: view kit.Json, base: str) fails { kit.Fail } {
+    let list = "is not of a type(s) "
+    if arg is .Arr(xs) {
+        for i in 0..xs.len() { if is_type(ids, mut c, x, xs[i], base)? { return } }
+        for i in 0..xs.len() {
+            if i > 0 { kit.put(mut list, ",") }
+            if truthy(xs[i]) { kit.put(mut list, bracketed(xs[i]) ?? text_of(xs[i])) }
+        }
+    } else {
+        if is_type(ids, mut c, x, arg, base)? { return }
+        kit.put(mut list, bracketed(arg) ?? text_of(arg))
+    }
+    c.report(list)?
+}
+
+@inline(never)
+priv fn depend(ids: Ids, mut c: Checker, x: view kit.Json, m: view kit.JsonObj, name: str, rule: view kit.Json, base: str) fails { kit.Fail } {
+    let place = "instance"
+    for i in 0..c.path.len() { push_place(mut place, json.scalar(c.path[i])) }
+    push_place(mut place, name)
+    if rule is .Null { fail wrong("dependencies") }
+    if rule is .Str(s) { return require(mut c, m, s, place)? }
+    if rule is .Arr(xs) {
+        for i in 0..xs.len() { require(mut c, m, text_of(xs[i]), place)? }
+        return
+    }
+    let mark = c.reserve()
+    child(ids, mut c, .Some(x), rule, base, .Str(name.clone()))?
+    c.head(mark, glue("does not meet dependency required by ", place, ""))?
+}
+
+priv fn require(mut c: Checker, m: kit.JsonObj, name: str, place: str) fails { kit.Fail } {
+    if !m.has(name) { c.report(glue(glue("property ", name, " not found, required by "), place, ""))? }
+}
+
+/// Appends a key the way the original spells paths in messages: `.a`, `[0]` or `["a b"]`.
+priv fn push_place(mut out: str, key: str) {
+    let digits = !key.is_empty()
+    let quoted = digits && key.byte(0) >= '0' && key.byte(0) <= '9'
+    let i: u64 = 0
+    while i < key.len() {
+        let c = key.byte(i)
+        if c < '0' || c > '9' { digits = false }
+        let w = json.space_at(key, i)
+        if c == '.' || c == '[' || c == ']' || w > 0 { quoted = true }
+        i += if w > 0 { w } else { 1 }
+    }
+    if !quoted {
+        kit.put(mut out, ".")
+        kit.put(mut out, key)
+        return
+    }
+    kit.put(mut out, "[")
+    if digits { kit.put(mut out, key) } else { kit.push_json_str(mut out, key) }
+    kit.put(mut out, "]")
+}
+
+priv fn bracketed(v: kit.Json) -> Option<str> { if id_of(v) is .Some(id) { .Some(glue("<", id, ">")) } else { .None } }
+
+/// How a message names one of several subschemas.
+priv fn name_of(v: view kit.Json, i: u64, brackets: bool) -> str {
+    if id_of(v) is .Some(id) { return if brackets { glue("<", id, ">") } else { id } }
+    if v is .Obj(o) {
+        if o.get("title") is .Some(t) && truthy(t) { return kit.json_text(t, "") }
+        if o.get("$$ref") is .Some(r) && truthy(r) { return glue("<", text_of(r), ">") }
+    }
+    "[subschema $i]"
+}
+
+/// `rule` is a type name or, as in draft 3, a schema.
+@inline(never)
+priv fn is_type(ids: Ids, mut c: Checker, v: view kit.Json, rule: view kit.Json, base: str) -> bool fails { kit.Fail } {
+    if rule is .Null { fail wrong("type") }
+    if rule is .Obj(_) {
+        let mark = c.issues.len()
+        let ok = passes(ids, mut c, v, rule, base)?
+        c.issues.truncate(mark)
+        return ok
+    }
+    match text_of(rule) {
+        "string" => v is .Str(_),
+        "number" => if v is .Num(n) { n.abs() <= LARGEST } else { false },
+        "integer" => if v is .Num(n) { kit.is_whole(n) } else { false },
+        "boolean" => v is .Bool(_),
+        "array" => v is .Arr(_),
+        "object" => v is .Obj(_),
+        "null" => v is .Null,
+        "date" => false,
+        _ => true,
+    }
+}
+
+priv const LARGEST: f64 = 1.7976931348623157e308
+
+@inline(never)
+priv fn prohibit(ids: Ids, mut c: Checker, v: view kit.Json, rule: view kit.Json, base: str) fails { kit.Fail } {
+    if is_type(ids, mut c, v, rule, base)? {
+        c.report(glue("is of prohibited type ", id_of(rule) ?? text_of(rule), ""))?
+    }
+}
+
+/// `Number(v)`, with NaN for text that is not a number.
+priv fn number_of(v: kit.Json) -> f64 {
+    match v {
+        .Num(n) => n,
+        .Null => 0.0,
+        .Bool(b) => if b { 1.0 } else { 0.0 },
+        _ => {
+            let s = text_of(v)
+            if json.trim(s).is_empty() { return 0.0 }
+            kit.to_num(s) ?? 0.0 / 0.0
+        },
+    }
+}
+
+/// Compares a size with a `min…` or `max…` keyword.
+priv fn size(mut c: Checker, n: u64, key: str, arg: kit.Json, what: str) fails { kit.Fail } {
+    let low = key.starts_with("min")
+    let limit = number_of(arg)
+    let ok = if low { n.to_f64() >= limit } else { n.to_f64() <= limit }
+    if !ok { c.report(glue(if low { "does not meet minimum " } else { "does not meet maximum " }, what, glue(" of ", text_of(arg), "")))? }
+}
+
+/// The keywords that look only at the value itself.
+@inline(never)
+priv fn plain(mut c: Checker, v: view kit.Json, o: view kit.JsonObj, key: str, arg: view kit.Json) fails { kit.Fail } {
+    match key {
+        "minLength" | "maxLength" => {
+            let .Str(s) = v else { return }
+            c.spend(s.len())?
+            let n: u64 = 0
+            for i in 0..s.len() { if s.byte(i) < 128 || s.byte(i) >= 192 { n += 1 } }
+            size(mut c, n, key, arg, "length")?
+        },
+        "minItems" | "maxItems" => { if v is .Arr(xs) { size(mut c, xs.len(), key, arg, "length")? } },
+        "minProperties" | "maxProperties" => { if v is .Obj(m) { size(mut c, m.len(), key, arg, "property length")? } },
+        "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum" => {
+            let .Num(n) = v else { return }
+            if n.abs() > LARGEST { return }
+            let own = key.starts_with("excl")
+            if own && arg is .Bool(_) { return }
+            let low = key.ends_with("inimum")
+            let limit = number_of(arg)
+            let strict = own || (if o.get(if low { "exclusiveMinimum" } else { "exclusiveMaximum" }) is .Some(e) { e is .Bool(true) } else { false })
+            let ok = if low { n > limit || (!strict && n == limit) } else { n < limit || (!strict && n == limit) }
+            if ok { return }
+            let than = if low { "greater than" } else { "less than" }
+            let how = if own { "strictly " } else { "" }
+            c.report(glue(glue("must be ", how, than), if strict { " " } else { " or equal to " }, text_of(arg)))?
+        },
+        "multipleOf" | "divisibleBy" => {
+            let .Num(n) = v else { return }
+            if n.abs() > LARGEST { return }
+            let step = number_of(arg)
+            if step == 0.0 && !(arg is .Null) { fail wrong(key) }
+            let a = decimals(n)
+            let b = decimals(step)
+            let scale = kit.read_num("1e${if a > b { a } else { b }}")
+            if round(n * scale) % round(step * scale) == 0.0 { return }
+            let what = if key == "multipleOf" { "a multiple of (divisible by) " } else { "divisible by (multiple of) " }
+            c.report(glue("is not ", what, kit.json_text(arg, "")))?
+        },
+        "required" => {
+            let .Obj(m) = v else { return }
+            let .Arr(names) = arg else { return }
+            for i in 0..names.len() {
+                c.spend(1)?
+                let name = text_of(names[i])
+                if !m.has(name) { c.report(glue("requires property ", kit.json_text(names[i], ""), ""))? }
+            }
+        },
+        "pattern" => {
+            let .Str(s) = v else { return }
+            let pattern = text_of(arg)
+            if c.matches(pattern, s)? { return }
+            c.report(glue("does not match pattern ", kit.json_text(.Str(move pattern), ""), ""))?
+        },
+        "format" => {
+            let .Str(s) = v else { return }
+            if !conforms(mut c, text_of(arg), s)? { c.report(glue("does not conform to the ", kit.json_text(arg, ""), " format"))? }
+        },
+        "uniqueItems" => {
+            let .Arr(xs) = v else { return }
+            if !(arg is .Bool(true)) { return }
+            let seen: Map<str, u64> = Map.new()
+            for i in 0..xs.len() {
+                let text = json.canonical(xs[i])
+                c.spend(text.len())?
+                if seen.lookup(text).is_some() { return c.report("contains duplicate item")? }
+                seen.insert(move text, i)
+            }
+        },
+        "enum" => {
+            let .Arr(xs) = arg else { fail wrong(key) }
+            for i in 0..xs.len() {
+                c.spend(1)?
+                if same(v, xs[i], mut c.budget) { return }
+            }
+            let message = "is not one of enum values: "
+            for i in 0..xs.len() {
+                if i > 0 { kit.put(mut message, ",") }
+                kit.put(mut message, text_of(xs[i]))
+                c.spend(1)?
+            }
+            c.report(message)?
+        },
+        "const" => { if !same(v, arg, mut c.budget) { c.report(glue("does not exactly match expected constant: ", text_of(arg), ""))? } },
+        _ => {},
+    }
+}
+
+/// Digits after the decimal point in the shortest form of `x`.
+priv fn decimals(x: f64) -> u64 {
+    let s = kit.num(x)
+    let e = until(s, 0, "e")
+    let n: u64 = 0
+    if e < s.len() {
+        if s.byte(e + 1) != '-' { return 0 }
+        n = json.index_of(s[e + 2..s.len()]) ?? 0
+    }
+    let dot = until(s, 0, ".e")
+    if dot < e { n + e - dot - 1 } else { n }
+}
+
+/// `Math.round(x)`.
+priv fn round(x: f64) -> f64 {
+    let low = x.floor()
+    if x - low >= 0.5 { low + 1.0 } else { low }
+}

@@ -1,0 +1,190 @@
+namespace json.schema
+
+priv const BASE: str = "https://uutil.invalid/schema"
+
+/// Buttons shown at most; the text below them always lists every error.
+priv const SHOWN: u64 = 500
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "JSON document to validate", title: "JSON document", placeholder: "JSON document to validate", value: "{\"user\":{\"name\":\"Alex\",\"age\":17}}" },
+            kit.Field {
+                key: "schema",
+                label: "JSON Schema (draft 4, 6, or 7)",
+                title: "JSON Schema",
+                placeholder: "JSON Schema (draft 4, 6, or 7)",
+                value: "{\"type\":\"object\",\"properties\":{\"user\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"age\":{\"type\":\"integer\",\"minimum\":18}},\"required\":[\"name\",\"age\"]}},\"required\":[\"user\"]}",
+                help: "Drafts 4, 6, and 7. References must be included locally; nothing is fetched.",
+            },
+        ],
+        actions: [kit.Action { label: "Validate schema" }],
+        filename: "validation.json",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let source = i.get("in")
+    let document = kit.parse_json(source)?
+    let schema = kit.parse_json(i.get("schema"))?
+    if !(schema is .Obj(_) || schema is .Bool(_)) { fail kit.bad("A schema must be an object or boolean.") }
+    if schema is .Obj(o) && o.get("$$schema") is .Some(s) && truthy(s) {
+        let name = text_of(s)
+        let ok = false
+        for n in ["4", "6", "7"] { if name.ends_with("draft-0$n/schema") || name.ends_with("draft-0$n/schema#") { ok = true } }
+        if !ok { fail kit.bad("This validator supports JSON Schema drafts 4, 6, and 7. Choose a supported draft.") }
+    }
+    let base = resolve(BASE, id_of(schema) ?? "")?
+    let ids = Ids {}
+    collect(mut ids, schema, BASE, false)?
+    // The original also knew the root by its id resolved a second time, so `sub/a.json` may name itself.
+    for name in [base.clone(), resolve(base, id_of(schema) ?? "")?] {
+        if ids.names.lookup(name).is_none() { add(mut ids, name, schema) }
+    }
+    let c = Checker { env: i.env.clone() }
+    check(ids, mut c, .Some(document), schema, base)?
+    let count = c.issues.len()
+    kit.blocks([
+        .Note { text: if count == 0 { "Valid document" } else { "$count validation errors" }, tone: if count == 0 { "good" } else { "bad" } },
+        .Markup(buttons(source, c.issues)),
+        .Text { text: printed(move c.issues) },
+    ])
+}
+
+/// `{"valid": …, "errors": […]}` with every error in the order found.
+priv fn printed(move issues: Vec<Issue>) -> str {
+    let list: Vec<kit.Json> = []
+    let valid = issues.is_empty()
+    for x in move issues {
+        let Issue { path, property, message } = move x
+        list.push(json.record([("path", .Str(move path)), ("message", .Str(move message)), ("property", move property)]))
+    }
+    kit.print(json.record([("valid", .Bool(valid)), ("errors", .Arr(move list))]))
+}
+
+/// One button per distinct error; pressing it selects the value in the document.
+priv fn buttons(source: str, issues: Vec<Issue>) -> str {
+    let seen: Map<str, u64> = Map.new()
+    let wanted = Wanted { src: source.clone(), spans: [(0, 0)] }
+    // The error to show and the node of its path.
+    let shown: Vec<(u64, u64)> = []
+    for i in 0..issues.len() {
+        let id = "${issues[i].path}${issues[i].message}"
+        if seen.lookup(id).is_some() { continue }
+        seen.insert(move id, i)
+        if shown.len() < SHOWN { shown.push((i, wanted.node(issues[i].path))) }
+    }
+    wanted.value(.Some(0))
+    let all = kit.js_len(source)
+    let out = ""
+    for s in shown {
+        let x = issues[s.0]
+        let (from, to) = wanted.spans[s.1]
+        // A missing value selects the whole document.
+        if to == 0 { to = all }
+        kit.put(mut out, "<button type=button data-do=select data-field=in data-from=$from data-to=$to><code>")
+        kit.esc(mut out, if x.path.is_empty() { "/" } else { x.path })
+        kit.put(mut out, "</code> — ")
+        kit.esc(mut out, x.message)
+        kit.put(mut out, "<small>Select field in document</small></button>")
+    }
+    if seen.len() > SHOWN { kit.put(mut out, "<p>The first $SHOWN errors are listed here; the output below has all of them.</p>") }
+    out
+}
+
+/// Finds where values sit in the source, for the paths that errors point at.
+priv struct Wanted {
+    src: str
+    at: u64 = 0
+    /// UTF-16 units before `at`, which is how the page counts.
+    units: u64 = 0
+    /// Child of node `n` under the pointer segment `key`, by `n/key`.
+    nodes: Map<str, u64> = Map.new()
+    /// First and last position of each node's value. Node 0 is the document.
+    spans: Vec<(u64, u64)>
+}
+
+/// The node for a JSON Pointer, created when new.
+priv fn Wanted.node(mut w: Wanted, path: str) -> u64 {
+    let n: u64 = 0
+    let from: u64 = 0
+    while from < path.len() {
+        let to = until(path, from + 1, "/")
+        let id = "$n${path[from..to]}"
+        if w.nodes.lookup(id) is .Some(k) {
+            n = k
+        } else {
+            n = w.spans.len()
+            w.nodes.insert(move id, n)
+            w.spans.push((0, 0))
+        }
+        from = to
+    }
+    n
+}
+
+priv fn Wanted.step(mut w: Wanted) {
+    let b = w.src.byte(w.at)
+    if b < 128 || b >= 192 { w.units += 1 }
+    if b >= 240 { w.units += 1 }
+    w.at += 1
+}
+
+/// The next byte that is not white space, commas and colons included.
+priv fn Wanted.next(mut w: Wanted) -> u8 {
+    while w.at < w.src.len() {
+        let c = w.src.byte(w.at)
+        if c > 32 && c != ',' && c != ':' { return c }
+        w.step()
+    }
+    ']'
+}
+
+/// Steps over one string and answers its byte range, quotes included.
+priv fn Wanted.string(mut w: Wanted) -> (u64, u64) {
+    let from = w.at
+    w.step()
+    while w.at < w.src.len() && w.src.byte(w.at) != '"' {
+        if w.src.byte(w.at) == '\\' { w.step() }
+        w.step()
+    }
+    w.step()
+    (from, w.at)
+}
+
+/// Steps over one value of the already parsed source, noting its place when it is `node`.
+priv fn Wanted.value(mut w: Wanted, node: Option<u64>) {
+    let c = w.next()
+    let from = w.units
+    if c == '"' {
+        let _ = w.string()
+    } else if c == '{' || c == '[' {
+        w.step()
+        let i: u64 = 0
+        while true {
+            let d = w.next()
+            if d == '}' || d == ']' { break }
+            let below: Option<u64> = .None
+            if c == '{' {
+                let (a, b) = w.string()
+                if node is .Some(n) {
+                    let id = "$n"
+                    json.push_segment(mut id, json.scalar(kit.parse_json(w.src[a..b].clone()) catch { kit.Fail.Msg(_) => .Null, kit.Fail.Need(_) => .Null }))
+                    below = w.nodes.lookup(id)
+                }
+            } else if node is .Some(n) {
+                below = w.nodes.lookup("$n/$i")
+            }
+            w.value(below)
+            i += 1
+        }
+        w.step()
+    } else {
+        while w.at < w.src.len() {
+            let d = w.src.byte(w.at)
+            if d <= 32 || d == ',' || d == ']' || d == '}' { break }
+            w.step()
+        }
+    }
+    if node is .Some(n) { w.spans[n] = (from, w.units) }
+}

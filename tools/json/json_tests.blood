@@ -1,0 +1,180 @@
+/// Checks the recorded fixtures cannot make: which fields may be blank, input meant to break
+/// parsers, and the places the validator's buttons select.
+namespace json
+
+const IDS: [str; 21] = [
+    "json-format-validate", "json-path-explorer", "json-lines-converter", "env-json-converter", "query-string-converter",
+    "json-structural-diff", "json-merge-patch", "json-pointer-editor", "json-key-sorter", "json-schema-inference",
+    "json-sql-insert", "json-flatten-unflatten", "json-array-query", "json-array-chunker", "json-record-indexer",
+    "json-array-zip", "json-tree-inspector", "json-string-codec", "json-array-set", "sql-in-clause", "json-schema-validator",
+]
+
+fn repeated(s: str, n: u64) -> str {
+    let out = ""
+    for _i in 0..n { kit.put(mut out, s) }
+    out
+}
+
+/// `inner` wrapped `n` times.
+fn wrapped(open: str, inner: str, close: str, n: u64) -> str { "${repeated(open, n)}$inner${repeated(close, n)}" }
+
+fn hostile() -> Vec<str> {
+    let list: Vec<str> = [
+        "", " ", "a", "é", "👍", "%", "%é", "%F0%9", "+", "=", "&=&", "$$", "$$[", "$$.", "$$['é", "/", "/~", "~", "\\", "\"", "\"\\u", "\"\\ud83d\"", "'", "`", ";", "--",
+        "{", "}", "[", "]", "[]", "{}", "[{}]", "[[]]", "[null]", "null", "true", "\"é\"", "[1,2", "{\"a\"", "{\"a\":",
+        "{\"\":{\"\":[{\"\":\"\"}]}}", "[{\"é\":1},{\"👍\":\"é\"}]", "[1,\"é\",null,{},[]]",
+        "0", "-1", "1", "0.5", "1e999", "-1e999", "NaN", "99999999999999999999999999", "-99999999999999999999999999",
+        "18446744073709551616", "9223372036854775807", "4294967296", "1e-400", "[1e999,-0,5e-324]",
+        "\r\n", "\r\n\r\n\r\n", "\n\n=\n", "A=\"", "A='", "é=1", "A=é#",
+        "{\"\\u0000\":\"\\u0000\"}", "{\"$$ref\":\"é\"}", "{\"$$ref\":\"#/é/~\"}", "{\"$$id\":\"é:\",\"items\":{\"$$id\":\"../..\"}}",
+        "{\"pattern\":\"(((((((\",\"format\":\"é\"}", "{\"multipleOf\":1e-320,\"minimum\":\"é\"}",
+    ]
+    for code in [0u32, 1, 8, 27, 127, 0x85, 0xA0, 0x301, 0x2028, 0xFEFF, 0xFFFD, 0x10FFFF] {
+        let c = std.text.from_scalar(code)
+        list.push("a${c}b")
+        list.push("$c{}")
+        list.push(move c)
+    }
+    for open in ["[", "{\"a\":", "(", "]", "\"", "{\"not\":"] { list.push(repeated(open, 5000)) }
+    list.push(wrapped("[", "", "]", 512))
+    list.push(wrapped("{\"a\":", "1", "}", 511))
+    list.push(wrapped("[", "", "]", 80))
+    list.push(wrapped("[", "", "]", 81))
+    list.push(wrapped("{\"a\":[", "1", "]}", 39))
+    list.push(wrapped("{\"not\":", "{}", "}", 511))
+    list.push("{\"pattern\":\"${wrapped("(", "", ")", 900)}\"}")
+    list.push(repeated("a", 200_000))
+    list.push(repeated("é", 60_000))
+    list.push("\"${repeated("👍", 40_000)}\"")
+    list.push("[${repeated("1,", 60_000)}1]")
+    list.push("[${repeated("{\"a\":1},", 4_999)}{}]")
+    list.push(repeated("a=1&", 40_000))
+    list.push(repeated("A=1\n", 40_000))
+    list.push("$$${repeated(".a", 50_000)}")
+    list.push(repeated("/a", 50_000))
+    list.push(repeated("\r\n", 50_000))
+    list
+}
+
+fn input(id: str, form: kit.Spec, action: u64) -> kit.Input {
+    let i = kit.Input { id: id.clone(), action: action }
+    for f in form.fields { i.values.push((f.key.clone(), f.value.clone())) }
+    i
+}
+
+/// Runs a tool and checks only that it answers.
+fn survives(i: kit.Input) -> bool {
+    match run(i) {
+        .Ok(out) => !out.blocks.is_empty(),
+        .Err(e) => match e { .Msg(m) => !m.is_empty(), .Need(m) => !m.is_empty() },
+    }
+}
+
+/// Every hostile text in one field at a time and in all at once, for every action and choice.
+fn torture(id: str) {
+    let form = spec(id) ?? kit.Spec { fields: [] }
+    assert !form.fields.is_empty()
+    let bad = hostile()
+    for action in 0..form.actions.len() {
+        for n in 0..form.fields.len() {
+            if form.fields[n].kind is .Select(_) { continue }
+            for text in bad {
+                let i = input(id, form, action)
+                i.values[n].1 = text.clone()
+                assert survives(i)
+                // Large inputs are slow to repeat for every choice.
+                if text.len() > 20_000 { continue }
+                for m in 0..form.fields.len() {
+                    if form.fields[m].kind is .Select(options) {
+                        for o in options {
+                            i.values[m].1 = o.0.clone()
+                            assert survives(i)
+                        }
+                        i.values[m].1 = form.fields[m].value.clone()
+                    }
+                }
+            }
+        }
+        for text in bad {
+            let i = input(id, form, action)
+            for n in 0..form.fields.len() { if !(form.fields[n].kind is .Select(_)) { i.values[n].1 = text.clone() } }
+            assert survives(i)
+        }
+    }
+}
+
+test "hostile input never stops the first tools" { for id in IDS[0..7] { torture(id) } }
+
+test "hostile input never stops the middle tools" { for id in IDS[7..14] { torture(id) } }
+
+test "hostile input never stops the last tools" { for id in IDS[14..20] { torture(id) } }
+
+test "hostile input never stops the validator" { torture(IDS[20]) }
+
+test "fields that must be filled in" {
+    let must = ""
+    for id in IDS {
+        let form = spec(id) ?? kit.Spec { fields: [] }
+        for f in form.fields { if !f.optional && !(f.kind is .Select(_)) { kit.put(mut must, "$id.${f.key} ") } }
+    }
+    let want = [
+        "json-structural-diff.before json-structural-diff.after json-merge-patch.target json-merge-patch.patch json-pointer-editor.document ",
+        "json-key-sorter.input json-schema-inference.input json-sql-insert.input json-sql-insert.table json-sql-insert.batch json-flatten-unflatten.input ",
+        "json-array-query.input json-array-query.limit json-array-chunker.input json-array-chunker.size json-array-chunker.step json-record-indexer.input ",
+        "json-record-indexer.key json-array-zip.input json-array-zip.right json-array-zip.leftKey json-array-zip.rightKey json-tree-inspector.input ",
+        "json-tree-inspector.depth json-string-codec.input json-string-codec.layers json-array-set.input json-array-set.right sql-in-clause.input ",
+        "sql-in-clause.column ",
+    ]
+    let all = ""
+    for line in want { kit.put(mut all, line) }
+    assert must == all
+}
+
+/// The marked-up errors of a validation, or its failure.
+fn markup(document: str, schema: str) -> str {
+    match run(kit.Input { id: "json-schema-validator", values: [("in", document.clone()), ("schema", schema.clone())] }) {
+        .Ok(out) => {
+            let s = ""
+            for b in out.blocks { if b is .Markup(m) { kit.put(mut s, m) } }
+            s
+        },
+        .Err(e) => match e { .Msg(m) => m.clone(), .Need(m) => "need $m" },
+    }
+}
+
+test "validator buttons select the value in UTF-16 units" {
+    // Of two equal keys the last one was checked, so that one is selected.
+    let s = markup("{ \"👍é\" : 1, \"a/~b\":[ {} , \"x\" ],\"👍é\":\t\"no\" }", "{\"properties\":{\"👍é\":{\"type\":\"null\"},\"a/~b\":{\"items\":{\"type\":\"null\"}}}}")
+    assert s.contains("data-from=40 data-to=44><code>/👍é</code> — is not of a type(s) null<small>")
+    assert s.contains("data-from=22 data-to=24><code>/a~1~0b/0</code>")
+    assert s.contains("data-from=27 data-to=30><code>/a~1~0b/1</code>")
+    // Missing values select everything.
+    assert markup("{}", "{\"properties\":{\"a\":{\"required\":true}}}").contains("data-field=in data-from=0 data-to=2><code>/a</code> — is required")
+    assert markup(" 1\n", "false").contains("data-from=1 data-to=2><code>/</code>")
+}
+
+test "validator markup is escaped" {
+    let s = markup("{\"<img src=x onerror=alert(1)>\":{}}", "{\"additionalProperties\":{\"enum\":[\"<b>&\\\"\"]}}")
+    assert !s.contains("<img")
+    assert !s.contains("<b>")
+    assert s.contains("&lt;b&gt;&amp;&quot;")
+}
+
+test "validator lists each error once and stops at 500 buttons" {
+    let twice = markup("1", "{\"allOf\":[{\"type\":\"null\"},{\"type\":\"null\"}]}")
+    assert twice.split("is not of a type(s) null").len() == 2
+    let many = markup("[${repeated("1,", 1200)}1]", "{\"items\":{\"type\":\"null\"}}")
+    assert many.split("<button").len() == 501
+    assert many.contains("The first 500 errors")
+}
+
+test "validator gives up on endless work" {
+    assert markup("\"${repeated("a", 40)}!\"", "{\"pattern\":\"^(a+)+$$\"}").contains("too many steps")
+    assert markup("1", "{\"$$ref\":\"#\"}").contains("without end")
+    assert markup("1", "{\"allOf\":[{\"$$ref\":\"#\"}]}").contains("too many times")
+    assert markup("[${repeated("1,", 9000)}1]", "{\"items\":{\"enum\":[\"${repeated("x", 9000)}\"]}}").contains("too many steps")
+}
+
+test "validator asks the page for Unicode properties" {
+    assert markup("\"é\"", "{\"pattern\":\"^\\\\p{Lu}$$\"}") == "need prop:Lu"
+}

@@ -1,2 +1,0 @@
-# tool-id  namespace
-json-format-validate           json_format

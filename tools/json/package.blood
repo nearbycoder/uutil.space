@@ -1,6 +1,6 @@
-/// Everyday tools.
+/// JSON tools and the converters built on JSON.
 Package {
-    name: "core"
+    name: "json"
     src: "."
     caps: []
     test_caps: [.Fs, .Stdio]

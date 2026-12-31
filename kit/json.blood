@@ -17,7 +17,8 @@ pub enum Json {
 /// An ordered object. Lookups scan small objects and use an index for large ones.
 pub struct JsonObj {
     pub items: Vec<(str, Json)> = []
-    priv index: Map<str, u64> = Map.new()
+    // Boxed: kept inline, a map would quadruple the size of every `Json`.
+    priv index: Option<Box<Map<str, u64>>> = .None
 }
 
 pub fn JsonObj.new() -> JsonObj { JsonObj {} }
@@ -32,7 +33,7 @@ pub fn JsonObj.find(o: JsonObj, key: str) -> Option<u64> {
         for i in 0..o.items.len() { if o.items[i].0 == key { return .Some(i) } }
         return .None
     }
-    o.index.lookup(key)
+    if o.index is .Some(map) { map.view().lookup(key) } else { .None }
 }
 
 pub fn JsonObj.has(o: JsonObj, key: str) -> bool { o.find(key).is_some() }
@@ -47,31 +48,61 @@ pub fn JsonObj.get(o: JsonObj, key: str) -> Option<view Json> {
 /// Assigns like `object[key] = value`: replaces in place, or appends.
 /// Integer-like keys are put in numeric order ahead of the rest, as JavaScript does.
 pub fn JsonObj.set(mut o: JsonObj, move key: str, move value: Json) {
+    // Ascending integer keys, by far the usual case, are in order already.
+    let number = array_index(key)
+    let end: Option<u64> = if o.items.is_empty() { .None } else { array_index(o.items[o.items.len() - 1].0) }
+    let ordered = o.items.is_empty() || (number is .Some(n) && end is .Some(e) && e < n)
+    if o.put(move key, move value) && number.is_some() && !ordered { o.order() }
+}
+
+/// Builds an object from entries whose keys all differ, in linear time.
+pub fn JsonObj.from_items(move items: Vec<(str, Json)>) -> JsonObj {
+    let o = JsonObj { items: move items }
+    o.order()
+    if o.index.is_none() { o.reindex() }
+    o
+}
+
+/// Keeps entries in exactly the order given, numbers included. Meant for printing.
+pub fn JsonObj.ordered(move items: Vec<(str, Json)>) -> JsonObj {
+    let o = JsonObj { items: move items }
+    o.reindex()
+    o
+}
+
+/// Replaces in place or appends, leaving integer-like keys unordered. Answers whether it appended.
+priv fn JsonObj.put(mut o: JsonObj, move key: str, move value: Json) -> bool {
     if o.find(key) is .Some(i) {
         o.items[i].1 = move value
-        return
+        return false
     }
-    let n = array_index(key)
-    // Ascending integer keys, by far the usual case, take the plain append below.
-    let last = if o.items.is_empty() { n } else { array_index(o.items[o.items.len() - 1].0) }
-    if n is .Some(want) && !(last is .Some(end) && end <= want) {
-        let at: u64 = 0
-        while at < o.items.len() {
-            let cur = array_index(o.items[at].0)
-            if cur is .Some(have) && have < want { at += 1 } else { break }
-        }
-        o.items.push((move key, move value))
-        let i = o.items.len() - 1
-        while i > at {
-            o.items.swap(i, i - 1)
-            i -= 1
-        }
-        o.reindex()
-        return
+    if move std.mem.take(mut o.index) is .Some(map) {
+        let m = map.into_inner()
+        m.insert(key.clone(), o.items.len())
+        o.index = .Some(Box.new(move m))
     }
-    if o.items.len() >= INDEX_FROM { o.index.insert(key.clone(), o.items.len()) }
     o.items.push((move key, move value))
     if o.items.len() == INDEX_FROM { o.reindex() }
+    true
+}
+
+/// Moves integer-like keys to the front in numeric order.
+priv fn JsonObj.order(mut o: JsonObj) {
+    let numbers: Vec<u64> = []
+    let sorted = true
+    for i in 0..o.items.len() {
+        if array_index(o.items[i].0) is .Some(n) {
+            let slot = n * 4294967296 + i
+            if numbers.len() != i || (i > 0 && numbers[i - 1] > slot) { sorted = false }
+            numbers.push(slot)
+        }
+    }
+    if sorted { return }
+    numbers.sort()
+    let old = std.mem.take(mut o.items)
+    for slot in numbers { o.items.push(std.mem.replace(mut old[slot % 4294967296], ("0", .Null))) }
+    for pair in move old { if array_index(pair.0).is_none() { o.items.push(move pair) } }
+    o.reindex()
 }
 
 /// `delete object[key]`.
@@ -95,9 +126,11 @@ pub fn JsonObj.remove(mut o: JsonObj, key: str) -> Option<Json> {
 }
 
 priv fn JsonObj.reindex(mut o: JsonObj) {
-    o.index.clear()
+    o.index = .None
     if o.items.len() < INDEX_FROM { return }
-    for i in 0..o.items.len() { o.index.insert(o.items[i].0.clone(), i) }
+    let map: Map<str, u64> = Map.new()
+    for i in 0..o.items.len() { map.insert(o.items[i].0.clone(), i) }
+    o.index = .Some(Box.new(move map))
 }
 
 /// Canonical array-index keys (`"0"`, `"17"`, not `"01"`), which JavaScript orders numerically.
@@ -303,16 +336,18 @@ priv fn read_object(mut r: Reader, depth: u64) -> Json fails { Fail } {
         r.at += 1
         r.space()
         let v = read_value(mut r, depth + 1)?
-        out.set(move key, move v)
+        out.put(move key, move v)
         r.space()
         if r.peek() == ',' { r.at += 1; continue }
         if r.peek() == '}' { r.at += 1; break }
         fail r.err(r.seen())
     }
+    out.order()
     .Obj(move out)
 }
 
 /// The generated tools' stricter reader: 80 levels, and no whole numbers beyond 2^53.
+@inline(never)
 pub fn strict_json(src: str) -> Json fails { Fail } {
     let v = parse_json(src)?
     check_strict(v, 0)?
@@ -365,6 +400,7 @@ pub fn push_json_str(mut out: str, s: str) {
 /// `JSON.stringify(v, null, indent)`; an empty `indent` writes the compact form.
 pub fn push_json(mut out: str, v: Json, indent: str) { write_value(mut out, v, indent, 0) }
 
+@inline(never)
 pub fn json_text(v: Json, indent: str) -> str {
     let out = ""
     push_json(mut out, v, indent)
@@ -372,6 +408,7 @@ pub fn json_text(v: Json, indent: str) -> str {
 }
 
 /// `JSON.stringify(v, null, 2)`, the format every tool prints.
+@inline(never)
 pub fn print(v: Json) -> str { json_text(v, "  ") }
 
 priv fn newline(mut out: str, indent: str, depth: u64) {

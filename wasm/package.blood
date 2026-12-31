@@ -7,9 +7,9 @@ Package {
     test_caps: []
     ffi: Ffi { symbols: ["bw_call"] }
     deps: [
-        Dep { name: "core" },
         Dep { name: "csv" },
         Dep { name: "encode" },
+        Dep { name: "json" },
         Dep { name: "math" },
         Dep { name: "net" },
         Dep { name: "text" },

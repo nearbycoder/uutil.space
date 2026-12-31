@@ -15,7 +15,7 @@ tests, natively while pages are prerendered, and as WebAssembly in the browser.
 
 ## A tool
 
-See `tools/core/json_format.blood`. Each namespace has
+See `tools/json/format.blood`. Each namespace has
 
     pub fn spec() -> kit.Spec
     pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail }
@@ -33,6 +33,8 @@ See `tools/core/json_format.blood`. Each namespace has
 - `run` is called with every field present. `ui` already checks `optional: false`, closed `Select` lists and
   `limit` (200_000 for local-tools and productivity tools, otherwise 1_000_000).
 - Write to `kit.Out.set` only when the original changed an input field.
+- `i.env.ask("prop:<name>")` returns the code points, in decimal and separated by commas, where membership of
+  the Unicode property `\p{<name>}` changes, or `""` when the browser does not know the property.
 - Current time, zone, locale and randomness come from `i.env`. `i.env.zone(name, from, to)` gives zone offsets.
   `i.env.ask("date:<ms>:<Intl.DateTimeFormat options as JSON>")` returns that instant formatted in the visitor's
   locale. Ask only when needed: each question costs a round trip.

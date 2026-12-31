@@ -1,0 +1,245 @@
+/// Finds what a `$ref` points at: a small URL resolver and the list of `$id`s in a schema.
+namespace json.schema
+
+/// Every subschema with an `$id`, by its full address without a trailing `#`.
+priv struct Ids {
+    names: Map<str, u64> = Map.new()
+    nodes: Vec<view kit.Json> = []
+}
+
+/// JavaScript's idea of a true value.
+priv fn truthy(v: kit.Json) -> bool {
+    match v {
+        .Null => false,
+        .Bool(b) => b,
+        .Num(n) => n != 0.0,
+        .Str(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// `$id`, or `id` as draft 4 calls it.
+@inline(never)
+priv fn id_of(v: kit.Json) -> Option<str> {
+    if v is .Obj(o) {
+        for key in ["$$id", "id"] {
+            if o.get(key) is .Some(id) && truthy(id) { return .Some(text_of(id)) }
+        }
+    }
+    .None
+}
+
+/// `String(v)`.
+@inline(never)
+priv fn text_of(v: kit.Json) -> str {
+    match v {
+        .Obj(_) => "[object Object]",
+        .Num(n) => kit.num(n),
+        .Arr(xs) => {
+            let out = ""
+            for i in 0..xs.len() {
+                if i > 0 { kit.put(mut out, ",") }
+                if !(xs[i] is .Null) { kit.put(mut out, text_of(xs[i])) }
+            }
+            out
+        },
+        _ => json.scalar(v),
+    }
+}
+
+/// Position of the first of the bytes in `any`, or the length.
+priv fn until(s: str, from: u64, any: str) -> u64 {
+    for i in from..s.len() { for k in 0..any.len() { if s.byte(i) == any.byte(k) { return i } } }
+    s.len()
+}
+
+/// Length of `scheme:`, or 0.
+priv fn scheme_of(s: str) -> u64 {
+    let n = until(s, 0, ":/?#")
+    if n > 0 && n < s.len() && s.byte(n) == ':' && s.byte(0) >= 'A' { n + 1 } else { 0 }
+}
+
+/// End of `scheme://host` in an address, or of `scheme:` when it has no host.
+priv fn host_end(s: str) -> u64 {
+    let n = scheme_of(s)
+    if std.text.matches_at(s, n, "//") { until(s, n + 2, "/?") } else { n }
+}
+
+/// The three texts in a row. Kept out of line because each interpolation is a lot of code.
+@inline(never)
+priv fn glue(a: str, b: str, c: str) -> str {
+    let out = a.clone()
+    kit.put(mut out, b)
+    kit.put(mut out, c)
+    out
+}
+
+/// The address of `to` as seen from `base`, which must be absolute.
+@inline(never)
+priv fn resolve(base: str, to: str) -> str fails { kit.Fail } {
+    let link = json.trim(to).clone()
+    let hash = until(link, 0, "#")
+    let out = base[0..until(base, 0, "#")].clone()
+    if hash > 0 {
+        let scheme = scheme_of(out)
+        let host = host_end(out)
+        let path = until(out, host, "?")
+        // How much of the base stays.
+        let keep = path
+        let slash = ""
+        if scheme_of(link) > 0 {
+            keep = 0
+        } else if std.text.matches_at(link, 0, "//") {
+            keep = scheme
+        } else if host == path {
+            keep = host
+            slash = "/"
+        } else if out.byte(host) != '/' {
+            fail kit.bad(glue("A reference in the schema cannot be resolved against <", out, ">."))
+        } else if link.byte(0) == '/' {
+            keep = host
+        } else if link.byte(0) != '?' {
+            while out.byte(keep - 1) != '/' { keep -= 1 }
+        }
+        let head = out[0..keep].clone()
+        out = glue(head, slash, link[0..hash])
+        out = tidy(out)
+    }
+    kit.put(mut out, link[hash..link.len()])
+    if out.ends_with("#") { out = out[0..out.len() - 1].clone() }
+    encode(out)
+}
+
+/// Lower-cases scheme and host, and removes `.` and `..` from the path.
+priv fn tidy(s: str) -> str {
+    let host = host_end(s)
+    let end = until(s, host, "?")
+    let out = std.text.ascii_lower_str(s[0..host].clone())
+    if host == end {
+        if out.starts_with("http") { kit.put(mut out, "/") }
+    } else if s.byte(host) == '/' {
+        let at = host
+        while at < end {
+            let to = until(s, at + 1, "/?")
+            let part = s[at + 1..to]
+            let up = part == ".."
+            if up || part == "." {
+                let keep = out.len()
+                while up && keep > host { keep -= 1; if out.byte(keep) == '/' { break } }
+                out = out[0..keep].clone()
+                if to == end { kit.put(mut out, "/") }
+            } else {
+                kit.put(mut out, s[at..to])
+            }
+            at = to
+        }
+    } else {
+        kit.put(mut out, s[host..end])
+    }
+    kit.put(mut out, s[end..s.len()])
+    out
+}
+
+/// Percent-encodes what a browser would, so that `a b` and `a%20b` are the same address.
+priv fn encode(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c > 32 && c < 127 && c != '"' && c != '<' && c != '>' && c != '`' {
+            json.put_byte(mut out, c)
+        } else {
+            kit.put(mut out, "%")
+            json.put_hex(mut out, c, 'A')
+        }
+    }
+    out
+}
+
+/// Lists the `$id`s below `v`. In parts the original did not index (`soft`) the first of two equal
+/// names wins; elsewhere two different schemas with one name are an error.
+priv fn collect(mut ids: Ids, v: view kit.Json, base: str, soft: bool) fails { kit.Fail } {
+    let .Obj(o) = v else { return }
+    let quiet = soft || (if o.get("$$ref") is .Some(r) { truthy(r) } else { false })
+    let here = base.clone()
+    if id_of(v) is .Some(id) {
+        here = resolve(base, id)?
+        if ids.names.lookup(here) is .Some(i) {
+            let steps: u64 = 1_000_000
+            if quiet || same(ids.nodes[i], v, mut steps) { return }
+            fail kit.bad(glue("Two different parts of the schema share the id <", here, ">."))
+        }
+        add(mut ids, here, v)
+    }
+    for i in 0..o.items.len() {
+        let x: view kit.Json = o.items[i].1
+        match o.items[i].0 {
+            "additionalItems" | "additionalProperties" | "not" => collect(mut ids, x, here, quiet)?,
+            "contains" | "propertyNames" | "if" | "then" | "else" => collect(mut ids, x, here, true)?,
+            "items" | "disallow" | "allOf" | "anyOf" | "oneOf" => {
+                if x is .Arr(xs) { for k in 0..xs.len() { collect(mut ids, xs[k], here, quiet)? } } else { collect(mut ids, x, here, quiet)? }
+            },
+            "properties" | "definitions" | "patternProperties" | "dependencies" | "$$defs" => {
+                let hidden = quiet || o.items[i].0 == "$$defs"
+                if x is .Obj(m) { for k in 0..m.items.len() { collect(mut ids, m.items[k].1, here, hidden)? } }
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn add(mut ids: Ids, name: str, v: view kit.Json) {
+    ids.names.insert(name.clone(), ids.nodes.len())
+    ids.nodes.push(v)
+}
+
+/// The subschema at `target`: a known id, or a JSON Pointer from one.
+priv fn find(ids: Ids, target: str) -> view kit.Json from { ids } fails { kit.Fail } {
+    if ids.names.lookup(target) is .Some(i) { return ids.nodes[i] }
+    let hash = until(target, 0, "#")
+    let slash = until(target, hash, "/")
+    let start = ids.names.lookup(target[0..slash]) ?? ids.names.lookup(target[0..hash]) ?? ids.nodes.len()
+    if start == ids.nodes.len() || hash == target.len() { fail missing(target) }
+    walk(ids.nodes[start], target, slash)?
+}
+
+/// Follows the pointer that starts at byte `slash` of `target`.
+priv fn walk(v: view kit.Json, target: str, slash: u64) -> view kit.Json from { v } fails { kit.Fail } {
+    if slash == target.len() { return v }
+    let to = until(target, slash + 1, "/")
+    let key = json.percent_decode(target[slash + 1..to], false).replace("~1", "/").replace("~0", "~")
+    if v is .Obj(o) {
+        if o.find(key) is .Some(i) { return walk(o.items[i].1, target, to)? }
+    } else if v is .Arr(xs) {
+        if json.index_of(key) is .Some(i) && i < xs.len() { return walk(xs[i], target, to)? }
+    }
+    fail missing(target)
+}
+
+priv fn missing(target: str) -> kit.Fail { kit.bad(glue("The schema refers to <", target, ">, which it does not contain.")) }
+
+/// Whether two values are equal. Gives up and says no when `steps` run out.
+priv fn same(a: kit.Json, b: kit.Json, mut steps: u64) -> bool {
+    if steps == 0 { return false }
+    steps -= 1
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Num(x) => if b is .Num(y) { x == y } else { false },
+        .Str(x) => if b is .Str(y) { x == y } else { false },
+        .Arr(xs) => {
+            let .Arr(ys) = b else { return false }
+            if xs.len() != ys.len() { return false }
+            for i in 0..xs.len() { if !same(xs[i], ys[i], mut steps) { return false } }
+            true
+        },
+        .Obj(m) => {
+            let .Obj(n) = b else { return false }
+            if m.len() != n.len() { return false }
+            for i in 0..m.items.len() {
+                let .Some(other) = n.get(m.items[i].0) else { return false }
+                if !same(m.items[i].1, other, mut steps) { return false }
+            }
+            true
+        },
+    }
+}

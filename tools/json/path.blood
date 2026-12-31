@@ -1,0 +1,98 @@
+namespace json.path
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "json", label: "{\"items\":[{\"id\":1}]}", title: "JSON document", placeholder: "{\"items\":[{\"id\":1}]}", value: "{\"users\":[{\"name\":\"Ada\",\"roles\":[\"admin\",\"editor\"]}],\"build.version\":\"1.2.3\"}" },
+            kit.Field { key: "path", label: "JSON path", placeholder: "$.items[0].id", value: "$.users[0].name", kind: .Line },
+        ],
+        actions: [kit.Action { label: "Explore Path" }],
+        filename: "value.json",
+    }
+}
+
+/// End of the bracket that opens at `at`: the position of its `]`, skipping quoted text.
+priv fn closing(s: str, at: u64) -> u64 fails { kit.Fail } {
+    let quote: u8 = 0
+    let i = at + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            // The escaped character may be several bytes long; none of those is special.
+            i += 2
+            continue
+        }
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == ']' {
+            return i
+        }
+        i += 1
+    }
+    fail kit.bad("JSON path contains an unclosed bracket.")
+}
+
+/// The key inside a bracket: an index as JavaScript prints it, or an unquoted string.
+priv fn bracket(text: str) -> str fails { kit.Fail } {
+    if text.is_empty() { fail kit.bad("JSON path brackets cannot be empty.") }
+    if json.index_of(text).is_some() { return kit.num(kit.read_num(text)) }
+    let q = text.byte(0)
+    let end = text.len() - 1
+    if text.byte(end) == q {
+        if q == '"' {
+            if kit.parse_json(text)? is .Str(s) { return s.clone() }
+        }
+        if q == '\'' {
+            if end == 0 { return "" }
+            let inner = text[1..end].clone()
+            return inner.replace("\\'", "'").replace("\\\\", "\\")
+        }
+    }
+    fail kit.bad("Bracket keys must be an array index or a quoted key.")
+}
+
+priv fn tokens(path: str) -> Vec<str> fails { kit.Fail } {
+    let s = json.trim(path)
+    let out: Vec<str> = []
+    let at: u64 = if s.starts_with("$") { 1 } else { 0 }
+    while at < s.len() {
+        if s.byte(at) == '.' {
+            at += 1
+            if at >= s.len() { fail kit.bad("JSON path cannot end with a dot.") }
+        }
+        if s.byte(at) == '[' {
+            let end = closing(s, at)?
+            out.push(bracket(json.trim(s[at + 1..end]).to_owned())?)
+            at = end + 1
+            continue
+        }
+        let from = at
+        while at < s.len() && s.byte(at) != '.' && s.byte(at) != '[' { at += 1 }
+        let key = json.trim(s[from..at])
+        if key.is_empty() { fail kit.bad("JSON path contains an empty property name.") }
+        out.push(key.to_owned())
+    }
+    out
+}
+
+/// Prints the value the remaining parts lead to.
+priv fn walk(v: kit.Json, parts: [str], depth: u64) -> str fails { kit.Fail } {
+    if depth == parts.len() { return kit.print(v) }
+    let key: view str = parts[depth]
+    match v {
+        .Obj(o) => if o.get(key) is .Some(x) { return walk(x, parts, depth + 1)? },
+        .Arr(xs) => {
+            if json.index_of(key) is .Some(n) && n < xs.len() { return walk(xs[n], parts, depth + 1)? }
+            if key == "length" { return walk(json.count(xs.len()), parts, depth + 1)? }
+        },
+        _ => fail kit.bad("Cannot read '$key' from a primitive value."),
+    }
+    fail kit.bad("Path segment '$key' does not exist.")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let doc = kit.parse_json(i.get("json"))?
+    kit.text(walk(doc, tokens(i.get("path"))?, 0)?)
+}
