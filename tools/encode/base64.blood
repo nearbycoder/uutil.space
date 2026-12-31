@@ -1,0 +1,19 @@
+namespace encode.base64
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field { key: "in", label: "Enter text or base64", placeholder: "Enter text or base64", value: "Hello from uutil.space" },
+        ],
+        actions: [kit.Action { label: "Encode" }, kit.Action { label: "Decode", ghost: true }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    if i.action == 0 { return kit.text(encode.codec.pack(s, encode.codec.B64, 6, 4)) }
+    let .Some(bytes) = encode.codec.atob(encode.codec.squeeze(s, "")) else {
+        fail .Msg("This is not valid Base64. Check for missing characters, or for the URL-safe - and _.")
+    }
+    kit.text(encode.codec.text(bytes))
+}

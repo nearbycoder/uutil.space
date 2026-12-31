@@ -6,6 +6,8 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/encode",
         "wasm/core",
+        "wasm/encode",
     ]
 }

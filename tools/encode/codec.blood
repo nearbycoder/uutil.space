@@ -1,0 +1,189 @@
+/// Byte codecs with the browser's rules: `atob`, `TextDecoder` and JavaScript whitespace.
+namespace encode.codec
+
+pub const B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+pub const B64_URL: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+pub const B32: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+/// Bytes the encoders built themselves are ASCII, so this never replaces anything.
+pub fn ascii(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// Writes `bytes` in `bits`-wide digits of `abc`, then `=` up to a multiple of `block`.
+pub fn pack(bytes: [u8], abc: [u8], bits: u32, block: u64) -> str {
+    let out: Vec<u8> = []
+    let acc: u32 = 0
+    let have: u32 = 0
+    let mask = (1u32 << bits) - 1
+    for i in 0..bytes.len() {
+        acc = (acc << 8 | bytes[i].to_u32()) & 0xFFFF
+        have += 8
+        while have >= bits {
+            have -= bits
+            out.push(abc[(acc >> have & mask).to_u64()])
+        }
+    }
+    if have > 0 { out.push(abc[(acc << (bits - have) & mask).to_u64()]) }
+    while out.len() % block != 0 { out.push('=') }
+    ascii(out)
+}
+
+/// Reads digits of `abc`; bits left over at the end are dropped. `.None` for any other byte.
+pub fn unpack(text: [u8], abc: [u8], bits: u32) -> Option<Vec<u8>> {
+    let table: Vec<u8> = Vec.filled(256, 255)
+    for i in 0..abc.len() { table[abc[i].to_u64()] = i.to_u8() }
+    let out: Vec<u8> = []
+    let acc: u32 = 0
+    let have: u32 = 0
+    for i in 0..text.len() {
+        let d = table[text[i].to_u64()]
+        if d == 255 { return .None }
+        acc = (acc << bits | d.to_u32()) & 0xFFFF
+        have += bits
+        if have >= 8 {
+            have -= 8
+            out.push((acc >> have).to_u8())
+        }
+    }
+    .Some(move out)
+}
+
+/// `atob`: skips ASCII whitespace, wants whole quads or none of the padding, ignores unused bits.
+pub fn atob(text: [u8]) -> Option<Vec<u8>> {
+    let kept: Vec<u8> = Vec.with_capacity(text.len())
+    for i in 0..text.len() {
+        let c = text[i]
+        if !(c == ' ' || (c >= 9 && c <= 13 && c != 11)) { kept.push(c) }
+    }
+    let n = kept.len()
+    if n % 4 == 0 {
+        for _k in 0..2 { if n > 0 && kept[n - 1] == '=' { n -= 1 } }
+    }
+    if n % 4 == 1 { return .None }
+    unpack(kept.view_of()[0..n], B64, 6)
+}
+
+/// `new TextDecoder().decode(bytes)`: drops a leading byte order mark, replaces what is not UTF-8.
+pub fn text(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(if has_mark(bytes) { bytes[3..bytes.len()] } else { bytes })
+}
+
+/// The same with `fatal: true`. `mark` keeps a byte order mark.
+pub fn strict_text(bytes: [u8], mark: bool) -> Option<str> {
+    let from: u64 = if !mark && has_mark(bytes) { 3 } else { 0 }
+    match try { std.text.from_utf8_slice(bytes[from..bytes.len()])? } {
+        .Ok(s) => .Some(s.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn has_mark(b: [u8]) -> bool { b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF }
+
+/// Byte width of the JavaScript whitespace (`\s`) at `i`, or 0.
+pub fn space_at(s: [u8], i: u64) -> u64 {
+    let c = s[i]
+    if c == ' ' || (c >= 9 && c <= 13) { return 1 }
+    if c < 0xC2 || i + 1 >= s.len() { return 0 }
+    if c == 0xC2 { return if s[i + 1] == 0xA0 { 2 } else { 0 } }
+    if i + 2 >= s.len() { return 0 }
+    let w = c.to_u32() << 16 | s[i + 1].to_u32() << 8 | s[i + 2].to_u32()
+    let odd = w == 0xE19A80 || w == 0xE280A8 || w == 0xE280A9 || w == 0xE280AF || w == 0xE2819F || w == 0xE38080 || w == 0xEFBBBF
+    if odd || (w >= 0xE28080 && w <= 0xE2808A) { 3 } else { 0 }
+}
+
+/// `text.replace(/\s/g, "")` as bytes, also dropping ASCII bytes found in `extra`.
+pub fn squeeze(s: [u8], extra: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let w = space_at(s, i)
+        if w == 0 {
+            let drop = false
+            for k in 0..extra.len() { if extra[k] == s[i] { drop = true } }
+            if !drop { out.push(s[i]) }
+            w = 1
+        }
+        i += w
+    }
+    out
+}
+
+/// `text.trim()`.
+pub fn trim(s: str) -> str {
+    let b: [u8] = s
+    let from: u64 = 0
+    while from < b.len() && space_at(b, from) > 0 { from += space_at(b, from) }
+    let end = b.len()
+    let i = from
+    while i < b.len() {
+        if space_at(b, i) > 0 {
+            if end > i { end = i }
+            i += space_at(b, i)
+        } else {
+            end = b.len()
+            i += 1
+        }
+    }
+    s[from..end].clone()
+}
+
+/// Two hex digits per byte with `sep` between bytes. `ten` is `'a'` or `'A'`.
+pub fn hex(bytes: [u8], sep: str, ten: u8) -> str {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i > 0 && !sep.is_empty() { out.push(sep.byte(0)) }
+        out.push(digit(bytes[i] >> 4, ten))
+        out.push(digit(bytes[i] & 15, ten))
+    }
+    ascii(out)
+}
+
+priv fn digit(d: u8, ten: u8) -> u8 { if d < 10 { '0' + d } else { ten + (d - 10) } }
+
+/// The value of a hex digit, or 255.
+pub fn nibble(c: u8) -> u8 {
+    let low = c | 32
+    if c >= '0' && c <= '9' { c - '0' } else if low >= 'a' && low <= 'f' { low - 'a' + 10 } else { 255 }
+}
+
+/// Bytes of a run of hex pairs; `.None` when a digit is missing or wrong.
+pub fn unhex(s: [u8]) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 { return .None }
+    let out: Vec<u8> = []
+    for i in 0..s.len() / 2 {
+        let hi = nibble(s[i * 2])
+        let lo = nibble(s[i * 2 + 1])
+        if hi > 15 || lo > 15 { return .None }
+        out.push(hi << 4 | lo)
+    }
+    .Some(move out)
+}
+
+/// The two generated tools' byte input: UTF-8 text or hex pairs.
+pub fn input_bytes(text: str, format: str) -> Vec<u8> fails { kit.Fail } {
+    if format != "Hex bytes" { return std.bytes.of_str(text) }
+    let digits = squeeze(text, "")
+    match unhex(digits) {
+        .Some(b) if !b.is_empty() => b.clone(),
+        _ => fail .Msg("Use complete hexadecimal byte pairs."),
+    }
+}
+
+/// Appends `"key": value` to pretty-printed JSON, where `value` is JSON already.
+pub fn member(mut out: str, key: str, value: str) {
+    kit.put(mut out, if out.is_empty() { "{\n  \"" } else { ",\n  \"" })
+    kit.put(mut out, key)
+    kit.put(mut out, "\": ")
+    kit.put(mut out, value)
+}
+
+/// The same for text.
+pub fn text_member(mut out: str, key: str, value: str) {
+    member(mut out, key, "")
+    kit.push_json_str(mut out, value)
+}
+
+/// Closes the object as a tool result.
+pub fn object(move out: str) -> kit.Out {
+    kit.put(mut out, "\n}")
+    kit.text(move out)
+}

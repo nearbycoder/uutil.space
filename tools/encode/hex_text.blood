@@ -1,0 +1,41 @@
+namespace encode.hex_text
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in", label: "48 65 6c 6c 6f", title: "Hex bytes", placeholder: "48 65 6c 6c 6f",
+                value: "48 65 6c 6c 6f", kind: .Area { rows: 10 },
+            },
+        ],
+        actions: [kit.Action { label: "Convert" }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    let b: [u8] = s
+    // `0x` prefixes go first, wherever they are, then separators.
+    let bare: Vec<u8> = []
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] == '0' && at + 1 < b.len() && b[at + 1] | 32 == 'x' {
+            at += 2
+        } else {
+            bare.push(b[at])
+            at += 1
+        }
+    }
+    let digits = encode.codec.squeeze(bare, ",;:_-")
+    if digits.is_empty() { fail .Msg("Enter at least one hexadecimal byte.") }
+    for k in 0..digits.len() {
+        if encode.codec.nibble(digits[k]) > 15 { fail .Msg("Hex input may only contain digits 0-9 and letters A-F.") }
+    }
+    let .Some(bytes) = encode.codec.unhex(digits) else {
+        fail .Msg("Hex input must contain complete two-digit bytes.")
+    }
+    let .Some(text) = encode.codec.strict_text(bytes, false) else {
+        fail .Msg("Hex bytes are not valid UTF-8 text.")
+    }
+    kit.text(move text)
+}

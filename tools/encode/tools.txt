@@ -1,0 +1,8 @@
+# tool-id  namespace  bundle
+base64-string  base64  encode
+base64-image  image  encode
+base64url-codec  base64url  encode
+base32-codec  base32  encode
+hex-to-ascii  hex_text  encode
+ascii-to-hex  text_hex  encode
+byte-hexdump  hexdump  encode
