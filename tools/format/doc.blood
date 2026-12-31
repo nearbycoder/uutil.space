@@ -1,0 +1,368 @@
+/// A document printer with the layout rules of Prettier: groups break when they do not fit.
+/// Documents are numbers into one arena, so they are cheap to share between alternatives.
+namespace format.doc
+
+pub const NIL: u32 = 0
+/// A space, or a newline when the enclosing group breaks.
+pub const LINE: u32 = 1
+/// Nothing, or a newline when the enclosing group breaks.
+pub const SOFT: u32 = 2
+/// Always a newline; also breaks every enclosing group.
+pub const HARD: u32 = 3
+/// A newline that ignores indentation.
+pub const LITERAL: u32 = 4
+/// Breaks every enclosing group and prints nothing.
+pub const BREAK: u32 = 5
+/// Flushes pending line comments.
+pub const BOUNDARY: u32 = 6
+pub const SPACE: u32 = 7
+/// A newline that leaves the enclosing groups alone.
+pub const HARD_ONLY: u32 = 8
+
+@derive(Copy, Eq)
+priv enum K { Text, Line, Cat, Fill, Group, Indent, Root, IfBreak, IndentIf, Suffix, Boundary }
+
+/// `a`, `b` and `c` depend on `k`: a range of `pool` or `kids`, or child documents.
+@derive(Copy)
+priv struct Node { k: K, brk: bool, a: u32, b: u32 = 0, c: u32 = 0 }
+
+pub struct Docs {
+    priv nodes: Vec<Node>
+    priv kids: Vec<u32> = []
+    /// The source, then every string made later. Text documents are ranges of it.
+    pub pool: str
+    priv spaces: u32 = 0
+}
+
+pub fn Docs.over(move src: str) -> Docs {
+    let at = src.len().to_u32()
+    src.push(SPACES)
+    let nodes: Vec<Node> = [
+        Node { k: .Text, brk: false, a: 0 },
+        Node { k: .Line, brk: false, a: 0 },
+        Node { k: .Line, brk: false, a: 1 },
+        Node { k: .Line, brk: true, a: 2 },
+        Node { k: .Line, brk: true, a: 3 },
+        Node { k: .Text, brk: true, a: 0 },
+        Node { k: .Boundary, brk: false, a: 0 },
+        Node { k: .Text, brk: false, a: at, b: at + 1, c: 1 },
+        Node { k: .Line, brk: false, a: 2 },
+    ]
+    Docs { nodes: move nodes, pool: move src, spaces: at }
+}
+
+priv const SPACES: str = "                                "
+
+@inline(never)
+priv fn Docs.add(mut d: Docs, n: Node) -> u32 {
+    d.nodes.push(n)
+    (d.nodes.len() - 1).to_u32()
+}
+
+/// Columns a character takes in a monospace font.
+priv fn columns(c: u32) -> u32 {
+    if c < 0x300 { return 1 }
+    if c < 0x370 || (c >= 0x200b && c <= 0x200f) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x20d0 && c <= 0x20ff) { return 0 }
+    if c < 0x1100 { return 1 }
+    let wide = c < 0x1160 || (c >= 0x2e80 && c < 0xa4d0 && c != 0x303f) || (c >= 0xac00 && c < 0xd7a4) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xfe30 && c < 0xfe70) || (c >= 0xff00 && c < 0xff61) || (c >= 0xffe0 && c < 0xffe7) || (c >= 0x1f300 && c < 0x1f650) || (c >= 0x1f680 && c < 0x1f700) || (c >= 0x1f900 && c < 0x1fb00) || c >= 0x20000
+    if wide { 2 } else { 1 }
+}
+
+/// Display width of `s[a..b]`.
+pub fn width(s: str, a: u32, b: u32) -> u32 {
+    let n: u32 = 0
+    let c: u32 = 0
+    for i in a..b {
+        let x = s.byte(i.to_u64()).to_u32()
+        if x < 128 { n += 1; continue }
+        if x >= 192 { c = if x >= 240 { x & 7 } else if x >= 224 { x & 15 } else { x & 31 } } else { c = (c << 6) | (x & 63) }
+        let last = i + 1 >= b || (s.byte(i.to_u64() + 1) & 192) != 128
+        if last { n += columns(c) }
+    }
+    n
+}
+
+/// Text already in the pool.
+pub fn Docs.src(mut d: Docs, a: u32, b: u32) -> u32 {
+    if a >= b { return NIL }
+    let w = width(d.pool, a, b)
+    d.add(Node { k: .Text, brk: false, a, b, c: w })
+}
+
+@inline(never)
+pub fn Docs.text(mut d: Docs, s: str) -> u32 {
+    if s.is_empty() { return NIL }
+    let a = d.pool.len().to_u32()
+    kit.put(mut d.pool, s)
+    let b = d.pool.len().to_u32()
+    d.src(a, b)
+}
+
+/// Pool text split at newlines, joined by `nl`.
+pub fn Docs.lines(mut d: Docs, a: u32, b: u32, nl: u32) -> u32 {
+    let out: Vec<u32> = []
+    let from = a
+    for i in a..b {
+        if d.pool.byte(i.to_u64()) != '\n' { continue }
+        out.push(d.src(from, i))
+        out.push(nl)
+        from = i + 1
+    }
+    out.push(d.src(from, b))
+    d.cat(out)
+}
+
+priv fn Docs.list(mut d: Docs, k: K, xs: [u32]) -> u32 {
+    let a = d.kids.len().to_u32()
+    let brk = false
+    for x in xs {
+        if x == NIL && k == .Cat { continue }
+        d.kids.push(x)
+        if d.nodes[x].brk { brk = true }
+    }
+    let b = d.kids.len().to_u32()
+    if a == b { return NIL }
+    if a + 1 == b && k == .Cat { return d.kids[a] }
+    d.add(Node { k, brk, a, b })
+}
+
+@inline(never)
+pub fn Docs.cat(mut d: Docs, xs: [u32]) -> u32 { d.list(.Cat, xs) }
+
+/// Alternating contents and separators; each separator breaks only when the next content does not fit.
+pub fn Docs.fill(mut d: Docs, xs: [u32]) -> u32 { d.list(.Fill, xs) }
+
+pub fn Docs.join(mut d: Docs, sep: u32, xs: [u32]) -> u32 {
+    let out: Vec<u32> = []
+    for i in 0..xs.len() {
+        if i > 0 { out.push(sep) }
+        out.push(xs[i])
+    }
+    d.cat(out)
+}
+
+@inline(never)
+pub fn Docs.group(mut d: Docs, x: u32) -> u32 { d.group_if(x, false) }
+
+/// A group that is broken from the start when `brk` holds.
+pub fn Docs.group_if(mut d: Docs, x: u32, brk: bool) -> u32 {
+    let b = brk || d.nodes[x].brk
+    d.add(Node { k: .Group, brk: b, a: x })
+}
+
+/// Tries each layout in turn and keeps the first that fits, else the last.
+pub fn Docs.choose(mut d: Docs, xs: [u32]) -> u32 {
+    let a = d.kids.len().to_u32()
+    for x in xs { d.kids.push(x) }
+    let b = d.kids.len().to_u32()
+    d.add(Node { k: .Group, brk: false, a: xs[0], b: a, c: b })
+}
+
+@inline(never)
+pub fn Docs.indent(mut d: Docs, x: u32) -> u32 { d.align(2, x) }
+
+pub fn Docs.align(mut d: Docs, n: u32, x: u32) -> u32 {
+    if x == NIL { return NIL }
+    let brk = d.nodes[x].brk
+    d.add(Node { k: .Indent, brk, a: x, b: n })
+}
+
+/// Prints `x` without any indentation of its own.
+pub fn Docs.root(mut d: Docs, x: u32) -> u32 {
+    let brk = d.nodes[x].brk
+    d.add(Node { k: .Root, brk, a: x })
+}
+
+/// `x` when `group` (or the enclosing group, for `NIL`) is broken, else `flat`.
+pub fn Docs.if_break(mut d: Docs, x: u32, flat: u32, group: u32) -> u32 {
+    let brk = d.nodes[x].brk || d.nodes[flat].brk
+    d.add(Node { k: .IfBreak, brk, a: x, b: flat, c: group })
+}
+
+/// Indents `x` when `group` is broken.
+pub fn Docs.indent_if(mut d: Docs, x: u32, group: u32) -> u32 {
+    let brk = d.nodes[x].brk
+    d.add(Node { k: .IndentIf, brk, a: x, c: group })
+}
+
+/// Holds `x` back until just before the next newline.
+pub fn Docs.suffix(mut d: Docs, x: u32) -> u32 { d.add(Node { k: .Suffix, brk: false, a: x }) }
+
+/// Whether `x` must span several lines.
+pub fn Docs.breaks(d: Docs, x: u32) -> bool { d.nodes[x].brk }
+
+/// Whether `x` is a group already known to be broken.
+pub fn Docs.is_group(d: Docs, x: u32) -> bool { d.nodes[x].k == .Group }
+
+@derive(Copy)
+priv struct Cmd { ind: u32, brk: bool, doc: u32, off: u32 = 0 }
+
+/// Whether `st` (top last) and then `rest` reach a newline within `room` columns.
+priv fn fits(d: Docs, move st: Vec<Cmd>, rest: [Cmd], room: i64, suffix: bool, modes: [u8], flat_only: bool) -> bool {
+    let i = rest.len()
+    let r = room
+    let gap = false
+    let held = suffix
+    while r >= 0 {
+        if st.is_empty() {
+            if i == 0 { return true }
+            i -= 1
+            st.push(rest[i])
+        }
+        let c = st[st.len() - 1]
+        let n = d.nodes[c.doc]
+        if n.k == .Cat || n.k == .Fill {
+            let at = n.a + c.off
+            st.truncate(st.len() - 1)
+            if at + 1 < n.b { st.push(Cmd { off: c.off + 1, ..c }) }
+            if at < n.b { st.push(Cmd { ind: 0, brk: c.brk, doc: d.kids[at] }) }
+            continue
+        }
+        st.truncate(st.len() - 1)
+        let next = n.a
+        let brk = c.brk
+        match n.k {
+            .Text => {
+                if n.a == n.b { continue }
+                if gap {
+                    r -= 1
+                    gap = false
+                }
+                r -= n.c.to_i64()
+                continue
+            },
+            .Suffix => {
+                held = true
+                continue
+            },
+            .Boundary => {
+                if held { return false }
+                continue
+            },
+            .Line => {
+                if c.brk || n.a >= 2 { return true }
+                if n.a == 0 { gap = true }
+                continue
+            },
+            .Group => {
+                if flat_only && n.brk { return false }
+                brk = brk || n.brk
+                if brk && n.c > n.b { next = d.kids[n.c - 1] }
+            },
+            .IfBreak => {
+                if !(if n.c == NIL { c.brk } else { modes[n.c] == 2 }) { next = n.b }
+            },
+            _ => {},
+        }
+        st.push(Cmd { ind: 0, brk, doc: next })
+    }
+    false
+}
+
+/// Lays `root` out within `max` columns.
+pub fn Docs.print(d: Docs, root: u32, max: u32) -> str {
+    let out: Vec<u8> = []
+    let modes: Vec<u8> = Vec.filled(d.nodes.len(), 0)
+    let st: Vec<Cmd> = [Cmd { ind: 0, brk: true, doc: root }]
+    let held: Vec<Cmd> = []
+    let pos: u32 = 0
+    let again = false
+    let pool = std.bytes.of_str(d.pool)
+    loop {
+        if st.is_empty() {
+            if held.is_empty() { break }
+            held.reverse()
+            st.append_move(move held)
+            held = []
+        }
+        let c = st[st.len() - 1]
+        st.truncate(st.len() - 1)
+        let n = d.nodes[c.doc]
+        let room = max.to_i64() - pos.to_i64()
+        match n.k {
+            .Text => {
+                for i in n.a..n.b { out.push(pool[i]) }
+                pos += n.c
+            },
+            .Cat => {
+                let at = n.a + c.off
+                if at + 1 < n.b { st.push(Cmd { off: c.off + 1, ..c }) }
+                if at < n.b { st.push(Cmd { ind: c.ind, brk: c.brk, doc: d.kids[at] }) }
+            },
+            .Indent => { st.push(Cmd { ind: c.ind + n.b, brk: c.brk, doc: n.a }) },
+            .Root => { st.push(Cmd { ind: 0, brk: c.brk, doc: n.a }) },
+            .Group => {
+                let doc = n.a
+                let brk = n.brk
+                if c.brk || again {
+                    again = false
+                    let flat = Cmd { ind: c.ind, brk: false, doc }
+                    if n.brk || !fits(d, [flat], st, room, !held.is_empty(), modes, false) {
+                        brk = true
+                        for i in n.b + 1..n.c {
+                            doc = d.kids[i]
+                            if n.brk || i + 1 == n.c { continue }
+                            if fits(d, [Cmd { doc, ..flat }], st, room, !held.is_empty(), modes, false) {
+                                brk = false
+                                break
+                            }
+                        }
+                    }
+                }
+                modes[c.doc] = if brk { 2 } else { 1 }
+                st.push(Cmd { ind: c.ind, brk, doc })
+            },
+            .Fill => {
+                let at = n.a + c.off
+                if at >= n.b { continue }
+                let item = Cmd { ind: c.ind, brk: false, doc: d.kids[at] }
+                let one = fits(d, [item], [], room, !held.is_empty(), modes, true)
+                if at + 1 < n.b {
+                    let sep = Cmd { ind: c.ind, brk: !one, doc: d.kids[at + 1] }
+                    if at + 2 < n.b {
+                        st.push(Cmd { off: c.off + 2, ..c })
+                        let two = fits(d, [Cmd { doc: d.kids[at + 2], ..item }, Cmd { brk: false, ..sep }, item], [], room, !held.is_empty(), modes, true)
+                        sep.brk = !two
+                    }
+                    st.push(sep)
+                }
+                st.push(Cmd { brk: !one, ..item })
+            },
+            .IfBreak | .IndentIf => {
+                let brk = if n.c == NIL { c.brk } else { modes[n.c] == 2 }
+                if n.k == .IndentIf { st.push(Cmd { ind: if brk { c.ind + 2 } else { c.ind }, brk: c.brk, doc: n.a }) } else { st.push(Cmd { ind: c.ind, brk: c.brk, doc: if brk { n.a } else { n.b } }) }
+            },
+            .Suffix => { held.push(Cmd { ind: c.ind, brk: c.brk, doc: n.a }) },
+            .Boundary => {
+                if !held.is_empty() { st.push(Cmd { ind: c.ind, brk: c.brk, doc: HARD_ONLY }) }
+            },
+            .Line => {
+                if !c.brk && n.a < 2 {
+                    if n.a == 0 {
+                        out.push(' ')
+                        pos += 1
+                    }
+                    continue
+                }
+                if !c.brk { again = true }
+                if !held.is_empty() {
+                    st.push(c)
+                    held.reverse()
+                    st.append_move(move held)
+                    held = []
+                    continue
+                }
+                if n.a == 3 {
+                    out.push('\n')
+                    pos = 0
+                    continue
+                }
+                while !out.is_empty() && (out[out.len() - 1] == ' ' || out[out.len() - 1] == '\t') { out.truncate(out.len() - 1) }
+                out.push('\n')
+                for _i in 0..c.ind { out.push(' ') }
+                pos = c.ind
+            },
+        }
+    }
+    std.text.from_utf8(out) ?? ""
+}

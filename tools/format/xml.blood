@@ -1,0 +1,248 @@
+namespace format.xml
+
+pub fn spec() -> kit.Spec {
+    format.chars.spec("<root><item /></root>", "XML", "<root><item id='1'>Value</item></root>", "formatted.xml")
+}
+
+@derive(Copy, Eq)
+priv enum K { Element, Text, Data, Other }
+
+/// `text` is a tag up to its `>` or `/>`, or the node's own text. `kids` is empty for `empty` tags.
+priv struct Node { k: K, text: str, name: str = "", kids: Vec<Node> = [], empty: bool = false, keep: bool = false }
+
+priv struct Scan { s: str, at: u64 = 0, depth: u64 = 0 }
+
+priv fn oops(p: Scan, what: str) -> kit.Fail { .Msg("$what at ${kit.position(p.s, std.num.min(p.at, p.s.len()))}.") }
+
+priv fn Scan.is(p: Scan, t: str) -> bool { format.chars.starts(p.s, p.at, t) }
+
+/// Everything up to and including `end`.
+priv fn Scan.until(mut p: Scan, end: str, what: str) -> str fails { kit.Fail } {
+    let e = format.chars.find(p.s, end, p.at)
+    if e >= p.s.len() { fail oops(p, "$what is not closed") }
+    let from = p.at
+    p.at = e + end.len()
+    format.chars.cut(p.s, from, p.at)
+}
+
+priv fn name_end(s: str, from: u64) -> u64 {
+    let e = from
+    while e < s.len() && format.chars.blank(s, e) == 0 && !"<>/=\"'?!".contains(std.text.from_scalar((s.byte(e) & 127).to_u32())) {
+        e += 1
+        while e < s.len() && !s.is_char_boundary(e) { e += 1 }
+    }
+    e
+}
+
+/// `<?name body?>`
+priv fn Scan.instruction(mut p: Scan) -> Node fails { kit.Fail } {
+    let t = p.until("?>", "A processing instruction")?
+    let e = name_end(t, 2)
+    if e == 2 { fail oops(p, "A processing instruction needs a name") }
+    let (a, b) = format.chars.trim(t, e, t.len() - 2)
+    Node { k: .Other, text: "${t[0..e]} ${t[a..b]}?>" }
+}
+
+/// A comment, CDATA section, instruction, element or stretch of text.
+priv fn Scan.node(mut p: Scan) -> Node fails { kit.Fail } {
+    if p.is("<!--") {
+        let t = p.until("-->", "A comment")?
+        return Node { k: .Other, text: move t }
+    }
+    if p.is("<![CDATA[") {
+        let t = p.until("]]>", "A CDATA section")?
+        return Node { k: .Data, text: move t }
+    }
+    if p.is("<?") { return p.instruction()? }
+    if p.is("<") { return p.element()? }
+    let a = p.at
+    p.at = format.chars.find(p.s, "<", a)
+    Node { k: .Text, text: format.chars.cut(p.s, a, p.at) }
+}
+
+priv fn Scan.element(mut p: Scan) -> Node fails { kit.Fail } {
+    let from = p.at + 1
+    p.at = name_end(p.s, from)
+    if p.at == from { fail oops(p, "Expected a tag name") }
+    let name = format.chars.cut(p.s, from, p.at)
+    let attrs: Vec<(str, str)> = []
+    p.at = format.chars.skip(p.s, p.at)
+    while p.at < p.s.len() && !p.is(">") && !p.is("/>") {
+        let a = p.at
+        p.at = name_end(p.s, a)
+        let key = format.chars.cut(p.s, a, p.at)
+        let eq = format.chars.skip(p.s, p.at)
+        if key.is_empty() { fail oops(p, "Expected an attribute name in <$name>") }
+        if format.chars.at(p.s, eq) != '=' { fail oops(p, "Attribute \"$key\" needs a value, such as $key=\"\",") }
+        p.at = format.chars.skip(p.s, eq + 1)
+        let q = format.chars.at(p.s, p.at)
+        let v = p.at
+        if q == '"' || q == '\'' {
+            p.at += 1
+            v = p.at
+            let _t = p.until(if q == '"' { "\"" } else { "'" }, "The value of \"$key\"")?
+        } else {
+            while p.at < p.s.len() && p.s.byte(p.at) != '>' && format.chars.blank(p.s, p.at) == 0 { p.at += 1 }
+        }
+        let value = format.chars.cut(p.s, v, if v < p.at && (q == '"' || q == '\'') { p.at - 1 } else { p.at }).replace("\"", "&quot;")
+        let old = attrs.find_index({ x => x.0 == key })
+        if old is .Some(n) { attrs[n].1 = move value } else { attrs.push((move key, move value)) }
+        p.at = format.chars.skip(p.s, p.at)
+    }
+    let n = Node { k: .Element, text: "<$name", name: move name }
+    for a in attrs {
+        n.text.push(" ${a.0}=\"${a.1}\"")
+        if a.0 == "xml:space" && a.1 == "preserve" { n.keep = true }
+    }
+    if p.is("/>") {
+        p.at += 2
+        n.empty = true
+        return n
+    }
+    if !p.is(">") { fail oops(p, "<${n.name}> is not closed") }
+    p.at += 1
+    p.depth += 1
+    if p.depth > 400 { fail oops(p, "Elements are nested more than 400 deep") }
+    while p.at < p.s.len() && !p.is("</") {
+        let kid = p.node()?
+        n.kids.push(move kid)
+    }
+    p.depth -= 1
+    if p.is("</") {
+        let e = name_end(p.s, p.at + 2)
+        if p.s[p.at + 2..e] != n.name { fail oops(p, "Expected </${n.name}>") }
+        p.at = format.chars.skip(p.s, e)
+        if !p.is(">") { fail oops(p, "Expected > after </${n.name}") }
+        p.at += 1
+    } else { fail oops(p, "<${n.name}> has no closing tag") }
+    n
+}
+
+priv fn line(mut out: str, depth: u64) {
+    if out.is_empty() { return }
+    kit.put(mut out, "\n")
+    for _i in 0..depth { kit.put(mut out, "    ") }
+}
+
+/// One node on its own line, or inline when `keep` holds.
+priv fn draw(mut out: str, n: Node, depth: u64, keep: bool) {
+    if n.k != .Element {
+        let (a, b) = if keep { (0u64, n.text.len()) } else { format.chars.trim(n.text, 0, n.text.len()) }
+        if a == b { return }
+        if !keep || n.text.starts_with("<?") { line(mut out, depth) }
+        kit.put(mut out, n.text[a..b])
+        return
+    }
+    if !keep { line(mut out, depth) }
+    kit.put(mut out, n.text)
+    if n.empty {
+        kit.put(mut out, "/>")
+        return
+    }
+    kit.put(mut out, ">")
+    let inline = keep || n.keep
+    // Text stays on the element's line unless it is mixed with elements and spans lines.
+    let texts = false
+    let split = false
+    let others = false
+    for i in 0..n.kids.len() {
+        let c = n.kids[i]
+        if c.k == .Text {
+            if c.text.contains("\n") { split = true }
+            if !format.chars.trimmed(c.text).is_empty() || n.kids.len() == 1 { texts = true }
+        } else if c.k == .Data { texts = true } else { others = true }
+    }
+    let flow = !inline && texts && (!others || !split)
+    for i in 0..n.kids.len() {
+        let c = n.kids[i]
+        if flow && c.k == .Text {
+            let (a, b) = format.chars.trim(c.text, 0, c.text.len())
+            let edge = i == 0 || i + 1 == n.kids.len()
+            if c.text.contains("\n") || (a == b && edge) {
+                kit.put(mut out, c.text[a..b])
+                continue
+            }
+        }
+        draw(mut out, c, depth + 1, inline || flow)
+    }
+    if !inline && !flow && !n.kids.is_empty() { line(mut out, depth) }
+    kit.put(mut out, "</${n.name}>")
+}
+
+priv fn beautify(src: str) -> str fails { kit.Fail } {
+    let p = Scan { s: format.chars.trimmed(format.chars.unix(src)) }
+    let out = ""
+    let root = false
+    loop {
+        p.at = format.chars.skip(p.s, p.at)
+        if p.at >= p.s.len() { break }
+        let n = Node { k: .Other, text: "" }
+        if p.is("<!DOCTYPE") {
+            let from = p.at
+            let q = format.chars.find(p.s, "[", from)
+            if q < format.chars.find(p.s, ">", from) { p.at = format.chars.find(p.s, "]", q) }
+            let _t = p.until(">", "The DOCTYPE")?
+            n.text = format.chars.cut(p.s, from, p.at)
+        } else {
+            n = p.node()?
+            if n.k == .Text || n.k == .Data { fail oops(p, "Text must be inside the root element; found some") }
+            if n.k == .Element {
+                if root { fail oops(p, "Only one root element is allowed; found another") }
+                root = true
+            }
+        }
+        draw(mut out, n, 0, false)
+    }
+    if !root { fail .Msg("Add a root element, such as <root>…</root>.") }
+    out.replace("\n", "\r\n")
+}
+
+/// Drops comments and the whitespace between tags. CDATA sections stay as they are.
+priv fn minify(s: str) -> str {
+    let out = ""
+    let p: u64 = 0
+    // Whether whitespace here sits right after a tag.
+    let after = false
+    while p < s.len() {
+        if format.chars.starts(s, p, "<!--") && format.chars.find(s, "-->", p + 4) < s.len() {
+            p = format.chars.find(s, "-->", p + 4) + 3
+            continue
+        }
+        if format.chars.starts(s, p, "<![CDATA[") {
+            let e = std.num.min(format.chars.find(s, "]]>", p) + 3, s.len())
+            kit.put(mut out, s[p..e])
+            p = e
+            after = false
+            continue
+        }
+        let from = p
+        if s.byte(p) != '<' {
+            p = format.chars.find(s, "<", p)
+            if after && p < s.len() && format.chars.skip(s, from) >= p { continue }
+            kit.put(mut out, s[from..p])
+            after = false
+            continue
+        }
+        let quote: u8 = 0
+        while p < s.len() && (quote != 0 || s.byte(p) != '>') {
+            let c = s.byte(p)
+            if quote == c { quote = 0 } else if quote == 0 && (c == '"' || c == '\'') { quote = c } else if quote == 0 && c == '[' { quote = ']' }
+            let q = format.chars.skip(s, p)
+            if quote == 0 && q > p && format.chars.starts(s, q, "xmlns") {
+                kit.put(mut out, s[from..p])
+                kit.put(mut out, " ")
+                p = q
+                from = q
+            } else { p += 1 }
+        }
+        p = std.num.min(p + 1, s.len())
+        kit.put(mut out, s[from..p])
+        after = true
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    kit.text(if i.action == 1 { minify(s) } else { beautify(s)? })
+}

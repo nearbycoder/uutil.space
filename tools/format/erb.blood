@@ -1,0 +1,71 @@
+namespace format.erb
+
+pub fn spec() -> kit.Spec {
+    format.chars.spec("<% if condition %>...", "ERB", "<% if user %>\n<div><%= user.name %></div>\n<% end %>", "output.erb")
+}
+
+/// The keyword right after `<%` at the start of `line` is one of `words` (a prefix is enough).
+priv fn opens(line: str, words: [str]) -> bool {
+    if !line.starts_with("<%") { return false }
+    let p = format.chars.skip(line, 2)
+    for w in words { if format.chars.starts(line, p, w) { return true } }
+    false
+}
+
+/// `/\bdo\s*%>$/`
+priv fn ends_do(line: str) -> bool {
+    if !line.ends_with("%>") { return false }
+    let (_a, e) = format.chars.trim(line, 0, line.len() - 2)
+    e >= 2 && line.byte(e - 1) == 'o' && line.byte(e - 2) == 'd' && (e == 2 || !std.text.is_ascii_alnum(line.byte(e - 3)) && line.byte(e - 3) != '_')
+}
+
+/// Indents by the Ruby keyword each line starts with.
+priv fn beautify(src: str) -> str {
+    let out = ""
+    let depth: u64 = 0
+    let from: u64 = 0
+    let raw = ""
+    loop {
+        let end = format.chars.find(src, "\n", from)
+        if from > 0 { kit.put(mut out, "\n") }
+        let stop = if end > from && end < src.len() && src.byte(end - 1) == '\r' { end - 1 } else { end }
+        let (a, b) = format.chars.trim(src, from, stop)
+        let line = src[a..b]
+        // Lines that start inside <pre> or <textarea> keep their whitespace.
+        if raw.is_empty() {
+            if a < b {
+                if opens(line, ["end", "else", "elsif", "when", "rescue", "ensure"]) { depth -= std.num.min(depth, 1) }
+                for _i in 0..depth { kit.put(mut out, "  ") }
+                kit.put(mut out, line)
+                if opens(line, ["if", "unless", "case", "for", "while", "begin"]) || ends_do(line) { depth += 1 }
+                if opens(line, ["else", "elsif", "when", "rescue", "ensure"]) { depth += 1 }
+            }
+        } else { kit.put(mut out, src[from..stop]) }
+        raw = still_raw(line, raw)
+        if end >= src.len() { return out }
+        from = end + 1
+    }
+}
+
+/// The whitespace-preserving element open after `line` (`"pre"`, `"textarea"` or `""`).
+priv fn still_raw(line: str, open: str) -> str {
+    let p: u64 = 0
+    let raw = open.clone()
+    while p < line.len() {
+        if raw.is_empty() {
+            p = format.chars.find(line, "<", p) + 1
+            for t in ["pre", "textarea"] {
+                if format.chars.starts_fold(line, p, t) && !format.chars.word(format.chars.at(line, p + t.len())) { raw = t.clone() }
+            }
+        } else {
+            p = format.chars.find_fold(line, "</$raw", p)
+            if p < line.len() { raw = "" }
+        }
+    }
+    raw
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = i.get("in")
+    kit.text(if i.action == 1 { format.markup.minify(s, true) } else { beautify(s) })
+}

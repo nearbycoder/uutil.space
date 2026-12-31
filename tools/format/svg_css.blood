@@ -1,0 +1,49 @@
+namespace format.svg_css
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in",
+                label: "<svg ...>",
+                title: "SVG",
+                placeholder: "<svg ...>",
+                value: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\"><circle cx=\"60\" cy=\"60\" r=\"50\" fill=\"#0ea5e9\"/></svg>",
+            },
+        ],
+        actions: [kit.Action { label: "Convert" }],
+        filename: "output.css",
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = format.chars.trimmed(i.get("in"))
+    let out = "background-image: url(\"data:image/svg+xml,"
+    let hex = "0123456789ABCDEF"
+    let p: u64 = 0
+    while p < s.len() {
+        let b = s.byte(p)
+        let end = format.chars.skip(s, p)
+        if end > p {
+            // Runs of whitespace become one space, or nothing between two tags.
+            let between = p > 0 && s.byte(p - 1) == '>' && format.chars.at(s, end) == '<'
+            if between {
+                p = end
+                continue
+            }
+            if end - p > format.chars.blank(s, p) {
+                kit.put(mut out, "%20")
+                p = end
+                continue
+            }
+        }
+        if std.text.is_ascii_alnum(b) || "-_.!~*()".contains(std.text.from_scalar(b.to_u32())) { out.push_byte(b & 127) } else {
+            kit.put(mut out, "%")
+            out.push_byte(hex.byte((b >> 4).to_u64()) & 127)
+            out.push_byte(hex.byte((b & 15).to_u64()) & 127)
+        }
+        p += 1
+    }
+    kit.put(mut out, "\");")
+    kit.text(move out)
+}

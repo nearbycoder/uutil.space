@@ -1,0 +1,5 @@
+namespace format.html
+
+pub fn spec() -> kit.Spec { format.chars.spec("x", "x", "", "x") }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(i.get("in")) }

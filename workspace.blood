@@ -6,6 +6,11 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/format",
         "wasm/core",
+        "wasm/css",
+        "wasm/js",
+        "wasm/markup",
+        "wasm/sql",
     ]
 }

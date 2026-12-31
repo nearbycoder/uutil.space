@@ -1,0 +1,107 @@
+/// Byte scanning shared by the formatters. Every function accepts any position.
+namespace format.chars
+
+/// The byte at `i`, or 0 past the end.
+pub fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+/// Length in bytes of the JavaScript whitespace character at `i`, or 0.
+pub fn blank(s: str, i: u64) -> u64 {
+    let b = at(s, i)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 0xc2 { return 0 }
+    let c = at(s, i + 1)
+    if b == 0xc2 && c == 0xa0 { return 2 }
+    let d = at(s, i + 2)
+    let hit = match b {
+        0xe1 => c == 0x9a && d == 0x80,
+        0xe2 => (c == 0x80 && ((d >= 0x80 && d <= 0x8a) || d == 0xa8 || d == 0xa9 || d == 0xaf)) || (c == 0x81 && d == 0x9f),
+        0xe3 => c == 0x80 && d == 0x80,
+        0xef => c == 0xbb && d == 0xbf,
+        _ => false,
+    }
+    if hit { 3 } else { 0 }
+}
+
+/// The first position from `i` that is not whitespace.
+pub fn skip(s: str, i: u64) -> u64 {
+    let p = i
+    loop {
+        let n = blank(s, p)
+        if n == 0 { return p }
+        p += n
+    }
+}
+
+/// `text.trim()` as a range of `s` within `a..b`.
+pub fn trim(s: str, a: u64, b: u64) -> (u64, u64) {
+    let from = skip(s, a)
+    if from >= b { return (b, b) }
+    let to = b
+    while to > from {
+        let n = blank(s, to - 1)
+        if n != 1 && to >= from + 2 { n = if blank(s, to - 2) == 2 { 2 } else { 0 } }
+        if n == 0 && to >= from + 3 && blank(s, to - 3) == 3 { n = 3 }
+        if n == 0 { break }
+        to -= n
+    }
+    (from, to)
+}
+
+/// An owned copy of `s[a..b]`, empty when the range is.
+@inline(never)
+pub fn cut(s: str, a: u64, b: u64) -> str { if a < b { s[a..b].clone() } else { "" } }
+
+pub fn trimmed(s: str) -> str {
+    let (a, b) = trim(s, 0, s.len())
+    cut(s, a, b)
+}
+
+/// Position of `needle` at or after `i`, or the end of `s`.
+@inline(never)
+pub fn find(s: str, needle: str, i: u64) -> u64 { if i > s.len() { s.len() } else { s.find_from(needle, i) ?? s.len() } }
+
+@inline(never)
+pub fn starts(s: str, i: u64, needle: str) -> bool { i <= s.len() && std.text.matches_at(s, i, needle) }
+
+/// `starts` without regard to ASCII case. `needle` is lower case.
+pub fn starts_fold(s: str, i: u64, needle: str) -> bool {
+    if i + needle.len() > s.len() { return false }
+    for k in 0..needle.len() { if std.text.ascii_lower(s.byte(i + k)) != needle.byte(k) { return false } }
+    true
+}
+
+/// `find` without regard to ASCII case. `needle` is lower case.
+pub fn find_fold(s: str, needle: str, i: u64) -> u64 {
+    for p in i..s.len() { if starts_fold(s, p, needle) { return p } }
+    s.len()
+}
+
+/// Whether the space-separated word list `words` holds `w`.
+@inline(never)
+pub fn listed(words: str, w: str) -> bool {
+    let from: u64 = 0
+    while from < words.len() {
+        let to = find(words, " ", from)
+        if to - from == w.len() && std.text.matches_at(words, from, w) { return true }
+        from = to + 1
+    }
+    false
+}
+
+/// Whether `b` can be part of an identifier. Every non-ASCII byte can.
+pub fn word(b: u8) -> bool { b >= 128 || b == '_' || b == '$' || std.text.is_ascii_alnum(b) }
+
+/// CRLF and lone CR become LF.
+pub fn unix(s: str) -> str {
+    if !s.contains("\r") { return s.clone() }
+    s.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+/// The form every beautifier shares. `label` is the storage key of saved items.
+pub fn spec(label: str, title: str, value: str, filename: str) -> kit.Spec {
+    kit.Spec {
+        fields: [kit.Field { key: "in", label: label.clone(), title: title.clone(), placeholder: label.clone(), value: value.clone() }],
+        actions: [kit.Action { label: "Beautify" }, kit.Action { label: "Minify", ghost: true }],
+        filename: filename.clone(),
+    }
+}
