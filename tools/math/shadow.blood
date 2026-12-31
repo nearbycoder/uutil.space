@@ -1,0 +1,48 @@
+namespace math.shadow
+
+pub fn spec() -> kit.Spec {
+    math.form("shadows.css", """
+        *input|Shadow layers (JSON)|[{"x":0,"y":2,"blur":4,"spread":0,"color":"#000000","opacity":0.12,"inset":false},{"x":0,"y":12,"blur":32,"spread":-8,"color":"#000000","opacity":0.24,"inset":false}]
+        -selector|CSS class name|card
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    math.class_name(i.get("selector"))?
+    let layers = math.array(i.get("input"), 10)?
+    if layers.is_empty() { fail .Msg("Add at least one shadow layer.") }
+    let css = ".${i.get("selector")} {\n  box-shadow:"
+    for n in 0..layers.len() {
+        let layer: view kit.Json = layers[n]
+        let color = math.str_of(layer, "color")
+        let alpha = math.num_of(layer, "opacity")
+        let good = math.is_hex(color, 72) && alpha >= 0.0 && alpha <= 1.0 && math.num_of(layer, "blur") >= 0.0
+        let inset = false
+        if math.member(layer, "inset") is .Some(v) {
+            match v {
+                .Bool(b) => { inset = b },
+                _ => { good = false },
+            }
+        }
+        kit.put(mut css, if n > 0 { ",\n    " } else { "\n    " })
+        if inset { kit.put(mut css, "inset ") }
+        for key in "x y blur spread".split(" ") {
+            let x = math.num_of(layer, key)
+            if !(x.abs() <= 1000.0) { good = false }
+            kit.push_num(mut css, x)
+            kit.put(mut css, "px ")
+        }
+        if !good { fail .Msg("Layer ${n + 1} has invalid offsets, blur, color, opacity or inset.") }
+        kit.put(mut css, "rgba(")
+        for k in 0..3 {
+            // `#abc` repeats each digit.
+            let at: u64 = if color.len() == 4 { k + 1 } else { k * 2 + 1 }
+            let next = if color.len() == 4 { at } else { at + 1 }
+            kit.put(mut css, "${math.digit(color.byte(at)) * 16 + math.digit(color.byte(next))}, ")
+        }
+        kit.push_num(mut css, alpha)
+        kit.put(mut css, ")")
+    }
+    kit.put(mut css, ";\n}")
+    math.result(move css)?
+}

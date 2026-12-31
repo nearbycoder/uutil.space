@@ -1,0 +1,22 @@
+{"id":"css-shadow-builder","cases":[
+{"action":0,"values":{},"out":[".card {\n  box-shadow:\n    0px 2px 4px 0px rgba(0, 0, 0, 0.12),\n    0px 12px 32px -8px rgba(0, 0, 0, 0.24);\n}"]},
+{"action":0,"values":{"input":"[{\"x\":-1,\"y\":2,\"blur\":0,\"spread\":-3,\"color\":\"#abc\",\"opacity\":0.5,\"inset\":true}]"},"out":[".card {\n  box-shadow:\n    inset -1px 2px 0px -3px rgba(170, 187, 204, 0.5);\n}"]},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":-1,\"spread\":0,\"color\":\"#fff\",\"opacity\":1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"red;\",\"opacity\":1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#ABCD\",\"opacity\":1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1,\"inset\":null}]"},"error":"Layer 2 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1.1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":1001,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[{\"x\":\"1\",\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1}]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"input":"[5]"},"error":"Layer 1 has invalid offsets, blur, color, opacity or inset."},
+{"action":0,"values":{"selector":"x}body{"},"error":"Enter a valid simple CSS class name (without the dot)."},
+{"action":0,"values":{"selector":"_a-B9"},"out":["._a-B9 {\n  box-shadow:\n    0px 2px 4px 0px rgba(0, 0, 0, 0.12),\n    0px 12px 32px -8px rgba(0, 0, 0, 0.24);\n}"]},
+{"action":0,"values":{"selector":"é"},"error":"Enter a valid simple CSS class name (without the dot)."},
+{"action":0,"values":{"selector":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"error":"Enter a valid simple CSS class name (without the dot)."},
+{"action":0,"values":{"input":"[]"},"error":"Add at least one shadow layer."},
+{"action":0,"values":{"input":"{}"},"error":"Enter a JSON array with at most 10 items."},
+{"action":0,"values":{"input":"[{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1},{\"x\":0,\"y\":0,\"blur\":0,\"spread\":0,\"color\":\"#fff\",\"opacity\":1}]"},"error":"Enter a JSON array with at most 10 items."},
+{"action":0,"values":{"input":"["},"error":true},
+{"action":0,"values":{"input":"[{\"x\":0.1,\"y\":1e-7,\"blur\":999.5,\"spread\":0,\"color\":\"#A1b2C3\",\"opacity\":0}]"},"out":[".card {\n  box-shadow:\n    0.1px 1e-7px 999.5px 0px rgba(161, 178, 195, 0);\n}"]},
+{"action":0,"values":{"input":"[{\"x\":-0,\"y\":0,\"blur\":-0,\"spread\":0,\"color\":\"#000\",\"opacity\":0.300}]\r\n"},"out":[".card {\n  box-shadow:\n    0px 0px 0px 0px rgba(0, 0, 0, 0.3);\n}"]}
+]}

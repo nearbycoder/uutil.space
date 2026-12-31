@@ -1,0 +1,78 @@
+namespace math.color_converter
+
+pub fn spec() -> kit.Spec {
+    let s = math.page("Convert", "output.txt", "*color|#ff0000 or rgb(255,0,0)|#3498db")
+    s.fields[0].title = "Color"
+    s.fields[0].placeholder = "#ff0000 or rgb(255,0,0)"
+    s.fields[0].kind = .Area { rows: 6 }
+    s
+}
+
+priv fn put(mut o: math.Out, key: str, x: f64) { o.num(key, math.round(x, 2)) }
+
+/// Hue and two percentages rounded to two decimals, with a rounded hue of 360 written as 0.
+priv fn show(mut o: math.Out, model: str, h: f64, s: f64, l: f64, alpha: f64) {
+    o.object(model)
+    o.num("h", math.turn(math.round(h, 2)))
+    put(mut o, "s", s)
+    put(mut o, model[2..3], l)
+    if alpha != 1.0 { o.num("alpha", alpha) }
+    o.end_object()
+}
+
+/// Hue, saturation and value.
+priv fn hsv_of(x: math.Color) -> math.Triple {
+    if x.hsl {
+        let s = x.b / 100.0
+        let l = x.c / 100.0
+        let floor = math.most(l, 0.01)
+        let min = s * (if floor <= 1.0 { floor } else { 2.0 - floor })
+        l = l * 2.0
+        s = s * (if l <= 1.0 { l } else { 2.0 - l })
+        let sv = if l == 0.0 { 2.0 * min / (floor + min) } else { 2.0 * s / (l + s) }
+        return math.Triple { a: x.a, b: sv * 100.0, c: (l + s) / 2.0 * 100.0 }
+    }
+    let r = x.a / 255.0
+    let g = x.b / 255.0
+    let b = x.c / 255.0
+    let v = math.most(math.most(r, g), b)
+    let diff = v - math.least(math.least(r, g), b)
+    if diff == 0.0 { return math.Triple { a: 0.0, b: 0.0, c: v * 100.0 } }
+    let dr = (v - r) / 6.0 / diff + 0.5
+    let dg = (v - g) / 6.0 / diff + 0.5
+    let db = (v - b) / 6.0 / diff + 0.5
+    let h = if v == r { db - dg } else if v == g { 1.0 / 3.0 + dr - db } else { 2.0 / 3.0 + dg - dr }
+    if h < 0.0 { h += 1.0 } else if h > 1.0 { h -= 1.0 }
+    math.Triple { a: math.turn(h * 360.0), b: diff / v * 100.0, c: v * 100.0 }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let x = math.color(i.get("color"))?
+    let c = math.rgb_of(x)
+    let clear = x.alpha != 1.0
+    let rgb = if clear { "rgba(" } else { "rgb(" }
+    for v in [c.a, c.b, c.c] {
+        if !rgb.ends_with("(") { kit.put(mut rgb, ", ") }
+        kit.push_num(mut rgb, (math.round(v, 1) + 0.5).floor())
+    }
+    if clear { kit.put(mut rgb, ", "); kit.push_num(mut rgb, x.alpha) }
+    kit.put(mut rgb, ")")
+    let hsl = math.hsl_of(x)
+    let hsv = hsv_of(x)
+    let o = math.object()
+    o.str("hex", math.hex_of(x))
+    o.str("rgb", rgb)
+    show(mut o, "hsl", hsl.a, hsl.b, hsl.c, x.alpha)
+    show(mut o, "hsv", hsv.a, hsv.b, hsv.c, x.alpha)
+    o.array("cmyk")
+    let r = c.a / 255.0
+    let g = c.b / 255.0
+    let b = c.c / 255.0
+    let k = math.least(math.least(1.0 - r, 1.0 - g), 1.0 - b)
+    for v in [r, g, b] { put(mut o, "", if k == 1.0 { 0.0 } else { (1.0 - v - k) / (1.0 - k) * 100.0 }) }
+    put(mut o, "", k * 100.0)
+    if clear { o.num("", x.alpha) }
+    o.end_array()
+    o.num("alpha", x.alpha)
+    kit.blocks([.Text { text: o.done() }, .Swatches([(rgb.clone(), rgb)])])
+}

@@ -1,0 +1,52 @@
+namespace math.moving_average
+
+pub fn spec() -> kit.Spec {
+    math.form("moving-average.json", """
+        *input|Series (comma, space or newline separated)|10, 12, 14, 20, 18, 16, 22
+        -window|Window / EMA span|3
+        =method|Smoothing method|Trailing simple|Trailing simple|Centered simple|Exponential
+        =edges|Incomplete simple windows|Require full window|Require full window|Use available values
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let xs = math.numbers(i.get("input"))?
+    let count = xs.len().to_i64()
+    let window = math.whole(i.get("window"), 1, count)?
+    let method = i.get("method")
+    let centered = method == "Centered simple"
+    let exponential = method == "Exponential"
+    let full = i.get("edges") == "Require full window"
+    if centered && window % 2 == 0 { fail .Msg("Centered windows must have an odd size.") }
+    let alpha = 2.0 / (window + 1).to_f64()
+    let ema = xs[0]
+    let o = math.object()
+    o.str("method", method)
+    o.int("window", window)
+    o.num("alpha", if exponential { alpha } else { std.f64.NAN })
+    o.array("points")
+    for n in 0..count {
+        let x = xs[n.to_u64()]
+        let smooth: f64 = 0.0
+        if exponential {
+            if n > 0 { ema = alpha * x + (1.0 - alpha) * ema }
+            smooth = ema
+        } else {
+            let after = if centered { (window - 1) / 2 } else { 0 }
+            let from = n + after - window + 1
+            let to = n + after
+            if full && (from < 0 || to >= count) { smooth = std.f64.NAN } else {
+                if from < 0 { from = 0 }
+                if to >= count { to = count - 1 }
+                for k in from..to + 1 { smooth += xs[k.to_u64()] / (to - from + 1).to_f64() }
+            }
+        }
+        o.object("")
+        o.int("index", n)
+        o.num("value", x)
+        o.num("smoothed", smooth)
+        o.end_object()
+    }
+    o.end_array()
+    math.result(o.done())?
+}

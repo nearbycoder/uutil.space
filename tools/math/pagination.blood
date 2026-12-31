@@ -1,0 +1,89 @@
+namespace math.pagination
+
+pub fn spec() -> kit.Spec {
+    math.form("pagination-plan.json", """
+        -total|Total records|237
+        -size|Page size|25
+        -page|Requested page|3
+        =base|Page numbering|One-based|One-based|Zero-based
+        =bounds|Out-of-range pages|Clamp|Clamp|Error
+        -radius|Adjacent pages on each side|2
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let safe: i64 = 9007199254740991
+    let total = math.whole(i.get("total"), 0, safe)?
+    let size = math.whole(i.get("size"), 1, 100_000)?
+    let asked = math.whole(i.get("page"), 0, safe)?
+    let base: i64 = if i.get("base") == "One-based" { 1 } else { 0 }
+    let radius = math.whole(i.get("radius"), 0, 10)?
+    let pages = (total + size - 1) / size
+    let last = pages - 1
+    let o = math.object()
+    o.int("totalRecords", total)
+    o.int("totalPages", pages)
+    if pages == 0 {
+        o.null("page")
+        o.int("pageSize", size)
+        o.int("offset", 0)
+        o.int("limit", size)
+        o.int("recordsOnPage", 0)
+        o.null("recordRange")
+        o.bool("hasPrevious", false)
+        o.bool("hasNext", false)
+        o.null("previousPage")
+        o.null("nextPage")
+        o.array("navigation")
+        o.end_array()
+        o.null("pageQuery")
+        o.str("offsetQuery", "?offset=0&limit=$size")
+        return math.result(o.done())?
+    }
+    let want = asked - base
+    if i.get("bounds") == "Error" && (want < 0 || want > last) {
+        fail .Msg("Requested page is outside the available range.")
+    }
+    let index = if want < 0 { 0 } else if want > last { last } else { want }
+    let page = index + base
+    let offset = index * size
+    let count = if size < total - offset { size } else { total - offset }
+    o.int("requestedPage", asked)
+    o.int("page", page)
+    o.int("pageSize", size)
+    o.bool("wasClamped", page != asked)
+    o.int("offset", offset)
+    o.int("limit", size)
+    o.int("recordsOnPage", count)
+    o.object("recordRange")
+    o.int("first", offset + 1)
+    o.int("last", offset + count)
+    o.end_object()
+    o.bool("hasPrevious", index > 0)
+    o.bool("hasNext", index < last)
+    if index > 0 { o.int("previousPage", page - 1) } else { o.null("previousPage") }
+    if index < last { o.int("nextPage", page + 1) } else { o.null("nextPage") }
+    o.array("navigation")
+    // The first page, the window around the current one, and the last page.
+    let before: i64 = -1
+    for step in -radius - 1..radius + 2 {
+        let at = if step < -radius { 0 } else if step > radius { last } else { index + step }
+        if at <= before || at > last { continue }
+        if at - before > 1 {
+            o.object("")
+            o.bool("gap", true)
+            o.int("from", before + 1 + base)
+            o.int("to", at - 1 + base)
+            o.end_object()
+        }
+        o.object("")
+        o.int("page", at + base)
+        o.bool("current", at == index)
+        o.end_object()
+        before = at
+    }
+    o.end_array()
+    o.str("pageQuery", "?page=$page&pageSize=$size")
+    o.str("offsetQuery", "?offset=$offset&limit=$size")
+    math.result(o.done())?
+}

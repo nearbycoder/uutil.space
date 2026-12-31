@@ -1,0 +1,42 @@
+namespace math.gradient
+
+pub fn spec() -> kit.Spec {
+    math.form("gradient.css", """
+        *input|Color stops (JSON)|[{"color":"#f5c5a4","position":0},{"color":"#acbca0","position":50},{"color":"#293c38","position":100}]
+        =kind|Gradient type|Linear|Linear|Radial circle|Conic
+        -angle|Angle in degrees (linear / conic)|135
+        =repeat|Repetition|No|No|Yes
+        -selector|CSS class name|gradient
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let name = i.get("selector")
+    math.class_name(name)?
+    let stops = math.array(i.get("input"), 20)?
+    if stops.len() < 2 { fail .Msg("Provide at least two color stops.") }
+    let list = ""
+    let last: f64 = 0.0
+    for n in 0..stops.len() {
+        let color = math.str_of(stops[n], "color")
+        let at = math.num_of(stops[n], "position")
+        if !(math.is_hex(color, 344) && at >= last && at <= 100.0) {
+            fail .Msg("Stop ${n + 1} needs a hex color and an ascending position from 0 to 100.")
+        }
+        last = at
+        kit.put(mut list, ", $color ")
+        kit.push_num(mut list, at)
+        kit.put(mut list, "%")
+    }
+    let repeat = i.get("repeat") == "Yes"
+    if repeat && math.num_of(stops[0], "position") == last {
+        fail .Msg("Repeating gradients need a nonzero stop interval.")
+    }
+    let angle = kit.num(math.turn(kit.finite(math.trim(i.get("angle")), -360000.0, 360000.0)?))
+    let shape = match i.get("kind") {
+        "Linear" => "linear-gradient(${angle}deg",
+        "Conic" => "conic-gradient(from ${angle}deg at center",
+        _ => "radial-gradient(circle at center",
+    }
+    math.result(".$name {\n  background-color: ${math.str_of(stops[0], "color")};\n  background-image: ${if repeat { "repeating-" } else { "" }}$shape$list);\n}")?
+}

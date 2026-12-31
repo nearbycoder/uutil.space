@@ -1,0 +1,51 @@
+namespace math.chmod
+
+pub fn spec() -> kit.Spec {
+    let s = math.page("Calculate Permissions", "output.txt", "+mode|Unix permission mode|754")
+    s.fields[0].title = "Octal or symbolic"
+    s.fields[0].placeholder = "754 or rwxr-xr--"
+    for m in PRESETS.split(" ") { s.actions.push(kit.Action { label: m.clone(), ghost: true }) }
+    s
+}
+
+/// Shortcut buttons: they fill the field and run.
+const PRESETS: str = "600 644 755"
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let mode = math.trim(i.get("mode"))
+    let presets = PRESETS.split(" ")
+    let preset = i.action > 0 && i.action <= presets.len()
+    if preset { mode = presets[i.action - 1].clone() }
+    let octal = ""
+    let symbols = ""
+    if mode.len() == 3 {
+        for k in 0..3 {
+            let d = math.digit(mode.byte(k))
+            if d > 7 { break }
+            octal.push_byte('0' + d.to_u8() % 8)
+            kit.put(mut symbols, if d & 4 != 0 { "r" } else { "-" })
+            kit.put(mut symbols, if d & 2 != 0 { "w" } else { "-" })
+            kit.put(mut symbols, if d & 1 != 0 { "x" } else { "-" })
+        }
+    } else if mode.len() == 9 {
+        let d: u8 = 0
+        for k in 0..9 {
+            let c = mode.byte(k)
+            let on = c == "rwx".byte(k % 3)
+            if !on && c != '-' { break }
+            d = d % 4 * 2 + (if on { 1 } else { 0 })
+            if k % 3 == 2 { octal.push_byte('0' + d); d = 0 }
+        }
+        symbols = mode.clone()
+    }
+    if octal.len() != 3 { fail .Msg("Enter a three-digit octal mode or a nine-character symbolic mode.") }
+    let o = math.object()
+    o.str("octal", octal)
+    o.str("symbolic", symbols)
+    o.str("owner", symbols[0..3])
+    o.str("group", symbols[3..6])
+    o.str("others", symbols[6..9])
+    let out = kit.text(o.done())
+    if preset { out.set.push(("mode", mode)) }
+    out
+}

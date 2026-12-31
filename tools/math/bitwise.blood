@@ -1,0 +1,117 @@
+namespace math.bitwise
+
+pub fn spec() -> kit.Spec {
+    math.form("bitwise-result.json", """
+        -input|Operand A|0xF0
+        -other?|Operand B (AND, OR, XOR only)|0xCC
+        =operation|Operation|AND|AND|OR|XOR|NOT|Shift left|Logical shift right|Arithmetic shift right|Rotate left|Rotate right
+        =width|Bit width|8|8|16|32|64|128
+        -shift|Shift or rotation count|1
+        =overflow|Out-of-range operands|Reject|Reject|Wrap
+        """)
+}
+
+/// Flips every bit and adds one.
+priv fn negate(mut bits: Vec<bool>) {
+    let carry = true
+    for i in 0..bits.len() {
+        let flipped = !bits[i]
+        bits[i] = flipped != carry
+        carry = flipped && carry
+    }
+}
+
+/// Reads an operand as `width` bits, lowest first.
+priv fn read(text: str, width: u64, reject: bool) -> Vec<bool> fails { kit.Fail } {
+    let s = std.text.ascii_lower_str(math.trim(text))
+    let neg = s.starts_with("-")
+    let at: u64 = if neg { 1 } else { 0 }
+    let radix: u32 = 10
+    if s.len() > at + 1 && s.byte(at) == '0' {
+        let mark = s.byte(at + 1)
+        radix = if mark == 'x' { 16 } else if mark == 'o' { 8 } else if mark == 'b' { 2 } else { 10 }
+        if radix != 10 { at += 2 }
+    }
+    let good = s.len() <= 256 && at < s.len()
+    for i in at..s.len() { if math.digit(s.byte(i)) >= radix { good = false } }
+    if !good {
+        fail .Msg("Enter an integer in decimal, hex, binary or octal (up to 256 characters).")
+    }
+    let n = math.Int.read(s[at..s.len()], radix, neg)
+    let bits: Vec<bool> = []
+    let high = false
+    let ones: u64 = 0
+    for i in 0..n.w.len() * 32 {
+        let bit = (n.w[i / 32] >> (i % 32).to_u32()) & 1 == 1
+        if i < width { bits.push(bit); if bit { ones += 1 } } else if bit { high = true }
+    }
+    while bits.len() < width { bits.push(false) }
+    // A negative operand reaches down to exactly -2^(width - 1).
+    if reject && (high || (n.neg && bits[width - 1] && ones > 1)) {
+        fail .Msg("Operand is outside the selected bit width.")
+    }
+    if n.neg { negate(mut bits) }
+    bits
+}
+
+priv fn text(bits: Vec<bool>, group: u64) -> str {
+    let out = ""
+    let i = bits.len()
+    while i > 0 {
+        let d: u8 = 0
+        for _k in 0..group { i -= 1; d = d * 2 + (if bits[i] { 1 } else { 0 }) }
+        out.push_byte(if d < 10 { '0' + d } else { 'a' + (d % 16 - 10) })
+    }
+    out
+}
+
+priv fn describe(mut o: math.Out, key: str, bits: Vec<bool>) {
+    let binary = text(bits, 1)
+    let unsigned = math.Int.read(binary, 2, false).text(10)
+    let ones: i64 = 0
+    for b in bits { if b { ones += 1 } }
+    o.object(key)
+    o.str("unsigned", unsigned)
+    if bits[bits.len() - 1] {
+        let size = bits.clone()
+        negate(mut size)
+        unsigned = math.Int.read(text(size, 1), 2, true).text(10)
+    }
+    o.str("signed", unsigned)
+    o.str("hex", "0x${text(bits, 4)}")
+    o.str("binary", binary)
+    o.int("setBits", ones)
+    o.end_object()
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let width = math.whole(i.get("width"), 8, 128)?.to_u64()
+    let shift = math.whole(i.get("shift"), 0, 1024)?.to_u64()
+    let reject = i.get("overflow") == "Reject"
+    let op = i.get("operation")
+    let pair = op == "AND" || op == "OR" || op == "XOR"
+    let a = read(i.get("input"), width, reject)?
+    let b: Vec<bool> = if pair { read(i.get("other"), width, reject)? } else { [] }
+    let turn = shift % width
+    let r: Vec<bool> = []
+    for k in 0..width {
+        r.push(match op {
+            "AND" => a[k] && b[k],
+            "OR" => a[k] || b[k],
+            "XOR" => a[k] != b[k],
+            "NOT" => !a[k],
+            "Shift left" => k >= shift && a[k - shift],
+            "Logical shift right" => k + shift < width && a[k + shift],
+            "Arithmetic shift right" => a[if k + shift < width { k + shift } else { width - 1 }],
+            "Rotate left" => a[(k + width - turn) % width],
+            _ => a[(k + turn) % width],
+        })
+    }
+    let o = math.object()
+    o.int("width", width.to_i64())
+    o.str("operation", op)
+    describe(mut o, "operandA", a)
+    if pair { describe(mut o, "operandB", b) } else { o.null("operandB") }
+    describe(mut o, "result", r)
+    math.result(o.done())?
+}

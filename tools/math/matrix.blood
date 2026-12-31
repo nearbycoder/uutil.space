@@ -1,0 +1,61 @@
+namespace math.matrix
+
+pub fn spec() -> kit.Spec {
+    math.form("matrix-result.json", """
+        *input|Matrix A (JSON rows)|[[1, 2], [3, 4]]
+        *other?|Matrix B (unused for transpose)|[[5, 6], [7, 8]]
+        =operation|Operation|Multiply|Multiply|Add|Subtract|Transpose A
+        """)
+}
+
+priv struct Matrix { rows: u64 = 0, cols: u64 = 0, cells: Vec<f64> = [] }
+
+priv fn read(text: str) -> Matrix fails { kit.Fail } {
+    let v = kit.strict_json(text)?
+    let m = Matrix {}
+    let ok = false
+    if v is .Arr(rows) && !rows.is_empty() && rows.len() <= 20 {
+        ok = true
+        m.rows = rows.len()
+        for row in rows {
+            if row is .Arr(cells) && !cells.is_empty() && cells.len() <= 20 && (m.cols == 0 || m.cols == cells.len()) {
+                m.cols = cells.len()
+                for c in cells {
+                    let x = math.as_num(c)
+                    if !(x.abs() <= 1e50) { ok = false }
+                    m.cells.push(x)
+                }
+            } else { ok = false }
+        }
+    }
+    if !ok {
+        fail .Msg("Use a rectangular numeric matrix, 1–20 rows and columns, with values of magnitude at most 1e50.")
+    }
+    m
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let a = read(i.get("input"))?
+    let op = i.get("operation")
+    let turned = op == "Transpose A"
+    let times = op == "Multiply"
+    let b = if turned { Matrix {} } else { read(i.get("other"))? }
+    if times && a.cols != b.rows { fail .Msg("A's column count must equal B's row count.") }
+    if !times && !turned && (a.rows != b.rows || a.cols != b.cols) { fail .Msg("Matrices must have equal shapes.") }
+    let o = math.array_text()
+    for r in 0..(if turned { a.cols } else { a.rows }) {
+        o.array("")
+        for c in 0..(if turned { a.rows } else if times { b.cols } else { a.cols }) {
+            let x: f64 = 0.0
+            if turned { x = a.cells[c * a.cols + r] } else if times {
+                for k in 0..a.cols { x += a.cells[r * a.cols + k] * b.cells[k * b.cols + c] }
+            } else {
+                let y = b.cells[r * a.cols + c]
+                x = a.cells[r * a.cols + c] + (if op == "Add" { y } else { -y })
+            }
+            o.num("", x)
+        }
+        o.end_array()
+    }
+    math.result(o.done_array())?
+}

@@ -1,0 +1,62 @@
+namespace math.units
+
+/// `name:factor[:offset]` within `family=`. `(value + offset) * factor` is the family's base unit.
+const UNITS: str = "Length=Millimeters (mm):0.001;Centimeters (cm):0.01;Meters (m):1;Kilometers (km):1000;Inches (in):0.0254;Feet (ft):0.3048;Yards (yd):0.9144;Miles (mi):1609.344|Mass=Milligrams (mg):0.000001;Grams (g):0.001;Kilograms (kg):1;Ounces (oz):0.028349523125;Pounds (lb):0.45359237|Time=Milliseconds (ms):0.001;Seconds (s):1;Minutes (min):60;Hours (h):3600;Days (24 h):86400|Speed=Meters per second (m/s):1;Kilometers per hour (km/h):0.2777777777777778;Miles per hour (mph):0.44704;Knots (kn):0.5144444444444445|Temperature=Celsius (°C):1:273.15;Fahrenheit (°F):0.5555555555555556:459.67;Kelvin (K):1"
+
+priv struct Unit { family: str = "", factor: f64 = 1.0, offset: f64 = 0.0 }
+
+priv fn find(name: str) -> Unit {
+    for group in UNITS.split("|") {
+        let parts = group.split("=")
+        for item in parts[1].split(";") {
+            let pair = item.split(":")
+            if pair[0] == name {
+                return Unit {
+                    family: parts[0].clone(),
+                    factor: kit.read_num(pair[1]),
+                    offset: if pair.len() > 2 { kit.read_num(pair[2]) } else { 0.0 },
+                }
+            }
+        }
+    }
+    Unit {}
+}
+
+pub fn spec() -> kit.Spec {
+    let names = ""
+    for group in UNITS.split("|") {
+        for item in group.split("=")[1].split(";") {
+            kit.put(mut names, "|")
+            kit.put(mut names, item.split(":")[0])
+        }
+    }
+    math.form("unit-conversions.json", "*input|Values (comma, space or newline separated)|1, 5, 10\n=from|From unit|Meters (m)$names\n=to|To unit|Feet (ft)$names\n-places|Display decimal places|6")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let from = find(i.get("from"))
+    let to = find(i.get("to"))
+    let places = math.whole(i.get("places"), 0, 12)?.to_u64()
+    if from.family != to.family { fail .Msg("Choose units from the same measurement family.") }
+    let xs = math.numbers(i.get("input"))?
+    let o = math.object()
+    o.str("family", from.family)
+    o.str("from", i.get("from"))
+    o.str("to", i.get("to"))
+    o.array("results")
+    for x in xs {
+        let base = (x + from.offset) * from.factor
+        if from.family == "Temperature" {
+            if base < -1e-10 { fail .Msg("Temperature cannot be below absolute zero.") }
+            base = math.most(0.0, base)
+        }
+        let y = base / to.factor - to.offset
+        o.object("")
+        o.num("input", x)
+        o.num("output", y)
+        o.str("formatted", math.fixed(y, places))
+        o.end_object()
+    }
+    o.end_array()
+    math.result(o.done())?
+}

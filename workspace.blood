@@ -6,6 +6,9 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/math",
         "wasm/core",
+        "wasm/math",
+        "wasm/css",
     ]
 }

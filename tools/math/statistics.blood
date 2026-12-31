@@ -1,0 +1,101 @@
+namespace math.statistics
+
+pub fn spec() -> kit.Spec {
+    math.form("number-statistics.json", """
+        *input|Numbers (commas or whitespace)|2, 4, 4, 4, 5, 5, 7, 9
+        =variance|Variance convention|Population|Population|Sample
+        -percentile|Additional percentile (0–100)|95
+        """)
+}
+
+/// Compensated (Neumaier) sum.
+priv fn sum(xs: [f64]) -> f64 {
+    let total: f64 = 0.0
+    let fix: f64 = 0.0
+    for i in 0..xs.len() {
+        let x = xs[i]
+        let next = total + x
+        fix += if total.abs() >= x.abs() { total - next + x } else { x - next + total }
+        total = next
+    }
+    total + fix
+}
+
+/// Linear interpolation between the closest ranks.
+priv fn quantile(xs: [f64], p: f64) -> f64 {
+    let at = (xs.len() - 1).to_f64() * p / 100.0
+    let low = at.floor()
+    let part = at - low
+    xs[low.to_u64()] * (1.0 - part) + xs[at.ceil().to_u64()] * part
+}
+
+const RULE: str = "Use finite decimal numbers with magnitude at most 1e100."
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let xs: Vec<f64> = []
+    let items = [t.clone() for t in math.split_list(i.get("input"), false) if !t.is_empty()]
+    if items.is_empty() || items.len() > 10_000 { fail .Msg("Provide 1–10,000 numbers.") }
+    for t in items { xs.push(math.decimal(t, RULE)?) }
+    math.sort(mut xs)
+    let p = math.decimal(i.get("percentile"), RULE)?
+    if p < 0.0 || p > 100.0 { fail .Msg("Percentile must be between 0 and 100.") }
+    let n = xs.len()
+    let count = n.to_f64()
+    let total = sum(xs)
+    let mean = total / count
+    let sample = i.get("variance") == "Sample"
+    let squares = [(x - mean) * (x - mean) for x in xs]
+    // A single value has no sample variance: 0 / 0 is NaN, written as null.
+    let variance = sum(squares) / (if sample { count - 1.0 } else { count })
+    if sample && n < 2 { variance = std.f64.NAN }
+    let q1 = quantile(xs, 25.0)
+    let q3 = quantile(xs, 75.0)
+    let lower = q1 - 1.5 * (q3 - q1)
+    let upper = q3 + 1.5 * (q3 - q1)
+    // Equal values are neighbours, so each run is one distinct value.
+    let distinct: u64 = 0
+    let top: u64 = 0
+    let modes: Vec<f64> = []
+    let from: u64 = 0
+    while from < n {
+        let to = from
+        while to < n && xs[to] == xs[from] { to += 1 }
+        distinct += 1
+        if to - from > top { top = to - from; modes = [] }
+        if to - from == top { modes.push(xs[from]) }
+        from = to
+    }
+    let o = math.object()
+    o.num("count", count)
+    o.int("distinctCount", distinct.to_i64())
+    o.num("sum", total)
+    o.num("mean", mean)
+    o.num("median", quantile(xs, 50.0))
+    o.num("minimum", xs[0])
+    o.num("maximum", xs[n - 1])
+    o.num("range", xs[n - 1] - xs[0])
+    o.str("varianceConvention", i.get("variance"))
+    o.num("variance", variance)
+    o.num("standardDeviation", variance.sqrt())
+    o.object("quartiles")
+    o.num("q1", q1)
+    o.num("q3", q3)
+    o.num("iqr", q3 - q1)
+    o.end_object()
+    o.object("percentile")
+    o.num("percent", p)
+    o.num("value", quantile(xs, p))
+    o.end_object()
+    o.array("modes")
+    if top > 1 { for x in modes { o.num("", x) } }
+    o.end_array()
+    o.num("modeFrequency", if top > 1 { top.to_f64() } else { std.f64.NAN })
+    o.object("outlierFences")
+    o.num("lower", lower)
+    o.num("upper", upper)
+    o.end_object()
+    o.array("outliers")
+    for x in xs { if x < lower || x > upper { o.num("", x) } }
+    o.end_array()
+    math.result(o.done())?
+}

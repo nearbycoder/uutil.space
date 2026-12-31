@@ -1,0 +1,72 @@
+namespace math.grid
+
+pub fn spec() -> kit.Spec {
+    math.form("grid-plan.json", """
+        -input|Container outer width (px)|1200
+        =mode|Column strategy|Auto-fit|Fixed columns|Auto-fit|Auto-fill
+        -columns|Fixed column count|3
+        -minimum|Responsive minimum column width (px)|240
+        -padding|Container padding on each side (px)|24
+        -gap|Row and column gap (px)|24
+        -height|Row height (px)|160
+        -items|Number of items|8
+        """)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let width = math.whole(i.get("input"), 100, 5000)?
+    let chosen = math.whole(i.get("columns"), 1, 24)?
+    let minimum = math.whole(i.get("minimum"), 40, 2000)?
+    let padding = math.whole(i.get("padding"), 0, 1000)?
+    let gap = math.whole(i.get("gap"), 0, 200)?
+    let height = math.whole(i.get("height"), 1, 1000)?
+    let items = math.whole(i.get("items"), 0, 500)?
+    let mode = i.get("mode")
+    let inner = width - padding * 2
+    if inner <= 0 { fail .Msg("Padding must leave positive content width.") }
+    // `inner` and `minimum` are positive, so at least one column always fits.
+    let capacity = if mode == "Fixed columns" { chosen } else {
+        (inner + gap) / ((if inner < minimum { inner } else { minimum }) + gap)
+    }
+    let columns = if mode == "Auto-fit" && items < capacity { items } else { capacity }
+    if columns > 0 && (columns - 1) * gap >= inner {
+        fail .Msg("Column gaps consume all available width; reduce gaps or columns.")
+    }
+    let track = if columns == 0 { std.f64.NAN } else { (inner - (columns - 1) * gap).to_f64() / columns.to_f64() }
+    let rows = if items == 0 { 0 } else { (items + columns - 1) / columns }
+    let template = if mode == "Fixed columns" { "repeat($chosen, minmax(0, 1fr))" } else {
+        "repeat(${if mode == "Auto-fit" { "auto-fit" } else { "auto-fill" }}, minmax(min(100%, ${minimum}px), 1fr))"
+    }
+    let o = math.object()
+    o.int("containerWidth", width)
+    o.int("contentWidth", inner)
+    o.int("capacity", capacity)
+    o.int("columns", columns)
+    o.int("rows", rows)
+    o.int("items", items)
+    o.num("trackWidth", track)
+    o.int("rowHeight", height)
+    o.int("gap", gap)
+    o.int("padding", padding)
+    o.int("totalHeight", padding * 2 + rows * height + (if rows > 0 { (rows - 1) * gap } else { 0 }))
+    o.int("emptyCellsInLastRow", if rows > 0 { rows * columns - items } else { 0 })
+    o.str("css", "display: grid;\nbox-sizing: border-box;\nwidth: 100%;\npadding: ${padding}px;\ngap: ${gap}px;\ngrid-template-columns: $template;\ngrid-auto-rows: ${height}px;")
+    o.str("childCss", "min-width: 0;\nmin-height: 0;")
+    o.array("positionsPreview")
+    for n in 0..(if items < 50 { items } else { 50 }) {
+        let row = n / columns
+        let column = n % columns
+        o.object("")
+        o.int("item", n + 1)
+        o.int("row", row + 1)
+        o.int("column", column + 1)
+        o.num("x", padding.to_f64() + column.to_f64() * (track + gap.to_f64()))
+        o.int("y", padding + row * (height + gap))
+        o.num("width", track)
+        o.int("height", height)
+        o.end_object()
+    }
+    o.end_array()
+    o.bool("positionsTruncated", items > 50)
+    math.result(o.done())?
+}

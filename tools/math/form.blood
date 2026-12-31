@@ -1,0 +1,48 @@
+/// Compact form descriptions. Struct literals for 26 forms cost several times more code than one
+/// string per tool and this small reader.
+namespace math
+
+/// Reads one field per line: `<mark><key>|<label>|<value>|<options or help>`. Marks: `*` text area,
+/// `-` one-line setting, `=` closed list, `+` one-line input, `#` numeric input, `%` numeric setting.
+/// `?` after the key makes the field optional.
+pub fn form(filename: str, lines: str) -> kit.Spec {
+    let s = kit.Spec {
+        fields: [],
+        actions: [kit.Action { label: "Run tool" }],
+        filename: filename.clone(),
+        limit: 200_000,
+    }
+    for line in lines.split("\n") {
+        let c = line.split("|")
+        let mark = line.byte(0)
+        let optional = c[0].ends_with("?")
+        let f = kit.Field {
+            key: c[0][1..c[0].len() - (if optional { 1 } else { 0 })].clone(),
+            label: c[1].clone(),
+            value: c[2].clone(),
+            kind: .Area { rows: 7 },
+            optional,
+            setting: mark == '-' || mark == '=' || mark == '%',
+        }
+        if mark == '=' {
+            let opts: Vec<(str, str)> = []
+            for i in 3..c.len() { opts.push((c[i].clone(), c[i].clone())) }
+            f.kind = .Select(move opts)
+        } else {
+            if mark == '-' || mark == '+' { f.kind = .Line }
+            if mark == '#' || mark == '%' { f.kind = .Number }
+            if c.len() > 3 { f.help = c[3].clone() }
+        }
+        s.fields.push(move f)
+    }
+    s
+}
+
+/// A form of the hand-written tools: its own button, optional fields and the wider input limit.
+pub fn page(button: str, filename: str, lines: str) -> kit.Spec {
+    let s = form(filename, lines)
+    s.actions[0].label = button.clone()
+    s.limit = 1_000_000
+    for f in mut s.fields { f.optional = true }
+    s
+}

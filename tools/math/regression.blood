@@ -1,0 +1,101 @@
+namespace math.regression
+
+pub fn spec() -> kit.Spec {
+    math.form("regression.json", """
+        *input|JSON [x, y] pairs|[[1, 3], [2, 5], [3, 7], [4, 9], [5, 11]]
+        -predict?|Predict at x (optional)|6
+        """)
+}
+
+/// The arithmetic mean, measured from the first value.
+priv fn mean(xs: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..xs.len() { sum += (xs[i] - xs[0]) / xs.len().to_f64() }
+    xs[0] + sum
+}
+
+/// Largest distance from `mid`.
+priv fn spread(xs: [f64], mid: f64) -> f64 {
+    let top: f64 = 0.0
+    for i in 0..xs.len() { top = math.most(top, (xs[i] - mid).abs()) }
+    top
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let items = math.array(i.get("input"), 5000)?
+    for v in items {
+        if v is .Arr(p) && p.len() == 2 {
+            let x = math.as_num(p[0])
+            let y = math.as_num(p[1])
+            if x.abs() <= 1e12 && y.abs() <= 1e12 { xs.push(x); ys.push(y) }
+        }
+    }
+    if xs.len() < 2 || xs.len() != items.len() {
+        fail .Msg("Enter 2–5,000 numeric [x, y] pairs with magnitude at most 1e12.")
+    }
+    let count = xs.len().to_f64()
+    let mx = mean(xs)
+    let my = mean(ys)
+    let sx = spread(xs, mx)
+    let sy = spread(ys, my)
+    if sx == 0.0 { fail .Msg("X values must vary to fit a line.") }
+    let xx: f64 = 0.0
+    let yy: f64 = 0.0
+    let xy: f64 = 0.0
+    for n in 0..xs.len() {
+        let dx = (xs[n] - mx) / sx
+        let dy = if sy == 0.0 { 0.0 } else { (ys[n] - my) / sy }
+        xx += dx * dx
+        yy += dy * dy
+        xy += dx * dy
+    }
+    let slope = xy / xx * (sy / sx)
+    let intercept = my - slope * mx
+    let fits: Vec<f64> = []
+    let gaps: Vec<f64> = []
+    let sound = (slope - slope) + (intercept - intercept)
+    for n in 0..xs.len() {
+        let fit = my + slope * (xs[n] - mx)
+        // Stays 0 while everything is finite, and turns into NaN otherwise.
+        sound += fit - fit
+        fits.push(fit)
+        gaps.push(ys[n] - fit)
+    }
+    let worst = spread(gaps, 0.0)
+    let squares: f64 = 0.0
+    if worst != 0.0 { for g in gaps { squares += (g / worst) * (g / worst) } }
+    let ask = math.trim(i.get("predict"))
+    let at: f64 = if ask.is_empty() { 0.0 } else { kit.finite(ask, -1e12, 1e12)? }
+    let answer = my + slope * (at - mx)
+    if !ask.is_empty() { sound += answer - answer }
+    if sound != 0.0 || squares - squares != 0.0 {
+        fail .Msg("The fit exceeds floating-point range. Rescale the x and y values.")
+    }
+    let o = math.object()
+    o.num("count", count)
+    o.num("slope", slope)
+    o.num("intercept", intercept)
+    let ratio = worst / sy
+    o.num("rSquared", if yy == 0.0 { 1.0 } else { math.most(0.0, math.least(1.0, 1.0 - squares / yy * (ratio * ratio))) })
+    o.num("correlation", if yy == 0.0 { std.f64.NAN } else { math.most(-1.0, math.least(1.0, xy / (xx * yy).sqrt())) })
+    o.num("rmse", worst * (squares / count).sqrt())
+    if ask.is_empty() { o.null("prediction") } else {
+        o.object("prediction")
+        o.num("x", at)
+        o.num("y", answer)
+        o.end_object()
+    }
+    o.array("points")
+    for n in 0..xs.len() {
+        o.object("")
+        o.num("x", xs[n])
+        o.num("y", ys[n])
+        o.num("fitted", fits[n])
+        o.num("residual", gaps[n])
+        o.end_object()
+    }
+    o.end_array()
+    math.result(o.done())?
+}

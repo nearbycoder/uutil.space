@@ -1,0 +1,51 @@
+namespace math.percentage
+
+pub fn spec() -> kit.Spec {
+    math.form("percentage-result.json", """
+        -input|Value A|80
+        -other|Value B (or percentage for adjustments)|100
+        =operation|Calculation|Percent change|A percent of B|A as percent of B|Percent change|Percent difference|Increase A by B percent|Decrease A by B percent|Reverse increase|Reverse decrease
+        -places|Display decimal places|4
+        """)
+}
+
+const RULE: str = "Use finite decimals with magnitude at most 1e100."
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let a = math.decimal(i.get("input"), RULE)?
+    let b = math.decimal(i.get("other"), RULE)?
+    let places = math.whole(i.get("places"), 0, 12)?
+    let op = i.get("operation")
+    let size = math.most(a.abs(), b.abs())
+    // Numerator, denominator, final factor and formula. A denominator of zero is refused.
+    let (top, bottom, times, formula): (f64, f64, f64, str) = match op {
+        "A percent of B" => (a / 100.0 * b, 1.0, 1.0, "A / 100 × B"),
+        "A as percent of B" => (a, b, 100.0, "A / B × 100"),
+        "Percent change" => (b - a, a.abs(), 100.0, "(B − A) / |A| × 100"),
+        "Percent difference" => (
+            if size == 0.0 { 0.0 } else { (b / size - a / size).abs() },
+            if size == 0.0 { 1.0 } else { ((a / size).abs() + (b / size).abs()) / 2.0 },
+            100.0, "|B − A| / ((|A| + |B|) / 2) × 100",
+        ),
+        "Increase A by B percent" => (a * (1.0 + b / 100.0), 1.0, 1.0, "A × (1 + B / 100)"),
+        "Decrease A by B percent" => (a * (1.0 - b / 100.0), 1.0, 1.0, "A × (1 − B / 100)"),
+        "Reverse increase" => (a, 1.0 + b / 100.0, 1.0, "A / (1 + B / 100)"),
+        _ => (a, 1.0 - b / 100.0, 1.0, "A / (1 − B / 100)"),
+    }
+    if bottom == 0.0 { fail .Msg("This calculation is undefined because its denominator is zero.") }
+    let result = top / bottom * times
+    if !(result.abs() <= std.f64.MAX) { fail .Msg("Result exceeds the supported numeric range.") }
+    let percent = times > 1.0
+    let shown = math.fixed(result, places.to_u64())
+    if percent { kit.put(mut shown, "%") }
+    let o = math.object()
+    o.str("operation", op)
+    o.num("A", a)
+    o.num("B", b)
+    o.str("formula", formula)
+    o.num("result", result)
+    o.str("unit", if percent { "percent" } else { "value" })
+    o.str("formatted", shown)
+    o.int("decimalPlaces", places)
+    math.result(o.done())?
+}

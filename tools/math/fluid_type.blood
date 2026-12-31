@@ -1,0 +1,54 @@
+namespace math.fluid_type
+
+pub fn spec() -> kit.Spec {
+    math.form("fluid-type.json", """
+        -minFont|Minimum font size (px)|16
+        -maxFont|Maximum font size (px)|24
+        -minViewport|Minimum viewport width (px)|360
+        -maxViewport|Maximum viewport width (px)|1280
+        -root|Assumed root font size (px)|16
+        =unit|Fixed terms unit|rem|rem|px
+        """)
+}
+
+const RULE: str = "Font sizes must be 1–1,000px and root size 1–100px."
+
+priv fn show(x: f64) -> str { kit.num(math.round(x, 8)) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let low = math.within(i.get("minFont"), 1.0, 1000.0, RULE)?
+    let high = math.within(i.get("maxFont"), 1.0, 1000.0, RULE)?
+    let root = math.within(i.get("root"), 1.0, 100.0, RULE)?
+    let from = math.whole(i.get("minViewport"), 1, 100_000)?
+    let to = math.whole(i.get("maxViewport"), 1, 100_000)?
+    if high < low { fail .Msg("Maximum font size must be at least the minimum.") }
+    if to <= from { fail .Msg("Maximum viewport must exceed the minimum.") }
+    let slope = (high - low) / (to - from).to_f64()
+    let intercept = low - slope * from.to_f64()
+    let unit = i.get("unit")
+    let part = if unit == "rem" { root } else { 1.0 }
+    let o = math.object()
+    o.str("css", "font-size: clamp(${show(low / part)}$unit, calc(${show(intercept / part)}$unit + ${show(slope * 100.0)}vw), ${show(high / part)}$unit);")
+    o.num("assumedRootPx", root)
+    o.object("formula")
+    o.num("slopePxPerViewportPx", math.round(slope, 8))
+    o.num("interceptPx", math.round(intercept, 8))
+    o.end_object()
+    o.array("samples")
+    let widths: Vec<f64> = [(from / 2).to_f64(), from.to_f64(), 390.0, 768.0, ((from + to + 1) / 2).to_f64(), to.to_f64(), (to.to_f64() * 1.25 + 0.5).floor()]
+    widths[0] = math.most(1.0, widths[0])
+    math.sort(mut widths)
+    let last: f64 = 0.0
+    for w in widths {
+        if w == last { continue }
+        last = w
+        let size = math.most(low, math.least(high, intercept + slope * w))
+        o.object("")
+        o.num("viewportPx", w)
+        o.num("fontPx", math.round(size, 8))
+        o.num("fontRem", math.round(size / root, 8))
+        o.end_object()
+    }
+    o.end_array()
+    math.result(o.done())?
+}

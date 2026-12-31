@@ -1,0 +1,126 @@
+/// Writes `JSON.stringify(value, null, 2)` text directly, without building a value first.
+namespace math
+
+pub struct Out {
+    priv text: str = ""
+    priv depth: u64 = 0
+    priv first: bool = true
+}
+
+/// Starts text whose outermost value is an object.
+pub fn object() -> Out {
+    let o = Out {}
+    o.object("")
+    o
+}
+
+/// Starts text whose outermost value is an array.
+pub fn array_text() -> Out {
+    let o = Out {}
+    o.array("")
+    o
+}
+
+/// A part written ahead of its place, `depth` levels deep; see `append`.
+pub fn Out.nested(depth: u64) -> Out { Out { depth } }
+
+/// Adds the members of a `nested` part.
+pub fn Out.append(mut o: Out, part: Out) { kit.put(mut o.text, ","); kit.put(mut o.text, part.text) }
+
+@inline(never)
+priv fn Out.line(mut o: Out) {
+    kit.put(mut o.text, "\n")
+    for _d in 0..o.depth { kit.put(mut o.text, "  ") }
+}
+
+/// Starts a member, or an array item when `key` is empty.
+@inline(never)
+priv fn Out.next(mut o: Out, key: str) {
+    if o.depth > 0 {
+        if !o.first { kit.put(mut o.text, ",") }
+        o.line()
+    }
+    o.first = false
+    if !key.is_empty() {
+        kit.push_json_str(mut o.text, key)
+        kit.put(mut o.text, ": ")
+    }
+}
+
+/// Opens an object.
+@inline(never)
+pub fn Out.object(mut o: Out, key: str) {
+    o.next(key)
+    kit.put(mut o.text, "{")
+    o.depth += 1
+    o.first = true
+}
+
+/// Opens an array.
+@inline(never)
+pub fn Out.array(mut o: Out, key: str) {
+    o.next(key)
+    kit.put(mut o.text, "[")
+    o.depth += 1
+    o.first = true
+}
+
+@inline(never)
+priv fn Out.close(mut o: Out, bracket: str) {
+    o.depth -= 1
+    if !o.first { o.line() }
+    o.first = false
+    kit.put(mut o.text, bracket)
+}
+
+pub fn Out.end_object(mut o: Out) { o.close("}") }
+
+pub fn Out.end_array(mut o: Out) { o.close("]") }
+
+@inline(never)
+pub fn Out.num(mut o: Out, key: str, x: f64) {
+    o.next(key)
+    if x.abs() <= 1.7976931348623157e308 { kit.push_num(mut o.text, x) } else { kit.put(mut o.text, "null") }
+}
+
+@inline(never)
+pub fn Out.int(mut o: Out, key: str, n: i64) { o.num(key, n.to_f64()) }
+
+@inline(never)
+pub fn Out.str(mut o: Out, key: str, s: str) {
+    o.next(key)
+    kit.push_json_str(mut o.text, s)
+}
+
+@inline(never)
+pub fn Out.bool(mut o: Out, key: str, b: bool) {
+    o.next(key)
+    kit.put(mut o.text, if b { "true" } else { "false" })
+}
+
+@inline(never)
+pub fn Out.null(mut o: Out, key: str) { o.num(key, std.f64.NAN) }
+
+/// The number, or `null` when there is none.
+@inline(never)
+pub fn Out.maybe(mut o: Out, key: str, x: Option<f64>) { o.num(key, x ?? std.f64.NAN) }
+
+/// Closes the outermost object and returns the text.
+pub fn Out.done(mut o: Out) -> str {
+    o.end_object()
+    std.mem.take(mut o.text)
+}
+
+/// The generated tools' result, held to their output limit.
+pub fn result(move text: str) -> kit.Out fails { kit.Fail } {
+    if kit.js_len(text) > 2_000_000 {
+        fail .Msg("Result exceeds 2 MB. Reduce the input or output size.")
+    }
+    kit.text(move text)
+}
+
+/// Closes the outermost array and returns the text.
+pub fn Out.done_array(mut o: Out) -> str {
+    o.end_array()
+    std.mem.take(mut o.text)
+}
