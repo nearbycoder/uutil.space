@@ -1,0 +1,10 @@
+# tool-id  namespace
+html-beautify-minify           html
+erb-beautify-minify            erb
+xml-beautify-minify            xml
+svg-to-css                     svg_css
+css-beautify-minify            css
+less-beautify-minify           less
+scss-beautify-minify           scss
+js-beautify-minify             js
+sql-formatter                  sql

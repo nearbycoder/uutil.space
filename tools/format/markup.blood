@@ -1,0 +1,130 @@
+/// Whitespace rules shared by HTML and ERB.
+namespace format.markup
+
+/// Elements whose surrounding and leading or trailing inner whitespace never shows.
+priv const BLOCK: str = "address article aside base blockquote body br button caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html legend li link main menu meta nav ol optgroup option p param pre search section select source style summary table tbody td tfoot th thead title tr track ul video audio"
+/// Inline boxes: whitespace shows around them but not inside.
+priv const BOX: str = "button select video audio"
+/// Nothing is drawn, so whitespace on both sides still meets.
+priv const HIDDEN: str = "script style link meta template noscript title base"
+/// Elements whose text is kept byte for byte.
+priv const RAW: str = "script style pre textarea"
+
+/// End of the tag that starts at `p`: just after its `>`, minding quotes and `<% %>`.
+pub fn tag_end(s: str, p: u64) -> u64 {
+    let quote: u8 = 0
+    let i = p + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '<' && format.chars.at(s, i + 1) == '%' {
+            i = format.chars.find(s, "%>", i) + 2
+            continue
+        }
+        if quote != 0 { if c == quote { quote = 0 } } else if c == '>' { return i + 1 } else if c == '"' || c == '\'' { quote = c }
+        i += 1
+    }
+    s.len()
+}
+
+/// Copies `s[a..b]` with every run of ASCII whitespace outside quotes shortened to one character.
+priv fn put_tag(mut out: str, s: str, a: u64, b: u64, erb: bool) {
+    let quote: u8 = 0
+    let from = a
+    let i = a
+    while i < b {
+        let c = s.byte(i)
+        if c == '<' && format.chars.at(s, i + 1) == '%' {
+            i = format.chars.find(s, "%>", i) + 2
+            continue
+        }
+        let e = i
+        while e < b && std.text.is_ascii_space(s.byte(e)) { e += 1 }
+        if quote == 0 && e > i && (e > i + 1 || (erb && c != ' ')) {
+            kit.put(mut out, s[from..i])
+            kit.put(mut out, " ")
+            from = e
+            i = e
+            continue
+        }
+        if quote != 0 { if c == quote { quote = 0 } } else if c == '"' || c == '\'' { quote = c }
+        i += 1
+    }
+    if from < b { kit.put(mut out, s[from..b]) }
+}
+
+/// Shortens whitespace that does not show. HTML also loses its comments.
+/// `<% %>` tags, quoted values, `<pre>`, `<textarea>`, `<script>` and `<style>` stay as they are.
+pub fn minify(s: str, erb: bool) -> str {
+    let out = ""
+    let p: u64 = 0
+    // Whitespace here would not show: the start of a block, or right after one.
+    let edge = true
+    // A pending run of whitespace, written once something visible follows.
+    let gap = ""
+    while p < s.len() {
+        let c = s.byte(p)
+        let e = p
+        while e < s.len() && std.text.is_ascii_space(s.byte(e)) { e += 1 }
+        if e > p {
+            if gap.is_empty() { gap = if erb || e > p + 1 { " " } else { s[p..e] } }
+            p = e
+            continue
+        }
+        if format.chars.starts(s, p, "<%") {
+            e = std.num.min(format.chars.find(s, "%>", p) + 2, s.len())
+            if !edge || erb { kit.put(mut out, gap) }
+            kit.put(mut out, s[p..e])
+            gap = ""
+            edge = false
+            p = e
+            continue
+        }
+        if format.chars.starts(s, p, "<!--") {
+            e = std.num.min(format.chars.find(s, "-->", p + 4) + 3, s.len())
+            if erb || format.chars.starts(s, p, "<!--[if") || format.chars.starts(s, p, "<!--<!") {
+                kit.put(mut out, gap)
+                kit.put(mut out, s[p..e])
+                gap = ""
+            }
+            p = e
+            continue
+        }
+        let close = format.chars.at(s, p + 1) == '/'
+        let n = if close { p + 2 } else { p + 1 }
+        if c == '<' && (std.text.is_ascii_alpha(format.chars.at(s, n)) || format.chars.at(s, n) == '!') {
+            e = tag_end(s, p)
+            let m = n + 1
+            while m < e && (std.text.is_ascii_alnum(s.byte(m)) || s.byte(m) == '-' || s.byte(m) == ':') { m += 1 }
+            let name = format.chars.lower(s[n..m].clone())
+            let hidden = format.chars.listed(HIDDEN, name)
+            let boxed = format.chars.listed(BOX, name)
+            let block = s.byte(n) == '!' || (format.chars.listed(BLOCK, name) && !hidden && (!boxed || close))
+            // `<br>` hides what follows it, a button hides what is just inside it.
+            let before = if boxed { close } else { block }
+            if erb || !(edge || before) { kit.put(mut out, gap) }
+            gap = ""
+            put_tag(mut out, s, p, e, erb)
+            if boxed { edge = !close } else if !hidden { edge = block }
+            p = e
+            if !close && name == "title" {
+                e = format.chars.find_fold(s, "</title", p)
+                kit.put(mut out, format.chars.words(format.chars.cut(s, p, e)))
+                p = e
+            }
+            if !close && format.chars.listed(RAW, name) {
+                e = format.chars.find_fold(s, "</$name", p)
+                kit.put(mut out, s[p..e])
+                p = e
+            }
+            continue
+        }
+        e = p + 1
+        while e < s.len() && s.byte(e) != '<' && !std.text.is_ascii_space(s.byte(e)) { e += 1 }
+        if erb || !edge { kit.put(mut out, gap) }
+        kit.put(mut out, s[p..e])
+        gap = ""
+        edge = false
+        p = e
+    }
+    out
+}

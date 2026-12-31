@@ -1,0 +1,354 @@
+/// JavaScript statements and modules.
+namespace format.js
+
+/// Parses a whole program and returns its node.
+fn Js.program(mut p: Js) -> u32 fails { kit.Fail } {
+    p.next_from(0)?
+    let xs = p.statements(true)?
+    if p.cur.k != .End { fail p.odd() }
+    let x = p.add_list(Node { k: .Program, a: 0 }, xs)
+    p.n[x].b = p.end()
+    x
+}
+
+/// Statements up to `}`, `case`, `default` or the end. `top` allows directives.
+fn Js.statements(mut p: Js, top: bool) -> Vec<u32> fails { kit.Fail } {
+    let xs: Vec<u32> = []
+    let early = top
+    while p.cur.k != .End && !p.is(RC) && !p.word("case") && !(p.word("default") && !top) {
+        let x = p.statement()?
+        if early && p.kind(x) == .Expr && p.kind(p.n[x].x) == .Str && p.n[p.n[x].x].f & PAREN == 0 { p.n[x].k = .Directive } else { early = false }
+        xs.push(x)
+    }
+    move xs
+}
+
+fn Js.block(mut p: Js, top: bool) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.need(LC)?
+    let xs = p.statements(top)?
+    p.need(RC)?
+    p.add_list(Node { k: .Block, a }, xs)
+}
+
+/// Ends a statement, at a semicolon or where one is inserted.
+fn Js.semi(mut p: Js) fails { kit.Fail } {
+    if p.is(SEMI) {
+        p.cur.stop = true
+        p.step()?
+        return
+    }
+    if !p.cur.nl && p.cur.k != .End && !p.is(RC) { fail p.oops(p.cur.a, "Missing semicolon") }
+    let last = p.toks.len() - 1
+    p.toks[last].soft = true
+}
+
+/// `( expression )`.
+fn Js.test(mut p: Js) -> u32 fails { kit.Fail } {
+    p.need(LP)?
+    let x = p.expr()?
+    p.need(RP)?
+    x
+}
+
+@inline(never)
+fn Js.statement(mut p: Js) -> u32 fails { kit.Fail } {
+    p.enter()?
+    let x = p.statement_deep()?
+    if p.cover != 0 { fail p.oops(p.cover - 1, "Unexpected token") }
+    p.deep -= 1
+    x
+}
+
+fn Js.statement_deep(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    if p.is(LC) { return p.block(false)? }
+    if p.is(SEMI) { return p.leaf(.Empty)? }
+    if p.is(64) {
+        let w = p.decorators()?
+        if p.word("export") { return p.exported(w, a)? }
+        return p.class(.ClassDecl, w, a)?
+    }
+    if p.cur.k != .Name { return p.simple()? }
+    let t = p.peek()
+    if t.op == COLON && t.k == .Op && !p.keyword() {
+        let x = p.name()?
+        p.step()?
+        let y = p.statement()?
+        return p.add(Node { k: .Label, a, x, y })
+    }
+    match p.cut(a, p.cur.b) {
+        "var" | "const" => return p.variables(true)?,
+        "let" => { if (t.k == .Name && !p.same(t.a, t.b, "in") && !p.same(t.a, t.b, "instanceof")) || t.op == LB || t.op == LC { return p.variables(true)? } },
+        "using" => { if t.k == .Name && !t.nl && !p.same(t.a, t.b, "in") && !p.same(t.a, t.b, "instanceof") { return p.variables(true)? } },
+        "await" => { if p.awaits_using(t) { return p.variables(true)? } },
+        "function" => return p.function(.FuncDecl, a)?,
+        "async" => { if !t.nl && t.k == .Name && p.same(t.a, t.b, "function") { return p.function(.FuncDecl, a)? } },
+        "class" => return p.class(.ClassDecl, 0, a)?,
+        "if" => {
+            p.step()?
+            let x = p.test()?
+            let y = p.statement()?
+            let z = if p.eat_word("else")? { p.statement()? } else { 0 }
+            return p.add(Node { k: .If, a, x, y, z })
+        },
+        "for" => return p.loops()?,
+        "while" | "with" => {
+            let k: K = if p.word("with") { .With } else { .While }
+            p.step()?
+            let x = p.test()?
+            let y = p.statement()?
+            return p.add(Node { k, a, x, y })
+        },
+        "do" => {
+            p.step()?
+            let x = p.statement()?
+            p.need_word("while")?
+            let y = p.test()?
+            if p.is(SEMI) { p.semi()? } else {
+                let last = p.toks.len() - 1
+                p.toks[last].soft = true
+            }
+            return p.add(Node { k: .DoWhile, a, x, y })
+        },
+        "return" | "throw" | "break" | "continue" => {
+            let k: K = match p.at(a) {
+                'r' => .Return,
+                't' => .Throw,
+                'b' => .Break,
+                _ => .Continue,
+            }
+            p.step()?
+            let bare = p.cur.nl || p.cur.k == .End || p.is(SEMI) || p.is(RC)
+            if bare && k == .Throw { fail p.odd() }
+            let x = if bare { 0 } else if k == .Break || k == .Continue { p.name()? } else { p.expr()? }
+            p.semi()?
+            return p.add(Node { k, a, x })
+        },
+        "try" => {
+            p.step()?
+            let x = p.block(false)?
+            let from = p.cur.a
+            let y: u32 = 0
+            if p.eat_word("catch")? {
+                let c: u32 = 0
+                if p.eat(LP)? {
+                    c = p.binding(false)?
+                    p.need(RP)?
+                }
+                let b = p.block(false)?
+                y = p.add(Node { k: .Catch, a: from, x: c, y: b })
+            }
+            let z = if p.eat_word("finally")? { p.block(false)? } else { 0 }
+            if y == 0 && z == 0 { fail p.odd() }
+            return p.add(Node { k: .Try, a, x, y, z })
+        },
+        "switch" => {
+            p.step()?
+            let x = p.test()?
+            p.need(LC)?
+            let xs: Vec<u32> = []
+            while !p.is(RC) {
+                let from = p.cur.a
+                let t = if p.eat_word("default")? { 0 } else {
+                    p.need_word("case")?
+                    p.expr()?
+                }
+                p.need(COLON)?
+                let ys = p.statements(false)?
+                xs.push(p.add_list(Node { k: .Case, a: from, x: t }, ys))
+            }
+            p.step()?
+            return p.add_list(Node { k: .Switch, a, x }, xs)
+        },
+        "debugger" => {
+            p.step()?
+            p.semi()?
+            return p.add(Node { k: .Debugger, a })
+        },
+        "import" => { if t.op != LP && t.op != DOT { return p.imported()? } },
+        "export" => return p.exported(0, a)?,
+        _ => {},
+    }
+    p.simple()?
+}
+
+fn Js.awaits_using(mut p: Js, t: Tok) -> bool {
+    if t.nl || t.k != .Name || !p.same(t.a, t.b, "using") { return false }
+    let nl = false
+    let k = p.gap(t.b, .Skip, mut nl)
+    !nl && p.name_end(k) > k && !p.same(k, p.name_end(k), "in")
+}
+
+fn Js.simple(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let x = p.expr()?
+    p.semi()?
+    p.add(Node { k: .Expr, a, x })
+}
+
+/// A variable declaration; `whole` takes the semicolon too.
+fn Js.variables(mut p: Js, whole: bool) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    let op = p.op_at(a, p.cur.b)
+    if p.eat_word("await")? {}
+    p.step()?
+    let xs: Vec<u32> = []
+    loop {
+        let from = p.cur.a
+        let x = p.binding(false)?
+        let y = if p.eat(EQ)? { p.assign()? } else { 0 }
+        xs.push(p.add(Node { k: .Decl, a: from, x, y }))
+        if !p.eat(COMMA)? { break }
+    }
+    if whole { p.semi()? }
+    p.add_list(Node { k: .Var, a, op }, xs)
+}
+
+fn Js.loops(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.step()?
+    let f = if p.eat_word("await")? { AWAIT } else { 0 }
+    p.need(LP)?
+    let x: u32 = 0
+    if !p.is(SEMI) {
+        let t = p.peek()
+        let named = t.k == .Name && !p.same(t.a, t.b, "in") && !p.same(t.a, t.b, "of")
+        let at = p.cur.a
+        p.no_in = true
+        x = if p.word("var") || p.word("const") || (p.word("let") && (named || t.op == LB || t.op == LC || p.same(t.a, t.b, "of"))) || (p.word("using") && named) || (p.word("await") && p.awaits_using(t)) { p.variables(false)? } else { p.expr()? }
+        p.no_in = false
+        if p.word("of") || p.word("in") {
+            let k: K = if p.word("of") { .ForOf } else { .ForIn }
+            if p.kind(x) != .Var {
+                if p.n[x].a != at { fail p.odd() }
+                p.pattern(x)?
+            }
+            p.step()?
+            let y = if k == .ForOf { p.assign()? } else { p.expr()? }
+            p.need(RP)?
+            let z = p.statement()?
+            return p.add(Node { k, a, x, y, z, f })
+        }
+    }
+    if f != 0 { fail p.odd() }
+    p.need(SEMI)?
+    let y = if p.is(SEMI) { 0 } else { p.expr()? }
+    p.need(SEMI)?
+    let z = if p.is(RP) { 0 } else { p.expr()? }
+    p.need(RP)?
+    let w = p.statement()?
+    p.add(Node { k: .For, a, x, y, z, w })
+}
+
+/// A module name: an identifier or a string.
+fn Js.module_name(mut p: Js) -> u32 fails { kit.Fail } { if p.cur.k == .Str { p.leaf(.Str)? } else { p.any_name()? } }
+
+/// `{ a, b as c }`.
+fn Js.specifiers(mut p: Js, k: K, mut xs: Vec<u32>) fails { kit.Fail } {
+    p.need(LC)?
+    while !p.is(RC) {
+        let a = p.cur.a
+        let x = p.module_name()?
+        let y = if p.eat_word("as")? { p.module_name()? } else { 0 }
+        xs.push(p.add(Node { k, a, x, y }))
+        if !p.is(RC) { p.need(COMMA)? }
+    }
+    p.step()?
+}
+
+/// The module string and its attributes, into `x` and `w` of `n`; then the semicolon.
+fn Js.source(mut p: Js, n: Node, xs: [u32]) -> u32 fails { kit.Fail } {
+    if p.cur.k != .Str { fail p.odd() }
+    let x = p.leaf(.Str)?
+    let w: u32 = 0
+    if p.word("with") || (p.word("assert") && !p.cur.nl) {
+        let a = p.cur.a
+        let op = p.op_at(a, p.cur.b)
+        p.step()?
+        p.need(LC)?
+        let ys: Vec<u32> = []
+        while !p.is(RC) {
+            let from = p.cur.a
+            let k = p.module_name()?
+            p.need(COLON)?
+            if p.cur.k != .Str { fail p.odd() }
+            let v = p.leaf(.Str)?
+            ys.push(p.add(Node { k: .Prop, a: from, x: k, y: v }))
+            if !p.is(RC) { p.need(COMMA)? }
+        }
+        p.step()?
+        w = p.add_list(Node { k: .Kids, a, op }, ys)
+    }
+    p.semi()?
+    p.add_list(Node { x, w, ..n }, xs)
+}
+
+@inline(never)
+fn Js.imported(mut p: Js) -> u32 fails { kit.Fail } {
+    let a = p.cur.a
+    p.step()?
+    let xs: Vec<u32> = []
+    let n = Node { k: .ImportDecl, a }
+    if p.cur.k == .Str { return p.source(Node { f: LONE, ..n }, xs)? }
+    loop {
+        let from = p.cur.a
+        if p.is(LC) { p.specifiers(.ImportSpec, mut xs)? } else if p.eat(STAR)? {
+            p.need_word("as")?
+            let x = p.name()?
+            xs.push(p.add(Node { k: .ImportSpec, a: from, x, f: LONE | GEN }))
+        } else {
+            let x = p.name()?
+            xs.push(p.add(Node { k: .ImportSpec, a: from, x, f: LONE }))
+        }
+        if !p.eat(COMMA)? { break }
+    }
+    p.need_word("from")?
+    p.source(n, xs)?
+}
+
+fn Js.exported(mut p: Js, w: u32, a: u32) -> u32 fails { kit.Fail } {
+    p.step()?
+    let from = p.cur.a
+    if p.eat(STAR)? {
+        let y: u32 = 0
+        if p.eat_word("as")? {
+            let x = p.module_name()?
+            y = p.add(Node { k: .ExportSpec, a: from, x, f: LONE | GEN })
+        }
+        p.need_word("from")?
+        return p.source(Node { k: .ExportAll, a, y }, [])?
+    }
+    if p.is(LC) {
+        let xs: Vec<u32> = []
+        p.specifiers(.ExportSpec, mut xs)?
+        if p.eat_word("from")? { return p.source(Node { k: .Export, a }, xs)? }
+        p.semi()?
+        return p.add_list(Node { k: .Export, a }, xs)
+    }
+    if p.eat_word("default")? {
+        let at = p.cur.a
+        let own = if p.is(64) { p.decorators()? } else { w }
+        let t = p.peek()
+        if p.word("function") || (p.word("async") && !t.nl && p.same(t.a, t.b, "function")) {
+            let y = p.function(.FuncDecl, at)?
+            return p.add(Node { k: .ExportDefault, a, y })
+        }
+        if p.word("class") {
+            let y = p.class(.ClassDecl, own, at)?
+            return p.add(Node { k: .ExportDefault, a, y })
+        }
+        let y = p.assign()?
+        p.semi()?
+        return p.add(Node { k: .ExportDefault, a, y })
+    }
+    if w != 0 && p.word("class") {
+        let y = p.class(.ClassDecl, w, from)?
+        return p.add(Node { k: .Export, a, y })
+    }
+    let y = p.statement()?
+    match p.kind(y) {
+        .Var | .FuncDecl | .ClassDecl => p.add(Node { k: .Export, a, y }),
+        _ => fail p.oops(from, "Unexpected token"),
+    }
+}

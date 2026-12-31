@@ -1,0 +1,280 @@
+/// JavaScript: prints JSX.
+namespace format.js
+
+priv const EMPTY: u32 = format.doc.NIL
+
+fn Js.jsx_blank(p: Js, i: u32) -> bool {
+    let c = p.at(i)
+    c == ' ' || c == '\n' || c == '\t'
+}
+
+/// Whether a text child shows: it has a word, or is a space on one line.
+fn Js.inked(p: Js, n: u32) -> bool {
+    let e = p.n[n]
+    for i in e.a..e.b { if !p.jsx_blank(i) { return true } }
+    !p.nl(e.a, e.b)
+}
+
+/// Whether `n` is the string container of a single space.
+priv fn Js.spacer(p: Js, n: u32) -> bool { p.kind(n) == .Box && p.kind(p.n[n].x) == .Str && p.n[p.n[n].x].b - p.n[p.n[n].x].a == 3 && p.at(p.n[p.n[n].x].a + 1) == ' ' && !p.has_note(p.n[n].x) }
+
+priv fn Js.lone(p: Js, n: u32) -> bool { p.kind(n) == .Elem && p.n[n].y == 0 }
+
+/// Children as alternating contents and separators.
+priv struct Row { xs: Vec<u32>, blank: u32, wide: bool = false }
+
+priv fn Js.row_put(mut p: Js, mut r: Row, x: u32) {
+    let last = r.xs.len() - 1
+    r.xs[last] = p.cat([r.xs[last], x])
+}
+
+priv fn row_sep(mut r: Row, x: u32) {
+    r.xs.push(x)
+    r.xs.push(EMPTY)
+}
+
+/// The separator where text touches `next` without whitespace.
+priv fn Js.touch(p: Js, word: u32, a: u32, next: u32) -> u32 { if (p.lone(a) || p.lone(next)) && word != 1 { format.doc.HARD } else { format.doc.SOFT } }
+
+/// The separator for a newline beside a word of `word` characters.
+priv fn Js.turn(p: Js, word: u32, next: u32) -> u32 { if word == 1 && !p.lone(next) { format.doc.SOFT } else { format.doc.HARD } }
+
+priv fn Js.row(mut p: Js, n: u32, blank: u32) -> Row {
+    let e = p.n[n]
+    let r = Row { xs: [EMPTY], blank }
+    for i in e.from..e.to {
+        let c = p.items[i]
+        let next = if i + 1 < e.to { p.items[i + 1] } else { 0 }
+        let inked = next != 0 && (p.spacer(next) || (p.kind(next) == .Text && p.inked(next)))
+        if p.spacer(c) {
+            row_sep(mut r, blank)
+            continue
+        }
+        let t = p.n[c]
+        if t.k != .Text {
+            let x = p.show(c)
+            p.row_put(mut r, x)
+            if !inked {
+                row_sep(mut r, format.doc.HARD)
+                continue
+            }
+            let k = p.n[next].a
+            while p.jsx_blank(k) && k < p.n[next].b { k += 1 }
+            let w = k
+            while w < p.n[next].b && !p.jsx_blank(w) { w += 1 }
+            row_sep(mut r, p.touch(if p.kind(next) == .Text { format.doc.width(p.s, k, w) } else { 0 }, c, next))
+            continue
+        }
+        if !p.inked(c) {
+            let count: u32 = 0
+            for k in t.a..t.b { if p.at(k) == '\n' { count += 1 } }
+            if count > 1 { row_sep(mut r, format.doc.HARD) }
+            continue
+        }
+        let k = t.a
+        let word: u32 = 0
+        while k < t.b {
+            let from = k
+            while k < t.b && p.jsx_blank(k) { k += 1 }
+            if k > from {
+                let w = k
+                while w < t.b && !p.jsx_blank(w) { w += 1 }
+                let edge = from == t.a || k == t.b
+                if from == t.a { word = format.doc.width(p.s, k, w) }
+                row_sep(mut r, if !edge { format.doc.LINE } else if p.nl(from, k) { p.turn(word, next) } else { blank })
+                if k == t.b { break }
+            }
+            from = k
+            while k < t.b && !p.jsx_blank(k) { k += 1 }
+            word = format.doc.width(p.s, from, k)
+            let x = p.d.src(from, k)
+            p.row_put(mut r, x)
+            if k == t.b { row_sep(mut r, p.touch(word, 0, next)) }
+        }
+    }
+    move r
+}
+
+priv fn drop_two(mut xs: Vec<u32>, i: u64) {
+    for k in i..xs.len() - 2 { xs[k] = xs[k + 2] }
+    xs.truncate(xs.len() - 2)
+}
+
+/// Drops separators that repeat each other.
+priv fn tidy(mut xs: Vec<u32>, blank: u32, text: bool) {
+    let h = xs.len().to_i64() - 2
+    while h >= 0 {
+        let i = h.to_u64()
+        h -= 1
+        if i + 1 >= xs.len() || xs[i + 1] != EMPTY { continue }
+        let a = xs[i]
+        let c = if i + 2 < xs.len() { xs[i + 2] } else { 99 }
+        let turn = a == format.doc.HARD || a == format.doc.SOFT
+        let other = c == format.doc.HARD || c == format.doc.SOFT
+        if (text && a == format.doc.HARD && c == a) || a == EMPTY || (turn && c == blank) || (a == blank && c == blank) || (turn && other && a != c) {
+            drop_two(mut xs, i)
+        } else if a == blank && other {
+            drop_two(mut xs, i + 1)
+        }
+    }
+    while !xs.is_empty() && empty(xs[xs.len() - 1]) { xs.truncate(xs.len() - 1) }
+    while xs.len() > 1 && empty(xs[0]) && empty(xs[1]) {
+        drop_two(mut xs, 0)
+    }
+}
+
+priv fn empty(x: u32) -> bool { x == EMPTY || x == format.doc.LINE || x == format.doc.HARD || x == format.doc.SOFT }
+
+@inline(never)
+priv fn Js.element_parts(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let open = p.show(e.x)
+    let close = p.show(e.y)
+    let count = e.to - e.from
+    let c = p.items[e.from]
+    if count == 0 || (count == 1 && p.kind(c) == .Text && !p.inked(c)) { return p.cat([open, close]) }
+    if count == 1 && p.kind(c) == .Box && (p.kind(p.n[c].x) == .Template || p.kind(p.n[c].x) == .Tagged) { return p.cat([open, p.show(c), close]) }
+    let raw = p.d.text("{\" \"}")
+    let blank = p.d.if_break(p.cat([raw, format.doc.SOFT]), format.doc.SPACE, format.doc.NIL)
+    let r = p.row(n, blank)
+    let text = false
+    let boxes: u32 = 0
+    let wide = p.d.breaks(open) || p.n[e.x].to - p.n[e.x].from > 1
+    for i in e.from..e.to {
+        let c = p.items[i]
+        if p.spacer(c) || (p.kind(c) == .Text && p.inked(c)) { text = true } else if p.kind(c) == .Box { boxes += 1 }
+        if p.kind(c) == .Elem { wide = true }
+    }
+    if boxes > 1 { wide = true }
+    tidy(mut r.xs, blank, text)
+    let xs = r.xs.clone()
+    let out: Vec<u32> = [EMPTY]
+    for i in 0..xs.len() {
+        let x = xs[i]
+        let last = out.len() - 1
+        if x == blank {
+            if i == 1 && xs[0] == EMPTY && xs.len() > 2 {
+                out.push(p.cat([raw, format.doc.HARD]))
+                out.push(EMPTY)
+                continue
+            }
+            if (i == 1 && xs[0] == EMPTY) || i + 1 == xs.len() || (i >= 2 && xs[i - 1] == EMPTY && xs[i - 2] == format.doc.HARD) {
+                out[last] = p.cat([out[last], raw])
+                continue
+            }
+        }
+        if i % 2 == 0 { out[last] = p.cat([out[last], x]) } else {
+            out.push(x)
+            out.push(EMPTY)
+        }
+        if p.d.breaks(x) { wide = true }
+    }
+    let inner = if text { p.d.fill(out) } else {
+        let y = p.d.cat(out)
+        p.d.group_if(y, true)
+    }
+    let y = p.cat([open, p.next_line(format.doc.HARD, inner), format.doc.HARD, close])
+    let tall = p.d.group(y)
+    if wide { return tall }
+    let all = p.d.cat(xs)
+    let z = p.cat([open, all, close])
+    let flat = p.d.group(z)
+    p.d.choose([flat, tall])
+}
+
+@inline(never)
+fn Js.element_doc(mut p: Js, n: u32) -> u32 {
+    let y = p.element_parts(n)
+    let x = p.with_notes(n, y)
+    let u = p.up(n)
+    match u.k {
+        .Array | .Attr | .Elem | .Box | .Expr | .New | .Call | .Cond => return x,
+        _ => {},
+    }
+    let v = p.n[u.up]
+    let hard = u.k == .Arrow && u.y == n && v.k == .Call && v.x != u.up && p.n[n].up != 0 && p.kind(v.up) == .Box
+    let z = if p.parens(n) { p.soft(x) } else { p.bracket(x) }
+    p.d.group_if(z, hard)
+}
+
+fn Js.attribute(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let name = p.show(e.x)
+    if e.y == 0 { return name }
+    let v = p.n[e.y]
+    let eq = p.d.text("=")
+    if v.k != .Str { return p.cat([name, eq, p.show(e.y)]) }
+    let s = format.chars.swap(format.chars.swap(p.cut(v.a + 1, v.b - 1), "&apos;", "'"), "&quot;", "\"")
+    let one: u32 = 0
+    let two: u32 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '\'' { one += 1 }
+        if s.byte(i) == '"' { two += 1 }
+    }
+    let q = if two > one { "'" } else { "\"" }
+    let t = if two > one { format.chars.swap(s, "'", "&apos;") } else { format.chars.swap(s, "\"", "&quot;") }
+    let from = p.d.pool.len().to_u32()
+    kit.put(mut p.d.pool, "$q$t$q")
+    let to = p.d.pool.len().to_u32()
+    let x = p.raw(from, to)
+    p.cat([name, eq, p.with_notes(e.y, x)])
+}
+
+/// Whether an expression hugs the braces around it.
+priv fn Js.hugs_box(p: Js, n: u32, inside: bool) -> bool {
+    let e = p.n[n]
+    if e.k == .Hollow { return true }
+    if e.note != 0 { return false }
+    match e.k {
+        .Array | .Object | .Arrow | .Call | .Func | .Template | .Tagged => true,
+        .Await => p.hugs_box(e.x, false) || p.kind(e.x) == .Elem,
+        .Cond | .Binary | .Logical => inside,
+        _ => false,
+    }
+}
+
+@inline(never)
+fn Js.box_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let open = p.d.text("{")
+    let close = p.d.text("}")
+    if e.k == .AttrSpread {
+        let x = p.cat([p.d.text("..."), p.show(e.x)])
+        if p.has_note(e.x) { x = p.soft(p.with_notes(e.x, x)) }
+        return p.cat([open, x, close])
+    }
+    let x = p.show(e.x)
+    let y = if p.hugs_box(e.x, p.up(n).k == .Elem) { x } else { p.soft(x) }
+    let z = p.cat([open, y, format.doc.BOUNDARY, close])
+    p.d.group(z)
+}
+
+@inline(never)
+fn Js.open_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let lone = e.f & LONE != 0
+    let name = p.show(e.x)
+    let less = p.d.text("<")
+    let noted = p.has_note(e.x)
+    let count = e.to - e.from
+    if count == 0 && !noted { return p.cat([less, name, p.d.text(if lone { " />" } else { ">" })]) }
+    let hard = false
+    for i in e.from..e.to {
+        let v = p.n[p.n[p.items[i]].y]
+        if p.kind(p.items[i]) == .Attr && v.k == .Str && p.nl(v.a, v.b) { hard = true }
+    }
+    let c = p.items[e.from]
+    if count == 1 && !noted && !hard && p.kind(c) == .Attr && p.kind(p.n[c].y) == .Str && !p.has_note(c) {
+        let x = p.cat([less, name, format.doc.SPACE, p.show(c), p.d.text(if lone { " />" } else { ">" })])
+        return p.d.group(x)
+    }
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        if i > e.from && p.blank_next(p.items[i - 1]) { out.push(format.doc.HARD) }
+        out.push(if i > e.from && p.blank_next(p.items[i - 1]) { format.doc.HARD } else { format.doc.LINE })
+        out.push(p.show(p.items[i]))
+    }
+    let x = p.d.cat(out)
+    let y = p.cat([less, name, p.d.indent(x), if lone { format.doc.LINE } else { format.doc.SOFT }, p.d.text(if lone { "/>" } else { ">" })])
+    p.d.group_if(y, hard)
+}

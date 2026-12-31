@@ -1,0 +1,510 @@
+/// Property values: a tree of comma-separated groups with the spacing rules of Prettier.
+namespace format.style
+
+@derive(Copy, Eq)
+priv enum V { Word, At, Func, Num, Str, Op, Colon, Comment, Paren }
+
+/// `a..b` is the word itself. `end` is past the arguments of a function. `op` is the operator byte.
+@derive(Copy)
+priv struct Part { k: V, a: u64, b: u64, end: u64, gap: bool, doc: u32, op: u8 = 0, line: bool = false, key: bool = false }
+
+/// `fun` is the nearest function name. `map` holds inside a parenthesis whose first entry is `key: value`.
+@derive(Copy)
+priv struct Ctx { fa: u64 = 0, fb: u64 = 0, own: bool = false, map: bool = false, inner: bool = false, key: bool = false, with: bool = false, top: bool = false, first: bool = false }
+
+/// The value being formatted. `dollar` is set for SCSS variables.
+priv struct Val { end: u64, call: u64, prop: str, variable: bool, dollar: bool, control: bool, ok: bool = true, depth: u64 = 0 }
+
+/// The canonical spelling of a number, without its unit.
+priv fn number(s: str) -> str {
+    let out = ""
+    let k: u64 = 0
+    if s.starts_with("+") || s.starts_with("-") {
+        out.push_byte(s.byte(0) & 127)
+        k = 1
+    }
+    if format.chars.at(s, k) == '.' { out.push("0") }
+    let e = k
+    while e < s.len() && s.byte(e) | 32 != 'e' { e += 1 }
+    let dot = format.chars.find(s, ".", k)
+    let to = e
+    if dot < e {
+        while to > dot + 1 && s.byte(to - 1) == '0' { to -= 1 }
+        if to == dot + 1 { to = dot }
+    }
+    out.push(format.chars.cut(s, k, to))
+    if e < s.len() {
+        let x = e + 1
+        let minus = format.chars.at(s, x) == '-'
+        if minus || format.chars.at(s, x) == '+' { x += 1 }
+        while x + 1 < s.len() && s.byte(x) == '0' { x += 1 }
+        if format.chars.at(s, x) != '0' {
+            out.push(if minus { "e-" } else { "e" })
+            out.push(format.chars.cut(s, x, s.len()))
+        }
+    }
+    out
+}
+
+/// The end of the number at `i`, or `i`.
+priv fn number_end(s: str, i: u64) -> u64 {
+    let k = i
+    if format.chars.at(s, k) == '+' || format.chars.at(s, k) == '-' { k += 1 }
+    let n = k
+    while std.text.is_ascii_digit(format.chars.at(s, k)) { k += 1 }
+    let whole = k > n
+    if format.chars.at(s, k) == '.' && (whole || std.text.is_ascii_digit(format.chars.at(s, k + 1))) {
+        k += 1
+        while std.text.is_ascii_digit(format.chars.at(s, k)) { k += 1 }
+    } else if !whole { return i }
+    if format.chars.at(s, k) | 32 == 'e' {
+        let x = k + 1
+        if format.chars.at(s, x) == '+' || format.chars.at(s, x) == '-' { x += 1 }
+        if std.text.is_ascii_digit(format.chars.at(s, x)) {
+            while std.text.is_ascii_digit(format.chars.at(s, x)) { x += 1 }
+            k = x
+        }
+    }
+    k
+}
+
+priv const UNITS: str = "em rem ex rex cap rcap ch rch ic ric lh rlh vw svw lvw dvw vh svh lvh dvh vi svi lvi dvi vb svb lvb dvb vmin svmin lvmin dvmin vmax svmax lvmax dvmax cm mm in pt pc px deg grad rad turn s ms dpi dpcm dppx x cqw cqh cqi cqb cqmin cqmax fr"
+
+priv fn unit_name(u: str) -> str {
+    let low = format.chars.lower(u)
+    if format.chars.listed(UNITS, low) { return low }
+    match low.clone() {
+        "q" => "Q",
+        "hz" => "Hz",
+        "khz" => "kHz",
+        _ => u.clone(),
+    }
+}
+
+/// Every free-standing number of `s` in its canonical spelling, and every string in double quotes.
+pub fn numbers(s: str) -> str {
+    let out = ""
+    let k: u64 = 0
+    while k < s.len() {
+        let c = s.byte(k)
+        let e = k + 1
+        if c == '"' || c == '\'' {
+            e = std.num.min(quoted(s, k, .Css, 0), s.len())
+            out.push(requote(format.chars.cut(s, k, e)))
+        } else if number_end(s, k) > k && c != '-' && c != '+' {
+            e = number_end(s, k)
+            let u = e
+            while std.text.is_ascii_alpha(format.chars.at(s, u)) { u += 1 }
+            let unit = format.chars.cut(s, e, u)
+            out.push(number(format.chars.cut(s, k, e)))
+            out.push(if unit == "N" { "n" } else { unit_name(unit) })
+            e = u
+        } else {
+            while format.chars.word(c) && (format.chars.word(format.chars.at(s, e)) || format.chars.at(s, e) == '-') { e += 1 }
+            while e < s.len() && !s.is_char_boundary(e) { e += 1 }
+            out.push(format.chars.cut(s, k, e))
+        }
+        k = e
+    }
+    out
+}
+
+/// A string literal in double quotes, unless that needs more escapes.
+pub fn requote(s: str) -> str {
+    if s.len() < 2 || s.starts_with("\"") { return s.clone() }
+    let double: u64 = 0
+    let single: u64 = 0
+    for k in 1..s.len() - 1 {
+        if s.byte(k) == '"' { double += 1 }
+        if s.byte(k) == '\'' { single += 1 }
+    }
+    if double > single || (double > 0 && format.chars.has(s, "#{")) { return s.clone() }
+    let out = "\""
+    let from: u64 = 1
+    for k in 1..s.len() - 1 {
+        let c = s.byte(k)
+        if k < from { continue }
+        if c == '"' {
+            out.push(format.chars.cut(s, from, k))
+            out.push("\\\"")
+            from = k + 1
+        } else if c == '\\' {
+            out.push(format.chars.cut(s, from, k))
+            from = if s.byte(k + 1) == '\'' { k + 1 } else { k }
+            if from == k {
+                out.push("\\")
+                from = k + 1
+                if s.byte(from) == '\\' {
+                    out.push("\\")
+                    from += 1
+                }
+            }
+        }
+    }
+    out.push(format.chars.cut(s, from, s.len() - 1))
+    out.push("\"")
+    out
+}
+
+/// The value `s[a..b]`. Kept as written when it cannot be understood.
+pub fn Style.value(mut p: Style, a: u64, b: u64, prop: str, variable: bool) -> u32 {
+    let end = b
+    let flags = ""
+    let bang = b
+    while bang > a && (format.chars.word(p.s.byte(bang - 1)) || format.chars.blank(p.s, bang - 1) == 1) { bang -= 1 }
+    if bang > a + 1 && p.s.byte(bang - 1) == '!' {
+        end = bang - 1
+        let word = format.chars.trimmed(format.chars.cut(p.s, bang, b))
+        let low = format.chars.lower(word)
+        flags = " !${if low == "important" { low } else { word }}"
+        let more = format.chars.find(p.s, "!default", a)
+        if more < end {
+            end = more
+            flags = " !default$flags"
+        }
+    }
+    let raw = format.chars.starts(p.s, a, "progid:") || (p.lang == .Less && format.chars.has(format.chars.cut(p.s, a, end), "`"))
+    let keep = p.i
+    p.i = format.chars.skip(p.s, a)
+    let call = if prop == "" && !variable && p.near != "supports" && !format.chars.starts(p.s, a, "if") { a } else { NONE }
+    let v = Val { call, end: format.chars.trim(p.s, a, end).1, prop: prop.clone(), variable, dollar: prop.starts_with("$"), control: format.chars.listed("if else for each while", p.near) && p.lang == .Scss }
+    let x = if raw { format.doc.NIL } else { p.list(mut v, Ctx { top: true }) }
+    let whole = v.ok && p.i >= v.end && !raw
+    p.i = keep
+    let y = if whole { x } else { p.trim(a, end) }
+    let tail = p.d.text(flags)
+    p.d.cat([y, tail])
+}
+
+/// Groups up to the closing parenthesis or the end, with the brackets when there are some.
+priv fn Style.list(mut p: Style, mut v: Val, c: Ctx) -> u32 {
+    let close = !c.top
+    if close { p.i += 1 }
+    v.depth += 1
+    if v.depth > 60 { v.ok = false }
+    let docs: Vec<u32> = []
+    let groups: Vec<bool> = []
+    let gaps: Vec<bool> = []
+    let is_map = false
+    let single = false
+    let last_comma = false
+    while v.ok {
+        p.i = format.chars.skip(p.s, p.i)
+        if p.i >= v.end {
+            if close { v.ok = false }
+            break
+        }
+        if close && p.s.byte(p.i) == ')' { break }
+        let inside = Ctx { fa: c.fa, fb: c.fb, map: is_map, inner: close, own: c.own, top: c.top, first: docs.is_empty() }
+        let parts = p.parts(mut v, inside)
+        if !v.ok { break }
+        if docs.is_empty() && parts.len() > 1 && parts[1].k == .Colon { is_map = true }
+        if docs.is_empty() && parts.len() == 1 { single = true }
+        let gap = parts.len() > 1 && gap_after(p.s, parts[parts.len() - 1].end)
+        docs.push(if parts.len() == 1 && !parts[0].line { parts[0].doc } else { p.spaced(v, parts, inside, c.top) })
+        groups.push(parts.len() > 1)
+        gaps.push(gap)
+        last_comma = false
+        if p.i < v.end && p.s.byte(p.i) == ',' {
+            p.i += 1
+            last_comma = true
+        } else if close && format.chars.at(p.s, p.i) == ')' { break } else if p.i < v.end {
+            v.ok = false
+            break
+        }
+    }
+    v.depth -= 1
+    if !v.ok { return format.doc.NIL }
+    if close { p.i += 1 }
+    let comma = p.d.text(",")
+    let out: Vec<u32> = []
+    if c.top {
+        if docs.len() == 1 && !last_comma { return docs[0] }
+        let split = false
+        for g in groups { if g { split = true } }
+        split = split && ((v.prop != "" && !v.prop.starts_with("--")) || v.variable)
+        for k in 0..docs.len() {
+            let x = if k + 1 < docs.len() || last_comma { p.d.cat([docs[k], comma]) } else { docs[k] }
+            if k > 0 { out.push(if split { format.doc.HARD } else { format.doc.LINE }) }
+            out.push(x)
+        }
+        let body = if split { p.d.cat(out) } else { p.d.fill(out) }
+        let lead = p.d.cat([if split { format.doc.HARD } else if v.prop != "" { format.doc.SOFT } else { format.doc.NIL }, body])
+        let g = if split { lead } else { p.d.group(lead) }
+        return p.d.indent(g)
+    }
+    let open = p.d.text("(")
+    let end = p.d.text(")")
+    if docs.is_empty() { return p.d.cat([open, end]) }
+    for k in 0..docs.len() {
+        if k > 0 { out.push(format.doc.LINE) }
+        out.push(docs[k])
+        if k + 1 < docs.len() || (last_comma && p.lang != .Scss) { out.push(comma) }
+        if k + 1 < docs.len() && gaps[k] { out.push(format.doc.HARD) }
+    }
+    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
+    let sole = docs.len() == 1 && single
+    if c.own && fun == "url" && docs.len() == 1 {
+        out.push(end)
+        let all = p.d.cat(out)
+        return p.d.cat([open, all])
+    }
+    let entry = p.lang == .Scss && !sole && !(c.own && fun == "if") && (is_map || c.map) && (v.dollar || c.map || (c.inner && !c.own))
+    let settled = true
+    for g in groups { if !g { settled = false } }
+    let body = p.d.cat(out)
+    let lead = p.d.cat([format.doc.SOFT, body])
+    let deep = p.d.indent(lead)
+    let x = p.d.cat([open, deep, format.doc.SOFT, end])
+    p.d.group_if(x, (c.with && settled) || (entry && !c.key))
+}
+
+/// The end of the word at `i`, which is not blank.
+priv fn word_end(s: str, i: u64) -> u64 {
+    let k = i
+    loop {
+        let c = format.chars.at(s, k)
+        if c == '\\' { k = boundary(s, k + 2) } else if c == '-' && format.chars.at(s, k + 1) == '-' && k == i { k += 2 } else if c == '#' && !std.text.is_ascii_alnum(format.chars.at(s, k + 1)) { return if k == i { k + 1 } else { k } } else {
+            let digits = std.text.is_ascii_digit(c)
+            let n = if digits || c == '.' { number_end(s, k) } else { k }
+            k = std.num.max(n, k + 1)
+            while k < s.len() {
+                let x = s.byte(k)
+                if x <= ' ' || has("(){}*:;@!&'\"+|~>,[]\\", x) && x < 128 { break }
+                if digits && (x == '-' || x == '/') { break }
+                if x == '/' && format.chars.at(s, k + 1) == '*' { break }
+                k += 1
+            }
+        }
+        let x = format.chars.at(s, k)
+        if x <= ' ' || x >= 128 || has(":,{}()'\"@+-*/", x) { return std.num.min(k, s.len()) }
+    }
+}
+
+/// The parts of one group, up to a comma, an unmatched `)` or the end.
+priv fn Style.parts(mut p: Style, mut v: Val, c: Ctx) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let gap = false
+    while p.i < v.end {
+        let i = p.i
+        if format.chars.blank(p.s, i) > 0 {
+            p.i = format.chars.skip(p.s, i)
+            gap = true
+            continue
+        }
+        let b = p.s.byte(i)
+        let n = format.chars.at(p.s, i + 1)
+        if b == ',' || b == ')' { break }
+        let x = Part { k: .Word, a: i, b: i + 1, end: i + 1, gap, doc: format.doc.NIL }
+        gap = false
+        let after_op = if out.is_empty() { c.top && c.first } else { out[out.len() - 1].k == .Op }
+        let sign = (b == '+' || b == '-') && after_op && n > ' ' && !has(",{}()'\"@+-*/:", n) && !(n == '#' && !std.text.is_ascii_alnum(format.chars.at(p.s, i + 2)))
+        if b == '(' {
+            x.k = .Paren
+            let word = if out.is_empty() { "" } else { format.chars.cut(p.s, out[out.len() - 1].a, out[out.len() - 1].b) }
+            let e = braces(p.s, i, p.lang, 0)
+            let sole = out.is_empty() && e < NONE && (format.chars.at(p.s, format.chars.skip(p.s, e)) == ',' || format.chars.at(p.s, format.chars.skip(p.s, e)) == ')')
+            let key = e < NONE && out.is_empty() && format.chars.at(p.s, format.chars.skip(p.s, e)) == ':'
+            let map = if sole { false } else { c.map || (c.first && c.inner && out.len() > 1 && out[1].k == .Colon) }
+            x.doc = p.list(mut v, Ctx { fa: c.fa, fb: c.fb, own: false, map, inner: sole && c.own, key, with: word == "with" })
+            x.key = key || word == "with" || (out.len() == 2 && out[1].k == .Colon && out[0].k != .Paren)
+            x.end = p.i
+        } else if b == '"' || b == '\'' {
+            x.k = .Str
+            x.b = quoted(p.s, i, p.lang, 0)
+            if x.b > v.end { v.ok = false } else { x.doc = p.d.text(requote(format.chars.cut(p.s, i, x.b))) }
+        } else if b == '/' && (n == '*' || (n == '/' && p.lang != .Css)) {
+            x.k = .Comment
+            x.b = std.num.min(unit(p.s, i, p.lang, 0), v.end)
+            x.line = n == '/'
+            x.doc = p.trim(i, x.b)
+        } else if b == ':' {
+            x.k = .Colon
+            let sep = if format.chars.lower(format.chars.cut(p.s, c.fa, c.fb)) == "url" { format.doc.NIL } else { format.doc.LINE }
+            let mark = p.d.text(":")
+            let y = p.d.cat([mark, sep])
+            x.doc = p.d.group(y)
+        } else if b == '*' || b == '/' || b == '%' && n <= ' ' || ((b == '+' || b == '-') && !sign && !(b == '-' && n == '-')) {
+            if b != '%' {
+                x.k = .Op
+                x.op = b
+            }
+            x.doc = p.src(i, i + 1)
+        } else if b == '{' || b == '}' { x.doc = p.src(i, i + 1) } else if b == '@' {
+            x.k = .At
+            while x.b < v.end && !has(" \n\t{()'\"\\;,/@", p.s.byte(x.b)) { x.b += 1 }
+            
+            x.doc = p.src(i, x.b)
+        } else { p.word(mut v, mut x, if sign { i + 1 } else { i }) }
+        if !v.ok { return out }
+        x.end = std.num.max(x.end, x.b)
+        p.i = x.end
+        if x.end > v.end { v.ok = false }
+        out.push(x)
+    }
+    out
+}
+
+/// A word, number or function call. `from` is past its sign.
+priv fn Style.word(mut p: Style, mut v: Val, mut x: Part, from: u64) {
+    let c = p.s.byte(from)
+    x.b = std.num.min(word_end(p.s, from), v.end)
+    if c | 32 == 'u' && format.chars.at(p.s, from + 1) == '+' {
+        x.b = from + 2
+        while x.b < v.end && (hex(p.s.byte(x.b)) || p.s.byte(x.b) == '?' || p.s.byte(x.b) == '-') { x.b += 1 }
+        x.doc = p.src(x.a, x.b)
+        return
+    }
+    let e = number_end(p.s, x.a)
+    if e > x.a && format.chars.at(p.s, x.b) != '(' {
+        x.k = .Num
+        x.doc = p.d.text("${number(format.chars.cut(p.s, x.a, e))}${unit_name(format.chars.cut(p.s, e, x.b))}")
+        return
+    }
+    let word = format.chars.cut(p.s, x.a, x.b)
+    let call = if v.call == x.a && p.s.byte(x.a) != '(' { format.chars.skip(p.s, x.b) } else { x.b }
+    if format.chars.at(p.s, call) != '(' || call >= v.end {
+        let low = format.chars.lower(word)
+        let color = c == '#' && (word.len() == 4 || word.len() == 5 || word.len() == 7 || word.len() == 9)
+        for k in 1..word.len() { if !hex(word.byte(k)) { color = false } }
+        x.doc = if color || format.chars.listed("initial inherit unset revert", low) { p.d.text(low) } else { p.src(x.a, x.b) }
+        return
+    }
+    x.k = .Func
+    let low = format.chars.lower(word)
+    let head = p.src(x.a, x.b)
+    if low == "selector" || raw_url(p.s, x.a, p.lang) {
+        let e = if low == "selector" { braces(p.s, x.b, p.lang, 0) } else { unit(p.s, x.a, p.lang, 0) }
+        if e > v.end {
+            v.ok = false
+            return
+        }
+        let (a, b) = format.chars.trim(p.s, x.b + 1, e - 1)
+        let body = p.d.text("(${format.chars.cut(p.s, a, b)})")
+        x.doc = p.d.cat([head, body])
+        x.end = e
+        return
+    }
+    p.i = format.chars.skip(p.s, x.b)
+    let gap = if p.near == "supports" && format.chars.listed("not and or", low) { format.doc.SPACE } else { format.doc.NIL }
+    let args = p.list(mut v, Ctx { fa: x.a, fb: x.b, own: true })
+    x.doc = p.d.cat([head, gap, args])
+    x.end = p.i
+}
+
+priv fn Style.is_word(p: Style, x: Part, w: str) -> bool { x.b - x.a == w.len() && format.chars.starts(p.s, x.a, w) }
+
+priv fn wordy(x: Option<Part>) -> bool { if x is .Some(y) { y.k == .Word || y.k == .At || y.k == .Func } else { false } }
+
+/// Whether a slash next to `x` belongs to a `font` shorthand or custom property ratio.
+priv fn Style.ratio(p: Style, x: Part) -> bool {
+    if x.k == .Num { return true }
+    let name = format.chars.lower(format.chars.cut(p.s, x.a, x.b))
+    x.k == .Func && (format.chars.listed("var calc min max clamp", name) || name.starts_with("--"))
+}
+
+/// Joins the parts of one group with the right spaces and line breaks.
+priv fn Style.spaced(mut p: Style, v: Val, ps: [Part], c: Ctx, top: bool) -> u32 {
+    let parts: Vec<u32> = []
+    let cur: Vec<u32> = []
+    let lead: Vec<u32> = []
+    let fun = format.chars.lower(format.chars.cut(p.s, c.fa, c.fb))
+    let calc = fun == "calc"
+    let grid = top && (v.prop == "grid" || v.prop.starts_with("grid-template"))
+    let tall = false
+    let flat = false
+    let has_line = false
+    for i in 0..ps.len() {
+        let g = ps[i]
+        let y: Option<Part> = if i > 0 { .Some(ps[i - 1]) } else { .None }
+        let z: Option<Part> = if i + 2 < ps.len() { .Some(ps[i + 2]) } else { .None }
+        if g.line { has_line = true }
+        if g.key { flat = true }
+        if i + 1 == ps.len() {
+            if g.line {
+                if i > 0 { g.doc = p.d.cat([format.doc.SPACE, g.doc]) }
+                g.doc = p.d.suffix(g.doc)
+            }
+            cur.push(g.doc)
+            break
+        }
+        let n = ps[i + 1]
+        cur.push(if g.line { p.d.suffix(g.doc) } else { g.doc })
+        if fun == "url" {
+            if n.op == '+' || g.op == '+' { cur.push(format.doc.SPACE) }
+            continue
+        }
+        let nb = p.s.byte(n.a)
+        if (p.near == "forward" || p.near == "utility") && n.op == '*' && g.k == .Word { continue }
+        if g.k == .Colon || n.k == .Colon || (g.k == .At && (g.b == g.a + 1 || p.s.byte(g.b - 1) == '[')) || (n.k == .Word && nb == ']') || p.is_word(g, "~") || p.is_word(g, "\\") { continue }
+        if p.lang == .Less && ((n.k == .Word && p.is_word(n, "[")) || (g.k == .Word && p.s.byte(g.b - 1) == '[' && (n.k == .At || n.k == .Word))) { continue }
+        if (g.k == .Word || g.k == .Num) && format.chars.has(format.chars.cut(p.s, g.a, g.b), "\\") && n.k != .Comment {
+            if n.gap { cur.push(format.doc.SPACE) }
+            continue
+        }
+        if p.is_word(g, "#") || p.is_word(g, "{") || p.is_word(n, "}") || (p.is_word(n, "{") && !n.gap) || (p.is_word(g, "}") && !n.gap) || (p.is_word(g, "--") && p.is_word(n, "#")) { continue }
+        let math = g.k == .Op
+        let next = n.k == .Op
+        if !n.gap && ((math && p.is_word(n, "#")) || (next && p.is_word(g, "}")) || (n.op == '+' && fun == "type") || (calc && (g.op == '+' || g.op == '-' || n.op == '+' || n.op == '-'))) { continue }
+        if i == 0 && g.op == '/' { continue }
+        if p.lang == .Scss && g.op == '-' && n.k == .Func && n.gap {
+            cur.push(format.doc.SPACE)
+            continue
+        }
+        let near = wordy(z) || wordy(.Some(g))
+        let far = wordy(.Some(n)) || wordy(y)
+        let was_op = if y is .Some(q) { q.k == .Op } else { true }
+        let tight = g.op != '*' && n.op != '*' && !calc && ((n.op == '/' && !near) || (g.op == '/' && !far) || (n.op == '+' && !near) || (g.op == '+' && !far) || n.op == '-' || g.op == '-') && (!n.gap || (math && was_op))
+        if tight || (p.lang != .Css && g.op == '-' && n.k == .Paren && !n.gap) { continue }
+        if g.line {
+            parts.push(p.d.cat(cur))
+            parts.push(format.doc.HARD)
+            cur = []
+            if !top {
+                lead.append_move(move parts)
+                parts = []
+            }
+            continue
+        }
+        let spaced = v.control && (((nb == '=' || nb == '!' || nb == '<' || nb == '>') && n.b - n.a <= 2) || p.is_word(n, "and") || p.is_word(n, "or") || p.is_word(n, "not") || p.is_word(g, "in") || p.is_word(g, "from") || p.is_word(g, "through") || p.is_word(g, "end"))
+        if spaced || p.near == "namespace" && v.prop == "" {
+            cur.push(format.doc.SPACE)
+            continue
+        }
+        if grid {
+            let nl = false
+            for k in g.end..n.a { if p.s.byte(k) == '\n' { nl = true } }
+            if nl {
+                tall = true
+                parts.push(p.d.cat(cur))
+                parts.push(format.doc.HARD)
+                cur = []
+            } else { cur.push(format.doc.SPACE) }
+            continue
+        }
+        if (v.prop == "font" || v.prop.starts_with("--")) && ((n.op == '/' && !n.gap && p.ratio(g)) || (g.op == '/' && !n.gap && (if y is .Some(q) { p.ratio(q) } else { false }))) { continue }
+        if next {
+            cur.push(format.doc.SPACE)
+            continue
+        }
+        if p.is_word(n, "...") { continue }
+        if p.is_word(g, "with") && n.k == .Paren {
+            parts.push(p.d.cat(cur))
+            let all = p.d.fill(parts)
+            parts = []
+            cur = [all, format.doc.SPACE]
+            continue
+        }
+        if n.line && i + 2 == ps.len() { continue }
+        parts.push(p.d.cat(cur))
+        parts.push(format.doc.LINE)
+        cur = []
+    }
+    parts.push(p.d.cat(cur))
+    if has_line { parts.push(format.doc.BREAK) }
+    let body = if v.control || has_line { p.d.cat(parts) } else { p.d.fill(parts) }
+    if tall { body = p.d.cat([format.doc.HARD, body]) }
+    lead.push(if flat { body } else { p.d.indent(body) })
+    let all = p.d.cat(lead)
+    p.d.group(all)
+}

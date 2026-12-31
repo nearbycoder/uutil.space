@@ -1,0 +1,422 @@
+namespace format.sql
+
+pub fn spec() -> kit.Spec {
+    kit.Spec {
+        fields: [
+            kit.Field {
+                key: "in",
+                label: "SELECT * FROM ...",
+                title: "SQL",
+                placeholder: "SELECT * FROM ...",
+                value: "select id,name from users where active=1 order by created_at desc;",
+            },
+            kit.Field { key: "dialect", label: "SQL dialect", title: "Dialect", kind: kit.choices(format.sql_lex.DIALECTS), value: "postgresql", setting: true },
+        ],
+        actions: [kit.Action { label: "Format SQL" }],
+        filename: "formatted.sql",
+    }
+}
+
+/// Why printing stopped: the text needs more than one line, or it is not valid.
+priv enum Stop {
+    Wide
+    Bad(str)
+}
+
+/// Longest text kept on one line inside parentheses.
+priv const INLINE: u64 = 50
+
+/// Prints while it parses. `tail` holds the layout since the last text: ` ` a space, `i` an indent
+/// step, `n` a newline, `m` a newline that stays.
+priv struct Out {
+    s: str
+    t: Vec<format.sql_lex.Token>
+    dense: str
+    at: u64 = 0
+    out: str = ""
+    tail: Vec<u8> = []
+    level: u64 = 0
+    /// Set while everything must fit on one line of `INLINE` columns.
+    inline: bool = false
+    used: u64 = 0
+    gap: bool = false
+    deep: u64 = 0
+}
+
+@inline(never)
+priv fn Out.text(mut o: Out, s: str) fails { Stop } {
+    for c in o.tail {
+        kit.put(mut o.out, match c {
+            ' ' => " ",
+            'i' => "  ",
+            _ => "\n",
+        })
+    }
+    o.tail.clear()
+    kit.put(mut o.out, s)
+    if o.inline {
+        o.used += kit.js_len(s)
+        o.gap = false
+        if o.used > INLINE { fail .Wide }
+    }
+}
+
+priv fn Out.space(mut o: Out) fails { Stop } {
+    o.tail.push(' ')
+    if o.inline && !o.gap {
+        o.gap = true
+        o.used += 1
+        if o.used > INLINE { fail .Wide }
+    }
+}
+
+/// Drops the layout back to the last newline, or all but kept newlines when `lines` holds.
+priv fn Out.tight(mut o: Out, lines: bool) {
+    while !o.tail.is_empty() {
+        let c = o.tail[o.tail.len() - 1]
+        if c == 'm' || (c == 'n' && !lines) { break }
+        o.tail.truncate(o.tail.len() - 1)
+    }
+    if o.inline && o.gap {
+        o.gap = false
+        o.used -= 1
+    }
+}
+
+/// A newline and the current indentation.
+priv fn Out.line(mut o: Out, kind: u8) fails { Stop } {
+    if o.inline { fail .Wide }
+    o.tight(false)
+    let n = o.tail.len()
+    if n > 0 { if o.tail[n - 1] == 'n' { o.tail[n - 1] = kind } } else if !o.out.is_empty() { o.tail.push(kind) }
+    for _i in 0..o.level { o.tail.push('i') }
+}
+
+priv fn Out.kind(o: Out) -> u8 { o.t[o.at].k }
+
+/// The token's text with each run of whitespace as one space.
+priv fn Out.words(mut o: Out) fails { Stop } {
+    let t = o.t[o.at]
+    let text = ""
+    let p = t.a
+    while p < t.b {
+        let e = p
+        while e < t.b && format.chars.blank(o.s, e) == 0 { e += 1 }
+        kit.put(mut text, o.s[p..e])
+        p = format.chars.skip(o.s, e)
+        if p > e && p < t.b { kit.put(mut text, " ") }
+    }
+    o.text(text)?
+    o.at += 1
+}
+
+priv fn Out.raw(mut o: Out) fails { Stop } {
+    let t = o.t[o.at]
+    o.text(format.chars.cut(o.s, t.a, t.b))?
+    o.at += 1
+}
+
+priv fn Out.bad(o: Out, what: str) -> Stop {
+    let t = o.t[o.at]
+    let seen = if t.k == '$' { "the end" } else { "\"${o.s[t.a..t.b]}\"" }
+    .Bad("$what, but found $seen at ${kit.position(o.s, t.a)}.")
+}
+
+/// Prints the comments at the cursor.
+priv fn Out.comments(mut o: Out) fails { Stop } {
+    loop {
+        let t = o.t[o.at]
+        if t.k == '-' {
+            if t.fresh { o.line('n')? } else if !o.out.is_empty() {
+                o.tight(true)
+                o.space()?
+            }
+            o.raw()?
+            o.line('m')?
+        } else if t.k == '/' {
+            let s = o.s[t.a..t.b].clone()
+            let start = false
+            for c in o.tail { if c == 'n' || c == 'm' { start = true } }
+            if t.fresh || start || format.chars.has(s, "\n") {
+                o.block(s)?
+                o.at += 1
+            } else {
+                o.raw()?
+                o.space()?
+            }
+        } else if t.k == 'd' {
+            o.raw()?
+            o.space()?
+        } else { return }
+    }
+}
+
+/// A block comment on lines of its own.
+priv fn Out.block(mut o: Out, s: str) fails { Stop } {
+    let lines = format.chars.split(s, "\n")
+    let doc = lines.len() > 1 && (lines[0] == "/*" || lines[0] == "/**") && format.chars.trimmed(lines[lines.len() - 1]) == "*/"
+    for i in 1..lines.len() { if format.chars.at(lines[i], format.chars.skip(lines[i], 0)) != '*' { doc = false } }
+    for l in lines {
+        o.line('n')?
+        let from = format.chars.skip(l, 0)
+        if doc && format.chars.at(l, from) == '*' { o.text(" ")? }
+        o.text(l[from..l.len()])?
+    }
+    o.line('n')?
+}
+
+priv fn is_clause(k: u8) -> bool { k == 'c' || k == 'o' || k == 's' || k == 'u' || k == 'D' }
+
+/// Parentheses, brackets or braces: on one line when they fit.
+priv fn Out.group(mut o: Out) fails { Stop } {
+    if o.deep > 150 { fail o.bad("Parentheses may be nested 150 deep") }
+    o.deep += 1
+    let open = o.kind()
+    let close: u8 = if open == '(' { ')' } else { open + 2 }
+    o.raw()?
+    if o.inline {
+        o.inside(open, close)?
+        o.tight(false)
+    } else {
+        let level = o.level
+        let deep = o.deep
+        let at = o.at
+        let size = o.out.len()
+        o.inline = true
+        o.used = 0
+        o.gap = false
+        let r: Result<(), Stop> = try { o.inside(open, close)? }
+        o.inline = false
+        match r {
+            .Ok(_) => o.tight(false),
+            .Err(.Bad(m)) => fail .Bad(m.clone()),
+            .Err(.Wide) => {
+                o.at = at
+                o.out = format.chars.cut(o.out, 0, size)
+                o.tail.clear()
+                o.deep = deep
+                o.level = level + 1
+                o.line('n')?
+                o.inside(open, close)?
+                o.level = level
+                o.line('n')?
+            },
+        }
+    }
+    if o.kind() != close { fail o.bad("Expected a closing ${std.text.from_scalar(close.to_u32())}") }
+    o.raw()?
+    o.space()?
+    o.deep -= 1
+}
+
+priv fn Out.inside(mut o: Out, open: u8, close: u8) fails { Stop } {
+    if open == '(' { o.clauses()? } else { while o.kind() != close && o.item()? {} }
+}
+
+/// One value, name, call or operator with the properties read from it. `false` when none is here.
+priv fn Out.atom(mut o: Out) -> bool fails { Stop } {
+    match o.kind() {
+        'f' => {
+            o.words()?
+            o.comments()?
+            o.group()?
+        },
+        0xdb => {
+            o.raw()?
+            o.comments()?
+            o.group()?
+        },
+        '(' | '[' | '{' => o.group()?,
+        'i' | 'q' | 'n' | 'P' => {
+            o.raw()?
+            o.space()?
+        },
+        'x' => {
+            let t = o.t[o.at]
+            let s = o.s[t.a..t.b].clone()
+            let dense = format.chars.listed(o.dense, s)
+            if dense || s == ":" { o.tight(false) }
+            o.raw()?
+            if !dense { o.space()? }
+        },
+        'p' => {
+            o.words()?
+            o.space()?
+        },
+        'j' => {
+            o.line('n')?
+            o.words()?
+            o.space()?
+        },
+        _ => return false,
+    }
+    // Property access: `a.b`, `a.*`, `a.b[1]`.
+    loop {
+        let n = o.at
+        while o.t[n].k == '-' || o.t[n].k == '/' || o.t[n].k == 'd' { n += 1 }
+        if o.t[n].k != '.' { return true }
+        o.comments()?
+        o.tight(false)
+        o.raw()?
+        o.comments()?
+        let k = o.kind()
+        let star = k == 'x' && o.s.byte(o.t[o.at].a) == '*'
+        if !(k == 'i' || k == 'q' || k == 'P' || star || k == 0xdb) { fail o.bad("Expected a name after the dot") }
+        o.raw()?
+        if k == 0xdb {
+            o.comments()?
+            o.group()?
+        } else { o.space()? }
+    }
+}
+
+/// `atom`, BETWEEN … AND … or CASE … END.
+priv fn Out.value(mut o: Out) -> bool fails { Stop } {
+    if o.kind() == 'C' {
+        o.words()?
+        o.space()?
+        o.comments()?
+        let some = false
+        while o.value()? {
+            some = true
+            o.comments()?
+        }
+        let t = o.t[o.at]
+        if !some || !(t.k == 'l' && t.b - t.a == 3 && std.text.ascii_lower(o.s.byte(t.a)) == 'a') { fail o.bad("Expected BETWEEN … AND …") }
+        o.tight(false)
+        o.space()?
+        o.words()?
+        o.space()?
+        o.comments()?
+        if !o.value()? { fail o.bad("Expected a value after AND") }
+        o.space()?
+        return true
+    }
+    if o.kind() != 'A' { return o.atom()? }
+    if o.deep > 150 { fail o.bad("CASE may be nested 150 deep") }
+    o.deep += 1
+    o.words()?
+    o.space()?
+    o.comments()?
+    o.level += 1
+    o.chain()?
+    while o.kind() == 'E' || o.kind() == 'F' {
+        let when = o.kind() == 'E'
+        o.line('n')?
+        o.words()?
+        o.space()?
+        o.comments()?
+        if !o.chain()? { fail o.bad("Expected a condition or result in CASE") }
+        if !when { continue }
+        if o.kind() != 'G' { fail o.bad("Expected THEN") }
+        o.words()?
+        o.space()?
+        o.comments()?
+        if !o.chain()? { fail o.bad("Expected a result after THEN") }
+    }
+    if o.kind() != 'B' { fail o.bad("Expected END to close CASE") }
+    o.level -= 1
+    o.line('n')?
+    o.words()?
+    o.space()?
+    o.deep -= 1
+    true
+}
+
+/// Values and logical operators, with comments between them. `false` when there is none.
+priv fn Out.chain(mut o: Out) -> bool fails { Stop } {
+    let some = false
+    while o.logic()? || o.value()? {
+        some = true
+        o.comments()?
+    }
+    some
+}
+
+priv fn Out.logic(mut o: Out) -> bool fails { Stop } {
+    if o.kind() != 'l' { return false }
+    o.line('n')?
+    o.words()?
+    o.space()?
+    true
+}
+
+/// Anything that may appear in a clause. `false` at its end.
+priv fn Out.item(mut o: Out) -> bool fails { Stop } {
+    let k = o.kind()
+    if k == '-' || k == '/' || k == 'd' {
+        o.comments()?
+        return true
+    }
+    if k == ',' {
+        o.tight(false)
+        o.raw()?
+        if o.inline { o.space()? } else { o.line('n')? }
+        return true
+    }
+    if k == 'E' || k == 'F' || k == 'G' || k == 'B' {
+        o.words()?
+        o.space()?
+        return true
+    }
+    o.logic()? || o.value()?
+}
+
+priv fn Out.clauses(mut o: Out) fails { Stop } {
+    while o.item()? {}
+    while is_clause(o.kind()) {
+        let k = o.kind()
+        o.line('n')?
+        o.words()?
+        if k == 'D' {
+            o.comments()?
+            o.level += 1
+            o.line('n')?
+            if !o.chain()? { fail o.bad("Expected a count after LIMIT") }
+            if o.kind() == ',' {
+                o.tight(false)
+                o.raw()?
+                o.space()?
+                while o.item()? {}
+            }
+            o.level -= 1
+            continue
+        }
+        if k == 'o' {
+            o.space()?
+            while o.item()? {}
+            continue
+        }
+        if k != 'u' { o.level += 1 }
+        o.line('n')?
+        while o.item()? {}
+        if k != 'u' { o.level -= 1 }
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let d = format.sql_lex.dialect(i.get("dialect"))
+    let s = i.get("in")
+    let t = format.sql_lex.scan(s, d)?
+    let all = ""
+    let o = Out { s: move s, t: move t, dense: d.dense.clone() }
+    loop {
+        if o.kind() == '$' { break }
+        try {
+            o.clauses()?
+            if o.kind() == ';' {
+                o.tight(true)
+                o.raw()?
+            } else if o.kind() != '$' { fail o.bad("Expected a clause or \";\"") }
+        } catch {
+            Stop.Bad(m) => fail .Msg(m.clone()),
+            Stop.Wide => fail .Msg("This SQL could not be laid out."),
+        }
+        if !all.is_empty() { kit.put(mut all, "\n\n") }
+        kit.put(mut all, o.out)
+        o.out = ""
+        o.tail.clear()
+    }
+    let (_a, e) = format.chars.trim(all, 0, all.len())
+    kit.text(format.chars.cut(all, 0, e))
+}

@@ -1,0 +1,58 @@
+/// JavaScript without comments and unneeded whitespace. Names and expressions stay as written.
+namespace format.js
+
+/// Whether a comment is a licence or asks to be kept.
+fn kept(s: str) -> bool {
+    let t = format.chars.lower(s)
+    let k: u64 = 2
+    while format.chars.at(t, k) == '*' { k += 1 }
+    format.chars.at(t, k) == '!' || format.chars.has(t, "@lic") || format.chars.has(t, "@preserve") || format.chars.has(t, "@copyright") || format.chars.has(t, "@cc_on")
+}
+
+/// Whether two tokens would read differently side by side.
+fn Js.fused(p: Js, x: Tok, y: Tok) -> bool {
+    let a = p.at(x.b - 1)
+    let b = p.at(y.a)
+    if x.k == .Chunk || x.k == .Text || y.k == .Text { return false }
+    if format.chars.word(b) || b == '\\' || b == '#' { return x.k == .Regex || (x.k != .Str && (format.chars.word(a) || a == '}' && x.k == .Name)) }
+    if x.k == .Num && b == '.' { return true }
+    match a {
+        '+' | '-' => b == a || (a == '-' && b == '>'),
+        '/' => b == '/' || b == '*',
+        '<' => b == '!',
+        _ => false,
+    }
+}
+
+fn Js.shrink(mut p: Js) -> str fails { kit.Fail } {
+    let _root = p.program()?
+    let out = ""
+    let c: u64 = 1
+    let last = Tok { k: .Chunk, a: 0, b: 1 }
+    let n = p.toks.len()
+    for i in 0..=n {
+        let t = if i < n { p.toks[i] } else { Tok { k: .End, a: p.end(), b: p.end() } }
+        let close = i == n || (t.k == .Op && t.op == RC)
+        if last.soft && !(close && i < n) { out.push(";") }
+        let clear = last.soft
+        while c < p.notes.len() && p.notes[c].a < t.a {
+            let x = p.notes[c]
+            c += 1
+            let s = p.cut(x.a, x.b)
+            if !kept(s) && !s.starts_with("#!") { continue }
+            if !out.is_empty() && p.at(last.b - 1) == '/' && !clear { out.push(" ") }
+            kit.put(mut out, s)
+            clear = true
+            if !x.block { out.push("\n") }
+        }
+        if i == n { break }
+        if t.stop && i + 1 < n && p.toks[i + 1].op == RC && p.toks[i + 1].k == .Op && p.toks[i + 1].a > 0 {
+            last = Tok { k: .Chunk, ..t }
+            continue
+        }
+        if !clear && p.fused(last, t) { out.push(" ") }
+        kit.put(mut out, p.cut(t.a, t.b))
+        last = t
+    }
+    move out
+}

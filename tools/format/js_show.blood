@@ -1,0 +1,768 @@
+/// JavaScript: prints statements, functions, classes and modules.
+namespace format.js
+
+/// Why a function is printed: as is, as a first or last argument that may span lines, or as the
+/// value of an assignment, `Tail` at the end of a chain of them.
+@derive(Copy, Eq)
+enum How { Plain, First, Last, Value, Tail }
+
+fn Js.cat(mut p: Js, xs: [u32]) -> u32 { p.d.cat(xs) }
+
+/// The source text of `a..b`, newlines kept as they are.
+fn Js.raw(mut p: Js, a: u32, b: u32) -> u32 { p.d.lines(a, b, format.doc.LITERAL) }
+
+/// `x` on lines of its own when it does not fit.
+fn Js.soft(mut p: Js, x: u32) -> u32 {
+    let y = p.d.cat([format.doc.SOFT, x])
+    p.d.cat([p.d.indent(y), format.doc.SOFT])
+}
+
+fn Js.group_soft(mut p: Js, x: u32) -> u32 {
+    let y = p.soft(x)
+    p.d.group(y)
+}
+
+/// `x` after a line break, indented.
+fn Js.next_line(mut p: Js, nl: u32, x: u32) -> u32 {
+    let y = p.d.cat([nl, x])
+    p.d.indent(y)
+}
+
+/// A trailing comma, printed only when the brackets break.
+fn Js.comma(mut p: Js) -> u32 {
+    let c = p.d.text(",")
+    p.d.if_break(c, format.doc.NIL, format.doc.NIL)
+}
+
+/// Brackets that appear when the group breaks.
+fn Js.bracket(mut p: Js, x: u32) -> u32 {
+    let a = p.d.text("(")
+    let b = p.d.text(")")
+    p.d.cat([p.d.if_break(a, format.doc.NIL, format.doc.NIL), p.soft(x), p.d.if_break(b, format.doc.NIL, format.doc.NIL)])
+}
+
+/// Prints `n` with its comments and any parentheses it needs.
+fn Js.show(mut p: Js, n: u32) -> u32 {
+    if n == 0 { return format.doc.NIL }
+    if p.n[n].doc == 0 {
+        let x = p.show_as(n, .Plain)
+        p.n[n].doc = x + 1
+    }
+    p.n[n].doc - 1
+}
+
+fn Js.show_as(mut p: Js, n: u32, how: How) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    if e.note != 0 && p.ignored(n) || p.hidden(n) {
+        let x = p.raw(if e.w != 0 && p.kind(e.w) == .Kids && e.k != .ImportDecl { std.num.min(e.a, p.n[e.w].a) } else { e.a }, e.b)
+        if e.end != e.b || (e.k == .Var && u.k != .For&& u.k != .ForIn && u.k != .ForOf) { x = p.cat([x, p.d.text(";")]) }
+        return p.with_notes(n, x)
+    }
+    let x = p.bare(n, how)
+    let own = lambda(e.k) && ((u.k == .Call && u.x == n) || (u.k == .Tagged && u.x == n))
+    if own && (p.noted(n, .Lead, false) || p.noted(n, .Trail, false)) {
+        let y = p.with_notes(n, x)
+        x = p.soft(y)
+    }
+    if e.w != 0 && (e.k == .Class || e.k == .ClassDecl) { x = p.cat([p.class_decorators(n), x]) }
+    if e.k != .Class && p.parens(n) || e.k == .Class && e.w == 0 && p.parens(n) { x = p.cat([p.d.text("("), x, p.d.text(")")]) } else if e.k == .Class && e.w != 0 && p.parens(n) { x = p.cat([p.d.text("("), p.soft(x), p.d.text(")")]) }
+    if own || e.k == .Elem || ((u.k == .Class || u.k == .ClassDecl) && (u.x == n || u.y == n)) || (u.k == .AttrSpread && u.x == n) { return x }
+    p.with_notes(n, x)
+}
+
+/// Whether `n` follows a `{/* prettier-ignore */}` among its siblings.
+fn Js.hidden(p: Js, n: u32) -> bool {
+    let u = p.up(n)
+    if p.kind(n) != .Elem || u.k != .Elem { return false }
+    let last: u32 = 0
+    for i in u.from..u.to {
+        let c = p.items[i]
+        if c == n { return last != 0 && p.kind(last) == .Box && p.kind(p.n[last].x) == .Hollow && p.ignored(p.n[last].x) }
+        if p.kind(c) != .Text || p.inked(c) { last = c }
+    }
+    false
+}
+
+/// Statements separated by newlines, with single blank lines kept.
+@inline(never)
+fn Js.lines_of(mut p: Js, e: Node) -> u32 {
+    let last: u32 = 0
+    for i in e.from..e.to { if p.kind(p.items[i]) != .Empty { last = i } }
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        let c = p.items[i]
+        if p.kind(c) == .Empty { continue }
+        out.push(p.show(c))
+        if i == last { break }
+        out.push(format.doc.HARD)
+        if p.blank_next(c) { out.push(format.doc.HARD) }
+    }
+    p.d.cat(out)
+}
+
+@inline(never)
+fn Js.block_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let body = p.cat([p.lines_of(e), p.loose(n, .Loose)])
+    let open = p.d.text(if e.k == .Static { "static {" } else { "{" })
+    let close = p.d.text("}")
+    if body != format.doc.NIL { return p.cat([open, p.next_line(format.doc.HARD, body), format.doc.HARD, close]) }
+    let tight = func(u) || e.k == .Static || u.k == .For || u.k == .While || u.k == .DoWhile || (u.k == .Catch && p.n[u.up].z == 0)
+    p.cat([open, if tight { format.doc.NIL } else { format.doc.HARD }, close])
+}
+
+/// The body of a statement, on the same line when it can be.
+fn Js.after_head(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.show(n)
+    if e.k == .Empty { return if p.noted(n, .Lead, false) { p.cat([format.doc.SPACE, x]) } else { x } }
+    let c = e.note
+    if c != 0 && p.notes[c].side == .Lead && (p.nl(p.notes[c].a, p.notes[c].b) || p.nl_before(p.notes[c].a)) {
+        return if e.k == .Block { p.cat([format.doc.HARD, x]) } else { p.next_line(format.doc.HARD, x) }
+    }
+    if e.k == .Block || (e.k == .If && p.up(n).k == .If && p.up(n).z == n) { return p.cat([format.doc.SPACE, x]) }
+    p.next_line(format.doc.LINE, x)
+}
+
+/// A condition between parentheses.
+@inline(never)
+fn Js.test_doc(mut p: Js, n: u32) -> u32 {
+    let x = p.show(n)
+    let a = n
+    if p.kind(a) == .Unary && p.n[a].op == 0x21 && p.n[a].note == 0 {
+        a = p.n[a].x
+        if p.kind(a) == .Unary && p.n[a].op == 0x21 { a = p.n[a].x }
+        if p.kind(a) == .Logical { return x }
+    }
+    p.group_soft(x)
+}
+
+fn Js.semicolon(mut p: Js, x: u32) -> u32 { p.cat([x, p.d.text(";")]) }
+
+/// `word`, then `x` after a space when there is one.
+fn Js.lead_in(mut p: Js, word: str, x: u32) -> u32 { if x == format.doc.NIL { p.d.text(word) } else { p.cat([p.d.text(word), format.doc.SPACE, x]) } }
+
+/// Prints `n` itself.
+fn Js.bare(mut p: Js, n: u32, how: How) -> u32 {
+    let e = p.n[n]
+    match e.k {
+        .Name | .Private | .Word | .This | .Super | .Text => p.d.src(e.a, e.b),
+        .Num => p.d.text(number(p.cut(e.a, e.b))),
+        .Big => p.d.text(format.chars.lower(p.cut(e.a, e.b))),
+        .Str => p.string(e.a, e.b),
+        .Regex => p.regex_doc(e),
+        .Template => p.template_doc(n),
+        .Tagged => p.cat([p.show(e.x), format.doc.BOUNDARY, p.show(e.y)]),
+        .Array | .ArrPat => p.array_doc(n),
+        .Object | .ObjPat => p.object_doc(n),
+        .Prop => if e.f & METHOD != 0 { p.method(n) } else if e.f & SHORT != 0 { p.show(e.y) } else {
+            let key = p.key(n)
+            p.assigned(n, key, ":", e.y)
+        },
+        .Spread | .Rest => p.cat([p.d.text("..."), p.show(e.x)]),
+        .Func | .FuncDecl => {
+            let expand = how == .Last && e.k == .Func && p.up(n).k == .Call && (p.up(n).to - p.up(n).from > 1 || p.names_only(e))
+            let params = p.params_doc(n, expand)
+            p.cat([
+                p.d.text(if e.f & ASYNC != 0 { "async function" } else { "function" }),
+                p.d.text(if e.f & GEN != 0 { "* " } else { " " }),
+                p.show(e.x),
+                p.d.group(params),
+                format.doc.SPACE,
+                p.show(e.y),
+            ])
+        },
+        .Arrow => p.arrow_doc(n, how),
+        .Class | .ClassDecl => p.class_doc(n),
+        .Body => p.class_body(n),
+        .Method => {
+            let x = p.method(n)
+            let y = p.member_decorators(e)
+            p.cat([y, p.d.text(if e.f & STATIC != 0 { "static " } else { "" }), x])
+        },
+        .Field => {
+            let key = p.cat([p.member_decorators(e), p.d.text(if e.f & STATIC != 0 { "static " } else { "" }), p.d.text(if e.op != 0 { "accessor " } else { "" }), p.key(n)])
+            let x = p.assigned(n, key, " =", e.y)
+            p.semicolon(x)
+        },
+        .Unary => {
+            let x = p.show(e.x)
+            if p.has_note(e.x) { x = p.cat([p.d.text("("), p.group_soft(x), p.d.text(")")]) }
+            let end = e.a
+            while std.text.is_ascii_alpha(p.at(end)) { end += 1 }
+            p.cat([p.d.src(e.a, std.num.max(end, e.a + 1)), if end > e.a { format.doc.SPACE } else { format.doc.NIL }, x])
+        },
+        .Update => {
+            let op = p.d.text(if e.op == 0x2b2b { "++" } else { "--" })
+            if e.f & PREFIX != 0 { p.cat([op, p.show(e.x)]) } else { p.cat([p.show(e.x), op]) }
+        },
+        .Binary | .Logical => p.binary_doc(n),
+        .Assign => {
+            let left = p.show(e.x)
+            p.assigned(n, left, " ${operator(e.op)}", e.y)
+        },
+        .Default => p.cat([p.show(e.x), p.d.text(" = "), p.show(e.y)]),
+        .Decl => {
+            let left = p.show(e.x)
+            p.assigned(n, left, " =", e.y)
+        },
+        .Cond => p.cond_doc(n),
+        .Call | .New | .Import => p.call_doc(n),
+        .Member => p.member_doc(n),
+        .Seq => p.sequence(n),
+        .Yield => p.lead_in(if e.f & GEN != 0 { "yield*" } else { "yield" }, p.show(e.x)),
+        .Await => p.await_doc(n),
+        .Paren => p.cat([p.d.text("("), if p.kind(e.x) == .Object || p.kind(e.x) == .Array { p.show(e.x) } else { p.group_soft(p.show(e.x)) }, p.d.text(")")]),
+        .Meta => p.cat([p.show(e.x), p.d.text("."), p.show(e.y)]),
+        .Elem => p.element_doc(n),
+        .Open => p.open_doc(n),
+        .Close => p.cat([p.d.text("</"), p.show(e.x), p.d.text(">")]),
+        .Attr => p.attribute(n),
+        .AttrSpread | .Box => p.box_doc(n),
+        .Hollow => {
+            let line = p.noted(n, .Loose, true)
+            let x = p.loose(n, .Loose)
+            if line { p.cat([p.next_line(format.doc.HARD, x), format.doc.HARD]) } else { x }
+        },
+        .Program => {
+            let x = p.cat([p.lines_of(e), p.loose(n, .Loose)])
+            if x == format.doc.NIL { x } else { p.cat([x, format.doc.HARD]) }
+        },
+        .Block | .Static => p.block_doc(n),
+        .Empty => p.d.text(";"),
+        .Expr => p.semicolon(p.show(e.x)),
+        .Directive => {
+            let s = p.cut(p.n[e.x].a + 1, p.n[e.x].b - 1)
+            let odd = format.chars.has(s, "\"") || format.chars.has(s, "'")
+            let x = p.with_notes(e.x, if odd { p.raw(p.n[e.x].a, p.n[e.x].b) } else { p.d.text("\"$s\"") })
+            p.semicolon(x)
+        },
+        .Var => p.var_doc(n),
+        .If => p.if_doc(n),
+        .For => p.for_doc(n),
+        .ForIn | .ForOf => {
+            let x = p.cat([p.d.text(if e.f & AWAIT != 0 { "for await (" } else { "for (" }), p.show(e.x), p.d.text(if e.k == .ForIn { " in " } else { " of " }), p.show(e.y), p.d.text(")"), p.after_head(e.z)])
+            p.d.group(x)
+        },
+        .While | .With => {
+            let x = p.cat([p.d.text(if e.k == .While { "while (" } else { "with (" }), p.test_doc(e.x), p.d.text(")"), p.after_head(e.y)])
+            p.d.group(x)
+        },
+        .DoWhile => {
+            let x = p.cat([p.d.text("do"), p.after_head(e.x)])
+            p.cat([p.d.group(x), if p.kind(e.x) == .Block { format.doc.SPACE } else { format.doc.HARD }, p.d.text("while ("), p.test_doc(e.y), p.d.text(");")])
+        },
+        .Return => p.return_doc(e, "return"),
+        .Throw => p.return_doc(e, "throw"),
+        .Break => p.semicolon(p.lead_in("break", p.show(e.x))),
+        .Continue => p.semicolon(p.lead_in("continue", p.show(e.x))),
+        .Label => p.cat([p.show(e.x), p.d.text(if p.kind(e.y) == .Empty && !p.noted(e.y, .Lead, false) { ":" } else { ": " }), p.show(e.y)]),
+        .Try => p.cat([p.d.text("try "), p.show(e.x), if e.y != 0 { format.doc.SPACE } else { format.doc.NIL }, p.show(e.y), if e.z != 0 { p.d.text(" finally ") } else { format.doc.NIL }, p.show(e.z)]),
+        .Catch => {
+            if e.x == 0 { return p.cat([p.d.text("catch "), p.show(e.y)]) }
+            let x = p.show(e.x)
+            p.cat([p.d.text("catch ("), if p.param_notes(e.x) { p.soft(x) } else { x }, p.d.text(") "), p.show(e.y)])
+        },
+        .Switch => p.switch_doc(n),
+        .Case => p.case_doc(n),
+        .Debugger => p.d.text("debugger;"),
+        .ImportDecl | .Export | .ExportDefault | .ExportAll => p.module_doc(n),
+        .ImportSpec | .ExportSpec => {
+            let star = if e.f & GEN != 0 { "* as " } else { "" }
+            if e.y == 0 { return p.cat([p.d.text(star), p.show(e.x)]) }
+            p.cat([p.show(e.x), p.d.text(" as "), p.show(e.y)])
+        },
+        .At => p.cat([p.d.text("@"), p.show(e.x)]),
+        .None | .Kids => format.doc.NIL,
+    }
+}
+
+/// The text of a packed operator.
+fn operator(op: u32) -> str {
+    match op {
+        0x696e => return "in",
+        0x696e7374 => return "instanceof",
+        _ => {},
+    }
+    let out = ""
+    let k: u32 = 24
+    loop {
+        let b = (op >> k & 255).to_u8()
+        if b != 0 { out.push_byte(b & 127) }
+        if k == 0 { return move out }
+        k -= 8
+    }
+}
+
+/// A number the way Prettier writes it: lower case, no plus sign, no needless zeros.
+fn number(s: str) -> str {
+    let t = format.chars.lower(s)
+    if t.starts_with("0x") || t.starts_with("0b") || t.starts_with("0o") { return move t }
+    let e = format.chars.find(t, "e", 0)
+    let m = format.chars.cut(t, 0, e)
+    if m.starts_with(".") { m = "0$m" }
+    if format.chars.has(m, ".") {
+        while m.ends_with("0") && !m.ends_with(".0") { m = format.chars.cut(m, 0, m.len() - 1) }
+        if m.ends_with(".") { m = format.chars.cut(m, 0, m.len() - 1) }
+    }
+    if e == t.len() { return move m }
+    let k = e + 1
+    let minus = format.chars.at(t, k) == '-'
+    if minus || format.chars.at(t, k) == '+' { k += 1 }
+    while format.chars.at(t, k) == '0' { k += 1 }
+    if k == t.len() { return move m }
+    m.push(if minus { "e-" } else { "e" })
+    kit.put(mut m, format.chars.cut(t, k, t.len()))
+    move m
+}
+
+/// A string literal in the quotes that need fewer escapes, double when equal.
+@inline(never)
+fn Js.string(mut p: Js, a: u32, b: u32) -> u32 {
+    let one: u32 = 0
+    let two: u32 = 0
+    for i in a + 1..b - 1 {
+        if p.at(i) == '\'' { one += 1 }
+        if p.at(i) == '"' { two += 1 }
+    }
+    let q: u8 = if two > one { '\'' } else { '"' }
+    if p.at(a) == q { return p.raw(a, b) }
+    let from = p.d.pool.len().to_u32()
+    let quote = if q == '"' { "\"" } else { "'" }
+    kit.put(mut p.d.pool, quote)
+    let i = a + 1
+    let start = i
+    while i < b - 1 {
+        let c = p.at(i)
+        if c == '\\' {
+            if p.at(i + 1) == '"' + '\'' - q {
+                kit.put(mut p.d.pool, p.cut(start, i))
+                start = i + 1
+            }
+            i += 2
+            continue
+        }
+        if c == q {
+            kit.put(mut p.d.pool, p.cut(start, i))
+            kit.put(mut p.d.pool, "\\")
+            start = i
+        }
+        i += 1
+    }
+    kit.put(mut p.d.pool, p.cut(start, b - 1))
+    kit.put(mut p.d.pool, quote)
+    let to = p.d.pool.len().to_u32()
+    p.raw(from, to)
+}
+
+@inline(never)
+fn Js.regex_doc(mut p: Js, e: Node) -> u32 {
+    let k = e.b
+    while p.at(k - 1) != '/' { k -= 1 }
+    let s = p.cut(e.a, k)
+    let from: u8 = 'a'
+    for c in from..'z' { for i in k..e.b { if p.at(i) == c { s.push_byte(c & 127) } } }
+    p.d.text(s)
+}
+
+fn Js.names_only(p: Js, e: Node) -> bool {
+    for i in e.from..e.to { if p.kind(p.items[i]) != .Name { return false } }
+    true
+}
+
+fn Js.param_notes(p: Js, n: u32) -> bool {
+    let c = p.n[n].note
+    while c != 0 {
+        let x = p.notes[c]
+        if !x.block || (x.side == .Lead && p.nl_after(x.b)) || (x.side == .Trail && p.nl_before(x.a)) { return true }
+        c = x.next
+    }
+    false
+}
+
+@inline(never)
+fn Js.var_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let head = (u.k == .For || u.k == .ForIn || u.k == .ForOf) && u.x == n
+    let any = false
+    for i in e.from..e.to { if p.n[p.items[i]].y != 0 { any = true } }
+    let first = p.show(p.items[e.from])
+    if e.to - e.from > 1 || p.has_note(p.items[e.from]) { first = p.d.indent(first) }
+    let rest: Vec<u32> = []
+    for i in e.from + 1..e.to {
+        rest.push(p.d.text(","))
+        rest.push(if any && !head { format.doc.HARD } else { format.doc.LINE })
+        rest.push(p.show(p.items[i]))
+    }
+    let more = p.d.cat(rest)
+    let word = match e.op {
+        0x766172 => "var ",
+        0x6c6574 => "let ",
+        0x636f6e73 => "const ",
+        0x7573696e => "using ",
+        _ => "await using ",
+    }
+    let x = p.cat([p.d.text(word), first, p.d.indent(more), p.d.text(if head { "" } else { ";" })])
+    p.d.group(x)
+}
+
+@inline(never)
+fn Js.if_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.cat([p.d.text("if ("), p.test_doc(e.x), p.d.text(")"), p.after_head(e.y)])
+    let out: Vec<u32> = [p.d.group(x)]
+    if e.z == 0 { return out[0] }
+    let block = p.kind(e.y) == .Block
+    if !block { out.push(format.doc.HARD) }
+    let c = e.note
+    while c != 0 && p.notes[c].side != .Loose { c = p.notes[c].next }
+    if c != 0 {
+        let first = p.notes[c]
+        let last = first
+        while c != 0 {
+            if p.notes[c].side == .Loose { last = p.notes[c] }
+            c = p.notes[c].next
+        }
+        if p.gap_before(first.a) {
+            out.push(format.doc.HARD)
+            if block { out.push(format.doc.HARD) }
+        } else if p.nl_before(first.a) { if block { out.push(format.doc.HARD) } } else { out.push(format.doc.SPACE) }
+        out.push(p.loose(n, .Loose))
+        out.push(if !last.block || p.nl_after(last.b) { format.doc.HARD } else { format.doc.SPACE })
+    } else if block { out.push(format.doc.SPACE) }
+    out.push(p.d.text("else"))
+    let y = p.after_head(e.z)
+    out.push(p.d.group(y))
+    p.d.cat(out)
+}
+
+@inline(never)
+fn Js.for_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let body = p.after_head(e.w)
+    let notes = p.loose(n, .Loose)
+    if notes != format.doc.NIL { notes = p.cat([notes, format.doc.SOFT]) }
+    if e.x == 0 && e.y == 0 && e.z == 0 { return p.cat([notes, p.d.group(p.cat([p.d.text("for (;;)"), body]))]) }
+    let semi = p.d.text(";")
+    let head = p.cat([p.show(e.x), semi, format.doc.LINE, p.show(e.y), semi, if e.z != 0 { p.cat([format.doc.LINE, p.show(e.z)]) } else { format.doc.NIL }])
+    let x = p.cat([p.d.text("for ("), p.group_soft(head), p.d.text(")"), body])
+    p.cat([notes, p.d.group(x)])
+}
+
+@inline(never)
+fn Js.return_doc(mut p: Js, e: Node, word: str) -> u32 {
+    if e.x == 0 {
+        let x = p.d.text(word)
+        let c = p.loose(e.x, .Loose)
+        return p.semicolon(p.cat([x, c]))
+    }
+    let x = p.show(e.x)
+    if p.lead_apart(e.x) { x = p.cat([p.d.text("("), p.next_line(format.doc.HARD, x), format.doc.HARD, p.d.text(")")]) } else if binary(p.kind(e.x)) {
+        x = p.bracket(x)
+        x = p.d.group(x)
+    }
+    p.semicolon(p.lead_in(word, x))
+}
+
+@inline(never)
+fn Js.switch_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.cat([p.d.text("switch ("), p.soft(p.show(e.x)), p.d.text(")")])
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        let c = p.items[i]
+        if i > e.from { out.push(format.doc.HARD) }
+        out.push(p.show(c))
+        if i + 1 < e.to && p.blank_next(c) { out.push(format.doc.HARD) }
+    }
+    let body = if e.from == e.to { p.loose(n, .Loose) } else { p.d.cat(out) }
+    p.cat([p.d.group(x), p.d.text(" {"), if body == format.doc.NIL { body } else { p.next_line(format.doc.HARD, body) }, format.doc.HARD, p.d.text("}")])
+}
+
+@inline(never)
+fn Js.case_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let out: Vec<u32> = [if e.x != 0 { p.cat([p.d.text("case "), p.show(e.x), p.d.text(":")]) } else { p.d.text("default:") }]
+    if p.noted(n, .Loose, false) {
+        out.push(format.doc.SPACE)
+        out.push(p.loose(n, .Loose))
+    }
+    let count: u32 = 0
+    let only: u32 = 0
+    for i in e.from..e.to {
+        if p.kind(p.items[i]) == .Empty { continue }
+        count += 1
+        only = p.items[i]
+    }
+    if count > 0 {
+        let x = p.lines_of(e)
+        out.push(if count == 1 && p.kind(only) == .Block { p.cat([format.doc.SPACE, x]) } else { p.next_line(format.doc.HARD, x) })
+    }
+    p.d.cat(out)
+}
+
+fn Js.sequence(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let out: Vec<u32> = []
+    let flat = u.k == .Expr || u.k == .For
+    for i in e.from..e.to {
+        let x = p.show(p.items[i])
+        if i == e.from {
+            out.push(x)
+            continue
+        }
+        out.push(p.d.text(","))
+        if flat { out.push(p.next_line(format.doc.LINE, x)) } else {
+            out.push(format.doc.LINE)
+            out.push(x)
+        }
+    }
+    let x = p.d.cat(out)
+    if !flat && (((u.k == .Return || u.k == .Throw) && p.parens(n)) || (u.k == .Arrow && u.y == n)) {
+        let y = p.soft(x)
+        x = p.d.if_break(y, x, format.doc.NIL)
+    }
+    p.d.group(x)
+}
+
+@inline(never)
+fn Js.await_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let u = p.up(n)
+    let x = p.lead_in("await", p.show(e.x))
+    if !((u.k == .Call || u.k == .Member) && u.x == n) { return x }
+    x = p.soft(x)
+    let top = p.head(n)
+    let a = p.n[n].up
+    while a != 0 && p.kind(a) != .Await && p.kind(a) != .Block { a = p.n[a].up }
+    if p.kind(a) == .Await && p.n[top].up == a { x } else { p.d.group(x) }
+}
+
+/// The name of a member: computed, a string without needless quotes, or as written.
+@inline(never)
+fn Js.key(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let x = p.show(e.x)
+    if e.f & COMPUTED != 0 { return p.cat([p.d.text("["), x, p.d.text("]")]) }
+    let k = p.n[e.x]
+    if k.k != .Str || !p.plain_key(k, p.up(n).k != .ImportDecl && p.up(n).k != .Export && p.up(n).k != .ExportAll) { return x }
+    let doc = if digit(p.at(k.a + 1)) { p.d.text(number(p.cut(k.a + 1, k.b - 1))) } else { p.d.src(k.a + 1, k.b - 1) }
+    p.with_notes(e.x, doc)
+}
+
+/// Whether a quoted key reads the same without quotes.
+fn Js.plain_key(p: Js, k: Node, numbers: bool) -> bool {
+    let a = k.a + 1
+    let b = k.b - 1
+    if a == b { return false }
+    if digit(p.at(a)) {
+        let dots: u32 = 0
+        for i in a..b { if p.at(i) == '.' { dots += 1 } else if !digit(p.at(i)) { return false } }
+        let s = p.cut(a, b)
+        let trimmed = dots == 0 || (p.at(b - 1) != '0' && !s.starts_with("0.000000"))
+        return numbers && dots < 2 && b - a < 16 && trimmed && number(s) == s && (p.at(a) != '0' || b - a == 1 || p.at(a + 1) == '.')
+    }
+    let i = a
+    while i < b {
+        let c = p.at(i)
+        if c < 128 {
+            if !format.chars.word(c) { return false }
+            i += 1
+            continue
+        }
+        let v = (c & 31).to_u32() << 6 | (p.at(i + 1) & 63).to_u32()
+        let n: u32 = 2
+        if c >= 0xe0 {
+            v = (c & 15).to_u32() << 12 | (p.at(i + 1) & 63).to_u32() << 6 | (p.at(i + 2) & 63).to_u32()
+            n = 3
+        }
+        let letter = (v >= 0xc0 && v < 0x2c2 && v != 0xd7 && v != 0xf7) || (v >= 0x3a3 && v < 0x3f6) || (v >= 0x400 && v < 0x482) || (v >= 0x1e00 && v < 0x1f16) || (v >= 0x3041 && v < 0x3097) || (v >= 0x30a1 && v < 0x30fb) || (v >= 0x4e00 && v < 0x9fd6) || (v >= 0xac00 && v < 0xd7a4)
+        if !letter || c >= 0xf0 { return false }
+        i += n
+    }
+    true
+}
+
+@inline(never)
+fn Js.method(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let params = p.params_doc(n, false)
+    p.cat([
+        p.d.text(if e.f & ASYNC != 0 { "async " } else if e.f & GET != 0 { "get " } else if e.f & SET != 0 { "set " } else { "" }),
+        p.d.text(if e.f & GEN != 0 { "*" } else { "" }),
+        p.key(n),
+        p.d.group(params),
+        format.doc.SPACE,
+        p.show(e.y),
+    ])
+}
+
+/// Whether a newline follows any decorator of the `Kids` node `w`.
+fn Js.apart(p: Js, w: u32) -> bool {
+    for i in p.n[w].from..p.n[w].to { if p.nl_after(p.n[p.items[i]].b) { return true } }
+    false
+}
+
+fn Js.decorator_list(mut p: Js, w: u32) -> u32 {
+    let out: Vec<u32> = []
+    for i in p.n[w].from..p.n[w].to { out.push(p.show(p.items[i])) }
+    p.d.join(format.doc.LINE, out)
+}
+
+fn Js.member_decorators(mut p: Js, e: Node) -> u32 {
+    if e.w == 0 { return format.doc.NIL }
+    let x = p.cat([p.decorator_list(e.w), if p.apart(e.w) { format.doc.HARD } else { format.doc.LINE }])
+    p.d.group(x)
+}
+
+/// Whether decorators stand before `export`.
+fn Js.outside(p: Js, n: u32) -> bool {
+    let u = p.up(n)
+    (u.k == .Export || u.k == .ExportDefault) && u.y == n && p.n[p.n[n].w].a == u.a
+}
+
+@inline(never)
+fn Js.class_decorators(mut p: Js, n: u32) -> u32 {
+    if p.outside(n) { return format.doc.NIL }
+    let u = p.up(n)
+    let first = if (u.k == .Export || u.k == .ExportDefault) && u.y == n { format.doc.HARD } else { format.doc.BREAK }
+    p.cat([first, p.decorator_list(p.n[n].w), format.doc.LINE])
+}
+
+@inline(never)
+fn Js.class_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let base = p.n[e.y]
+    let assigned = p.up(n).k == .Assign
+    let split = p.noted(e.x, .Trail, false) || (e.y != 0 && (base.note != 0 || (!assigned && base.k == .Member)))
+    let head: Vec<u32> = []
+    if e.x != 0 {
+        head.push(format.doc.SPACE)
+        head.push(p.leading(e.x))
+        head.push(p.show(e.x))
+        head.push(p.d.indent(p.trailing(e.x)))
+    }
+    if e.y != 0 {
+        let x = p.show(e.y)
+        if assigned {
+            let y = p.cat([p.d.text("("), p.soft(x), p.d.text(")")])
+            y = p.d.if_break(y, x, format.doc.NIL)
+            x = p.d.group(y)
+        }
+        x = p.cat([p.d.text("extends "), p.with_notes(e.y, x)])
+        head.push(if split { p.next_line(format.doc.LINE, p.d.group(x)) } else { p.cat([format.doc.SPACE, x]) })
+    }
+    let h = p.d.cat(head)
+    let gap = format.doc.SPACE
+    if split {
+        h = p.d.group(h)
+        if p.n[e.z].from < p.n[e.z].to { gap = p.d.if_break(format.doc.HARD, format.doc.SPACE, h) }
+    }
+    p.cat([p.d.text("class"), h, gap, p.show(e.z)])
+}
+
+@inline(never)
+fn Js.class_body(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let out: Vec<u32> = []
+    for i in e.from..e.to {
+        let c = p.items[i]
+        out.push(p.show(c))
+        if i + 1 == e.to { break }
+        out.push(format.doc.HARD)
+        if p.blank_next(c) { out.push(format.doc.HARD) }
+    }
+    out.push(p.loose(n, .Loose))
+    let x = p.d.cat(out)
+    if x == format.doc.NIL { return p.d.text("{}") }
+    p.cat([p.d.text("{"), p.next_line(format.doc.HARD, x), format.doc.HARD, p.d.text("}")])
+}
+
+@inline(never)
+fn Js.module_doc(mut p: Js, n: u32) -> u32 {
+    let e = p.n[n]
+    let out: Vec<u32> = []
+    if e.y != 0 && p.n[e.y].w != 0 && p.outside(e.y) {
+        out.push(p.decorator_list(p.n[e.y].w))
+        out.push(format.doc.HARD)
+    }
+    out.push(p.d.text(match e.k {
+        .ImportDecl => "import",
+        .ExportDefault => "export default",
+        _ => "export",
+    }))
+    if p.noted(n, .Loose, false) {
+        out.push(format.doc.SPACE)
+        out.push(p.loose(n, .Loose))
+        if p.noted(n, .Loose, true) { out.push(format.doc.HARD) }
+    }
+    if e.y != 0 && e.k != .ExportAll {
+        out.push(format.doc.SPACE)
+        out.push(p.show(e.y))
+        let k = p.kind(e.y)
+        if e.k == .ExportDefault && k != .FuncDecl && k != .ClassDecl { out.push(p.d.text(";")) }
+        return p.d.cat(out)
+    }
+    if e.k == .ExportAll {
+        out.push(p.d.text(if e.y == 0 { " *" } else { " " }))
+        out.push(p.show(e.y))
+    } else if e.f & LONE == 0 { out.push(p.specs(e)) }
+    if e.x != 0 {
+        out.push(p.d.text(if e.f & LONE == 0 { " from " } else { " " }))
+        out.push(p.show(e.x))
+    }
+    if e.w != 0 {
+        let w = p.n[e.w]
+        out.push(p.d.text(if w.op == 0x77697468 { " with " } else { " assert " }))
+        out.push(p.attributes_doc(w))
+    }
+    out.push(p.d.text(";"))
+    p.d.cat(out)
+}
+
+/// ` a, { b, c }`.
+fn Js.specs(mut p: Js, e: Node) -> u32 {
+    let head: Vec<u32> = []
+    let tail: Vec<u32> = []
+    let noted = false
+    for i in e.from..e.to {
+        let c = p.items[i]
+        let x = p.show(c)
+        if p.has_note(c) { noted = true }
+        if p.n[c].f & LONE != 0 { head.push(x) } else { tail.push(x) }
+    }
+    if e.from == e.to { return p.d.text(" {}") }
+    let sep = p.d.text(", ")
+    let out: Vec<u32> = [format.doc.SPACE, p.d.join(sep, head)]
+    if !tail.is_empty() {
+        if !head.is_empty() { out.push(sep) }
+        if tail.len() > 1 || !head.is_empty() || noted {
+            let x = p.d.join(p.cat([p.d.text(","), format.doc.LINE]), tail)
+            let y = p.cat([p.d.text("{"), p.next_line(format.doc.LINE, x), p.comma(), format.doc.LINE, p.d.text("}")])
+            out.push(p.d.group(y))
+        } else { out.push(p.cat([p.d.text("{ "), tail[0], p.d.text(" }")])) }
+    }
+    p.d.cat(out)
+}
+
+@inline(never)
+fn Js.attributes_doc(mut p: Js, w: Node) -> u32 {
+    let out: Vec<u32> = []
+    for i in w.from..w.to {
+        let x = p.show(p.items[i])
+        out.push(x)
+        if i + 1 < w.to && p.blank_next(p.items[i]) { out.push(p.cat([p.d.text(","), format.doc.LINE, format.doc.HARD])) } else if i + 1 < w.to { out.push(p.cat([p.d.text(","), format.doc.LINE])) }
+    }
+    if out.is_empty() { return p.d.text("{}") }
+    let x = p.d.cat(out)
+    let open = w.a
+    while p.at(open) != '{' { open += 1 }
+    let y = p.cat([p.d.text("{"), p.next_line(format.doc.LINE, x), p.comma(), format.doc.LINE, p.d.text("}")])
+    let g = p.d.group_if(y, p.nl(open, p.n[p.items[w.from]].a))
+    let k = p.n[p.items[w.from]].x
+    if w.to - w.from == 1 && (p.named(k, "type") || p.cut(p.n[k].a + 1, p.n[k].b - 1) == "type") { p.d.flat(g) } else { g }
+}

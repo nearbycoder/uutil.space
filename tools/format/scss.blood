@@ -1,0 +1,5 @@
+namespace format.scss
+
+pub fn spec() -> kit.Spec { format.chars.spec(format.chars.Form { label: "$$color: #0bf;", title: "SCSS", value: "$$primary:#0af;.card{color:$$primary;padding:16px;}", filename: "formatted.scss" }) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(if i.action == 1 { format.style.minify(i.get("in"), .Scss) } else { format.style.beautify(i.get("in"), .Scss)? }) }

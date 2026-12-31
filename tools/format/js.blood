@@ -1,0 +1,20 @@
+/// JavaScript beautify and minify.
+namespace format.js
+
+pub fn spec() -> kit.Spec { format.chars.spec(format.chars.Form { label: "const value = 1;", title: "JavaScript", value: "const sum=(a,b)=>a+b;", filename: "formatted.js" }) }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let s = format.chars.unix(i.get("in"))
+    if i.action == 1 {
+        let p = Js.over(move s, format.doc.Docs.over(""))
+        return kit.text(p.shrink()?)
+    }
+    let mark = if s.starts_with("\u{feff}") { "\u{feff}" } else { "" }
+    if !mark.is_empty() { s = s[3..].clone() }
+    let p = Js.over(s.clone(), format.doc.Docs.over(move s))
+    let root = p.program()?
+    if p.n[root].height > 400 { fail p.oops(0, "The code is nested too deeply") }
+    p.attach(root)
+    let doc = p.show(root)
+    kit.text("$mark${p.d.print(doc, 80)}")
+}

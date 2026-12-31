@@ -1,0 +1,362 @@
+/// Splits SQL into tokens for one dialect.
+namespace format.sql_lex
+
+/// The order of the class letters in `format.sql_words.WORDS`.
+pub const DIALECTS: [str; 7] = ["clickhouse", "postgresql", "mysql", "sqlite", "sql", "spark", "trino"]
+
+/// What tells the dialects apart. `quotes` lists `prefix, quote, mode`: the mode is `d` (doubled
+/// quote escapes), `b` (backslash), `m` (both), `r` (raw), in upper case for quoted identifiers.
+pub struct Dialect {
+    pub index: u64
+    quotes: str
+    operators: str
+    /// Operators written without spaces.
+    pub dense: str = ""
+    brackets: bool = false
+    braces: bool = false
+    hash: bool = false
+    /// Identifiers may start with a digit.
+    digits: bool = false
+    dollar: bool = false
+    question: bool = false
+}
+
+pub fn dialect(name: str) -> Dialect {
+    match name {
+        "clickhouse" => Dialect { index: 0, quotes: "'m \"M `D", operators: "<=> || == -> % ? :", brackets: true, braces: true, hash: true },
+        "postgresql" => Dialect {
+            index: 1,
+            quotes: "u&'d 'd e'm b'r x'r u&\"D \"D",
+            operators: "<<<-> <->>> ~>=~ ~<=~ !~~* <<-> <->> ||/ ~>~ ~<~ @-@ <-> <<| &<| |>> |&> ?-| ?|| <@> ->> #>> >>= <<= ~~* !~~ !~* -|- @@@ <<% %>> <#> <=> <+> <~> <%> &&& |=| |/ := << >> @@ ## && &< &> <^ >^ ?# ?- ?| @> <@ ~= @? ?& -> #> #- => ~~ ~* !~ || !! ^@ <% %> ~> #= :: % ^ @ & | # ~ ? :",
+            dense: ":: :",
+            brackets: true,
+            dollar: true,
+        },
+        "mysql" => Dialect { index: 2, quotes: "\"m 'm n'm b'r x'r `D @\"M @'M @`D", operators: "<=> ->> *.* := << >> -> && || % & | ^ ~ !", hash: true, digits: true, dollar: true, question: true },
+        "sqlite" => Dialect { index: 3, quotes: "'d x'r \"D `D", operators: "->> << >> == -> || % ~ & |", question: true },
+        "spark" => Dialect { index: 5, quotes: "'b \"b r'r x'r r\"r x\"r `D", operators: "<=> == || -> % ~ ^ | & !", brackets: true, digits: true },
+        "trino" => Dialect { index: 6, quotes: "'d u&'d x'r \"D", operators: "-> => || % : | ^ $", brackets: true, braces: true, question: true },
+        _ => Dialect { index: 4, quotes: "'m n'm u&'m x'r \"D `D", operators: "||", question: true },
+    }
+}
+
+/// `k` is a class letter of `WORDS`, or one of: `A` CASE, `B` END, `C` BETWEEN, `D` LIMIT, `E` WHEN,
+/// `F` ELSE, `G` THEN, `l` AND/OR/XOR, `i` identifier, `[` identifier before `[`, `P` parameter,
+/// `n` literal, `x` operator, `-` line comment, `/` block comment, `d` disabled text, `$` the end,
+/// or the punctuation itself.
+@derive(Copy)
+pub struct Token {
+    pub k: u8
+    pub a: u64
+    pub b: u64
+    /// A newline comes before it.
+    pub fresh: bool = false
+}
+
+/// Every phrase of dialect `d` with its class.
+priv fn words(d: u64) -> std.Map<str, u8> {
+    let out: std.Map<str, u8> = std.Map.new()
+    for p in ["Acase", "Bend", "Cbetween", "Dlimit", "Ewhen", "Felse", "Gthen", "land", "lor"] { out.insert(p[1..p.len()].clone(), p.byte(0)) }
+    if d == 2 || d == 5 { out.insert("xor", 'l') }
+    let s = format.sql_words.WORDS
+    let p: u64 = 0
+    while p < s.len() {
+        let k = s.byte(p + d)
+        p += 7
+        let last = ""
+        if k == '.' { p = format.chars.find(s, ";", p) }
+        while p < s.len() && s.byte(p) != ';' {
+            let keep = (s.byte(p) - 'A').to_u64()
+            let e = p + 1
+            while e < s.len() && !std.text.is_ascii_upper(s.byte(e)) && s.byte(e) != ';' { e += 1 }
+            last = "${last[0..std.num.min(keep, last.len())]}${s[p + 1..e]}"
+            out.insert(last.clone(), k)
+            p = e
+        }
+        p += 1
+    }
+    out
+}
+
+/// Classes in the order they are tried; the longest phrase wins within one.
+priv const RANK: str = "pABCDcsuEFGjlf"
+
+priv fn rank(k: u8) -> u64 {
+    let c = if k == 'o' { 'c' } else { k }
+    for i in 0..RANK.len() { if RANK.byte(i) == c { return i } }
+    99
+}
+
+/// End of the word that starts at `i`.
+priv fn word_end(s: str, i: u64) -> u64 {
+    let e = i
+    while e < s.len() && (s.byte(e) >= 128 || s.byte(e) == '_' || std.text.is_ascii_alnum(s.byte(e))) && format.chars.blank(s, e) == 0 { e += 1 }
+    e
+}
+
+/// End of the quoted text that starts at `i`, or `i`.
+priv fn quoted(s: str, i: u64, q: u8, mode: u8) -> u64 {
+    let p = i + 1
+    while p < s.len() {
+        let c = s.byte(p)
+        if c == '\\' && (mode == 'b' || mode == 'm') {
+            p += 2
+            continue
+        }
+        p += 1
+        if c == q {
+            if (mode == 'd' || mode == 'm') && format.chars.at(s, p) == q {
+                p += 1
+                continue
+            }
+            return p
+        }
+    }
+    i
+}
+
+/// End of the string or quoted name at `i` with its token kind, or `i`.
+priv fn quote_at(s: str, i: u64, d: Dialect) -> (u64, u8) {
+    let p: u64 = 0
+    while p < d.quotes.len() {
+        let e = format.chars.find(d.quotes, " ", p)
+        let mark = d.quotes[p..e - 1].clone()
+        let mode = d.quotes.byte(e - 1)
+        if format.chars.starts_fold(s, i, mark) {
+            let end = quoted(s, i + mark.len() - 1, mark.byte(mark.len() - 1), std.text.ascii_lower(mode))
+            if end >= i + mark.len() { return (std.num.min(end, s.len()), if mode < 'a' { 'q' } else { 'n' }) }
+        }
+        p = e + 1
+    }
+    let c = s.byte(i)
+    if c == '[' && d.index == 3 {
+        let end = quoted(s, i, ']', 'd')
+        if end > i { return (end, 'q') }
+    }
+    // $tag$ text $tag$
+    if c == '$' && d.index < 2 {
+        let t = i + 1
+        while t < s.len() && (s.byte(t) == '_' || std.text.is_ascii_alnum(s.byte(t))) { t += 1 }
+        if format.chars.at(s, t) == '$' {
+            let end = format.chars.find(s, s[i..t + 1], t + 1)
+            if end < s.len() { return (end + t + 1 - i, 'n') }
+        }
+    }
+    (i, 'n')
+}
+
+priv fn digits(s: str, i: u64, more: str) -> u64 {
+    let e = i
+    while e < s.len() && (std.text.is_ascii_digit(s.byte(e)) || format.chars.has(more, std.text.from_scalar(s.byte(e).to_u32()))) { e += 1 }
+    e
+}
+
+/// End of the number at `i` (it may start with `-`), or `i`.
+priv fn number(s: str, i: u64, d: Dialect) -> u64 {
+    let gap = if d.index < 2 { "_" } else { "" }
+    let p = i
+    if s.byte(p) == '-' { p = format.chars.skip(s, p + 1) } else if format.chars.starts(s, p, "0x") || format.chars.starts(s, p, "0b") {
+        let e = digits(s, p + 2, if s.byte(p + 1) == 'x' { "abcdefABCDEF$gap" } else { gap })
+        if e > p + 2 && word_end(s, e) == e { return e }
+    }
+    let a = digits(s, p, gap)
+    let e = a
+    if format.chars.at(s, a) == '.' { e = digits(s, a + 1, gap) }
+    if a == p && e <= a + 1 { return i }
+    if format.chars.at(s, e) == 'e' || format.chars.at(s, e) == 'E' {
+        let sign = format.chars.at(s, e + 1)
+        let from = if sign == '-' || sign == '+' { e + 2 } else { e + 1 }
+        let x = digits(s, from, gap)
+        if x > from {
+            e = x
+            if format.chars.at(s, e) == '.' && digits(s, e + 1, gap) > e + 1 { e = digits(s, e + 1, gap) }
+        }
+    }
+    if word_end(s, e) == e { e } else { i }
+}
+
+/// End of a dialect's own parameter or variable syntax at `i` with its kind, or `i`.
+priv fn parameter(s: str, i: u64, d: Dialect) -> (u64, u8) {
+    let c = s.byte(i)
+    let next = format.chars.at(s, i + 1)
+    match d.index {
+        0 => {
+            // {name:Type}
+            if c != '{' { return (i, 'P') }
+            let e = i + 1
+            while e < s.len() && s.byte(e) != ':' && s.byte(e) != '\'' { e += 1 }
+            let end = format.chars.find(s, "}", e)
+            if e > i + 1 && format.chars.at(s, e) == ':' && end > e + 1 && end < s.len() { return (end + 1, 'P') }
+        },
+        1 => { if c == '$' { return (if digits(s, i + 1, "") > i + 1 { digits(s, i + 1, "") } else { i }, 'P') } },
+        2 => {
+            if c == '@' {
+                let from = if next == '@' { i + 2 } else { i + 1 }
+                let e = from
+                while e < s.len() && (word_end(s, e) > e && s.byte(e) < 128 || s.byte(e) == '.' || s.byte(e) == '$') { e += 1 }
+                if e > from { return (e, 'q') }
+            }
+        },
+        3 => {
+            if c == '?' { return (digits(s, i + 1, ""), 'P') }
+            if (c == ':' || c == '@' || c == '$') && word_end(s, i + 1) > i + 1 && !std.text.is_ascii_digit(next) {
+                let e = word_end(s, i + 1)
+                while c == '$' && format.chars.starts(s, e, "::") && word_end(s, e + 2) > e + 2 { e = word_end(s, e + 2) }
+                if c == '$' && format.chars.at(s, e) == '(' && format.chars.find(s, ")", e) < s.len() { e = format.chars.find(s, ")", e) + 1 }
+                return (e, 'P')
+            }
+        },
+        5 => { if c == '$' && next == '{' && format.chars.find(s, "}", i) < s.len() { return (format.chars.find(s, "}", i) + 1, 'q') } },
+        _ => {},
+    }
+    if c == '?' && d.question { (i + 1, 'P') } else { (i, 'P') }
+}
+
+/// End of the longest operator of `list` at `i`, or `i`.
+priv fn operator(s: str, i: u64, list: str) -> u64 {
+    let best = i
+    let p: u64 = 0
+    while p < list.len() {
+        let e = format.chars.find(list, " ", p)
+        if i + e - p > best && format.chars.starts(s, i, list[p..e]) { best = i + e - p }
+        p = e + 1
+    }
+    best
+}
+
+/// The comment at `i`: its end and kind, or `i`.
+priv fn comment(s: str, i: u64, d: Dialect) -> (u64, u8) {
+    if format.chars.starts(s, i, "--") || (d.hash && s.byte(i) == '#') {
+        let e = i
+        while e < s.len() && s.byte(e) != '\n' && s.byte(e) != '\r' { e += 1 }
+        return (e, '-')
+    }
+    if !format.chars.starts(s, i, "/*") { return (i, '/') }
+    let end = format.chars.find(s, "*/", i + 2)
+    if end >= s.len() { return (i, '/') }
+    if format.chars.trimmed(s[i + 2..end]) == "sql-formatter-disable" {
+        let on = format.chars.find(s, "sql-formatter-enable", end)
+        return (std.num.min(format.chars.find(s, "*/", on) + 2, s.len()), 'd')
+    }
+    let p = i + 2
+    let depth: u64 = 1
+    while p < s.len() {
+        if format.chars.starts(s, p, "*/") {
+            depth -= 1
+            p += 2
+            if depth == 0 { return (p, '/') }
+        } else if d.index == 1 && format.chars.starts(s, p, "/*") {
+            depth += 1
+            p += 2
+        } else { p += 1 }
+    }
+    (i, '/')
+}
+
+/// The best keyword phrase at `i`: its end and class, or `i`.
+priv fn phrase(s: str, i: u64, first: u64, d: Dialect, words: std.Map<str, u8>) -> (u64, u8) {
+    let end = i
+    let kind: u8 = 'i'
+    let best: u64 = 99
+    let text = format.chars.lower(s[i..first].clone())
+    let e = first
+    for _n in 0..10 {
+        if words.lookup(text) is .Some(k) {
+            if rank(k) <= best && !(d.index == 1 && format.chars.at(s, e) == '$') {
+                best = rank(k)
+                end = e
+                kind = k
+            }
+        }
+        let p = format.chars.skip(s, e)
+        let q = word_end(s, p)
+        if p == e || q == p { break }
+        kit.put(mut text, " ")
+        kit.put(mut text, format.chars.lower(s[p..q].clone()))
+        e = q
+    }
+    (end, kind)
+}
+
+/// ClickHouse has some 1,400 camelCase functions; no table or column list follows such a name
+/// except after these words.
+priv fn camel(s: str, a: u64, b: u64) -> bool {
+    for i in a + 1..b { if std.text.is_ascii_upper(s.byte(i)) && !std.text.is_ascii_upper(s.byte(i - 1)) && s.byte(i - 1) != '_' { return true } }
+    false
+}
+
+/// End and kind of the token at `i`; the end is `i` when nothing matches.
+priv fn token(s: str, i: u64, d: Dialect, words: std.Map<str, u8>) -> (u64, u8) {
+    let c = s.byte(i)
+    let r = comment(s, i, d)
+    if r.0 > i { return r }
+    r = quote_at(s, i, d)
+    if r.0 > i { return r }
+    let n = number(s, i, d)
+    if n > i { return (n, 'n') }
+    let w = word_end(s, i)
+    let digit = std.text.is_ascii_digit(c)
+    if w > i && !digit {
+        r = phrase(s, i, w, d, words)
+        if r.0 > i { return r }
+    }
+    r = parameter(s, i, d)
+    if r.0 > i { return r }
+    if (w > i && (d.digits || !digit)) || (d.index == 2 && c == '$') {
+        let e = i
+        while e < s.len() && (word_end(s, e) > e || (d.dollar && s.byte(e) == '$')) { e = std.num.max(word_end(s, e), e + 1) }
+        return (e, 'i')
+    }
+    if format.chars.has(";,()", std.text.from_scalar(c.to_u32())) || (d.brackets && (c == '[' || c == ']')) || (d.braces && (c == '{' || c == '}')) { return (i + 1, c) }
+    let e = std.num.max(operator(s, i, d.operators), operator(s, i, "<> <= >= != + - / > < ="))
+    if e > i { return (e, 'x') }
+    if c == '*' { (i + 1, 'x') } else if c == '.' { (i + 1, c) } else { (i, c) }
+}
+
+pub fn scan(s: str, d: Dialect) -> Vec<Token> fails { kit.Fail } {
+    let words = words(d.index)
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    loop {
+        let from = i
+        i = format.chars.skip(s, i)
+        if i >= s.len() { break }
+        let (e, k) = token(s, i, d, words)
+        if e == i {
+            let n = i + 1
+            while n < s.len() && !s.is_char_boundary(n) { n += 1 }
+            fail .Msg("Unexpected \"${s[i..n]}\" at ${kit.position(s, i)}. Check the text there, or choose another dialect.")
+        }
+        out.push(Token { k, a: i, b: e, fresh: format.chars.has(s[from..i], "\n") })
+        i = e
+    }
+    out.push(Token { k: '$', a: s.len(), b: s.len() })
+    settle(s, d, mut out)
+    out
+}
+
+/// Fixes kinds that depend on the neighbours.
+priv fn settle(s: str, d: Dialect, mut t: Vec<Token>) {
+    let raw = t.clone()
+    for i in 0..t.len() {
+        let k = t[i].k
+        if !(std.text.is_ascii_alpha(k) && !format.chars.has("nxqdP", std.text.from_scalar(k.to_u32()))) { continue }
+        let n = i + 1
+        while n < t.len() && (t[n].k == '-' || t[n].k == '/') { n += 1 }
+        let next: u8 = if n < t.len() { t[n].k } else { '$' }
+        let p = i
+        while p > 0 && (t[p - 1].k == '-' || t[p - 1].k == '/') { p -= 1 }
+        let prev: u8 = if p > 0 { t[p - 1].k } else { '$' }
+        let near: u8 = if i > 0 { raw[i - 1].k } else { '$' }
+        let is = format.chars.lower(s[t[i].a..t[i].b].clone())
+        if d.index == 0 && k == 's' && (raw[i + 1].k == ',' || near == 'c' || near == 'o' || near == ',') { k = 'f' }
+        if (d.index == 0 || d.index == 2) && is == "set" && raw[i + 1].k == '(' { k = 'f' }
+        if d.index == 2 && is == "values" && i > 0 && s[t[i - 1].a..t[i - 1].b] == "=" { k = 'f' }
+        if d.index == 5 && is == "window" && raw[i + 1].k == '(' { k = 'f' }
+        if d.index == 0 && k == 'i' && next == '(' && near != 'o' && near != 'c' && near != '.' && camel(s, t[i].a, t[i].b) { k = 'f' }
+        if prev == '.' || next == '.' { k = 'i' }
+        if k == 'f' && next != '(' { k = 'i' }
+        if k == 'i' && next == '[' && !format.chars.listed("as by distinct ilike in is like not on return returns rlike using", is) { k = '[' + 128 }
+        t[i].k = k
+    }
+}

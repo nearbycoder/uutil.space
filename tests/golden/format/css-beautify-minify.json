@@ -1,0 +1,23 @@
+{"id":"css-beautify-minify","cases":[
+{"action":0,"values":{},"out":["body {\n  color: #fff;\n  background: #111;\n}\n"]},
+{"action":1,"values":{},"out":["body{color:#fff;background:#111}"]},
+{"action":0,"values":{"in":""},"out":[""]},
+{"action":1,"values":{"in":""},"out":[""]},
+{"action":0,"values":{"in":" \n\t "},"out":[""]},
+{"action":1,"values":{"in":" \r\n "},"out":[""]},
+{"action":0,"values":{"in":"a{"},"error":true},
+{"action":0,"values":{"in":"a{color:red"},"error":true},
+{"action":1,"values":{"in":"a { color : red ; }"},"out":["a{color:red}"]},
+{"action":0,"values":{"in":".a>.b+.c~.d,.e:hover::before{margin:0 AUTO;color:#FFF!important}"},"out":[".a > .b + .c ~ .d,\n.e:hover::before {\n  margin: 0 AUTO;\n  color: #fff !important;\n}\n"]},
+{"action":0,"values":{"in":"/* top */\n@media (min-width:640px) and (max-width:1024px){.a{width:calc(100% - (2*var(--gap)))}}\n\n\n.b{}"},"out":["/* top */\n@media (min-width: 640px) and (max-width: 1024px) {\n  .a {\n    width: calc(100% - (2 * var(--gap)));\n  }\n}\n\n.b {\n}\n"]},
+{"action":1,"values":{"in":"/* top */\n@media (min-width: 640px) { .a > .b { width: 10px; } }\n"},"out":["@media (min-width:640px){.a>.b{width:10px}}"]},
+{"action":1,"values":{"in":"a { width: calc(100% - 2px) ; content: \"a  ;  b\" } /*! keep */"},"out":["a{width:calc(100% - 2px);content:\"a  ;  b\"}/*! keep */"],"was":"a{width:calc(100% - 2px);content:\"a;b\"}","why":"drops // comments safely; keeps /*! */ comments, strings, urls and the spaces that calc() and descendant selectors need"},
+{"action":1,"values":{"in":"a :hover{color:red}"},"out":["a :hover{color:red}"],"was":"a:hover{color:red}","why":"drops // comments safely; keeps /*! */ comments, strings, urls and the spaces that calc() and descendant selectors need"},
+{"action":0,"values":{"in":"a{background:url(data:image/png;base64,iVBORw0KGgo=);--x:{a:b};--y:  1px  }"},"out":["a {\n  background: url(data:image/png;base64,iVBORw0KGgo=);\n  --x: {\n    a: b;\n  };\n  --y: 1px;\n}\n"]},
+{"action":0,"values":{"in":".é::after{content:\"日本 😀 é\"}\r\n.b{c:d}\r\n"},"out":[".é::after {\n  content: \"日本 😀 é\";\n}\n.b {\n  c: d;\n}\n"]},
+{"action":0,"values":{"in":"@import url(\"a.css\");@font-face{font-family:\"A B\";src:url(a.woff2)format(\"woff2\"),url(a.woff)format(\"woff\")}"},"out":["@import url(\"a.css\");\n@font-face {\n  font-family: \"A B\";\n  src:\n    url(a.woff2) format(\"woff2\"),\n    url(a.woff) format(\"woff\");\n}\n"]},
+{"action":0,"values":{"in":".grid{grid-template-areas:\"head head\"\n\"nav main\";transition:opacity .3s ease,transform .3s ease-in-out,background-color .15s linear}"},"out":[".grid {\n  grid-template-areas:\n    \"head head\"\n    \"nav main\";\n  transition:\n    opacity 0.3s ease,\n    transform 0.3s ease-in-out,\n    background-color 0.15s linear;\n}\n"]},
+{"action":0,"values":{"in":"a{margin:-0.50em +.5E3px 1.0px 00.5px;line-height:1.}"},"out":["a {\n  margin: -0.5em +0.5e3px 1px 00.5px;\n  line-height: 1;\n}\n"]},
+{"action":0,"values":{"in":"@supports not (display:grid){a{float:left}}@charset \"utf-8\";"},"out":["@supports not (display: grid) {\n  a {\n    float: left;\n  }\n}\n@charset \"utf-8\";\n"]},
+{"action":0,"values":{"in":"a{color:red;;color:blue}/* end */"},"out":["a {\n  color: red;\n  color: blue;\n} /* end */\n"]}
+]}

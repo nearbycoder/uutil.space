@@ -1,0 +1,209 @@
+/// Selectors and media queries.
+namespace format.style
+
+priv const TIMES: str = "+>~"
+
+/// A comma-separated selector list. `sep` goes between its members.
+pub fn Style.selectors(mut p: Style, a: u64, b: u64, sep: u32) -> u32 {
+    let (from, end) = format.chars.trim(p.s, a, b)
+    let all: Vec<u32> = []
+    let comma = p.d.text(",")
+    let k = from
+    while k <= end && from < end {
+        if !all.is_empty() {
+            all.push(comma)
+            all.push(sep)
+        }
+        let r = p.selector(k, end)
+        all.push(r.1)
+        k = r.0 + 1
+    }
+    let x = p.d.cat(all)
+    p.d.group(x)
+}
+
+/// One selector, up to a comma or `end`.
+priv fn Style.selector(mut p: Style, from: u64, end: u64) -> (u64, u32) {
+    let out: Vec<u32> = []
+    let k = format.chars.skip(p.s, from)
+    let some = false
+    let count: u64 = 0
+    let gap = false
+    let fresh = true
+    while k < end {
+        let c = p.s.byte(k)
+        if c == ',' { break }
+        if format.chars.blank(p.s, k) > 0 {
+            k = format.chars.skip(p.s, k)
+            gap = true
+            continue
+        }
+        let e = k + 1
+        count += 1
+        if has(TIMES, c) && c < 128 {
+            while e < end && p.s.byte(e) == c && c == '>' { e += 1 }
+            if some { out.push(if p.flat { format.doc.SPACE } else { format.doc.LINE }) }
+            let x = p.src(k, e)
+            out.push(x)
+            out.push(format.doc.SPACE)
+            fresh = true
+            gap = false
+            some = true
+            k = format.chars.skip(p.s, e)
+            continue
+        }
+        if gap && !fresh {
+            out.push(if p.flat { format.doc.SPACE } else { format.doc.LINE })
+            count += 1
+        }
+        gap = false
+        fresh = false
+        some = true
+        if c == '[' {
+            let r = p.attribute(k, end)
+            out.push(r.1)
+            k = r.0
+            continue
+        }
+        if c == ':' {
+            let r = p.pseudo(k, end)
+            out.push(r.1)
+            k = r.0
+            continue
+        }
+        e = k
+        while e < end {
+            let x = p.s.byte(e)
+            if e > k && (x == '[' || x == ':' || x == ',' || format.chars.blank(p.s, e) > 0 || (x < 128 && has(TIMES, x))) { break }
+            if e > k && (x == '.' || x == '#') { count += 1 }
+            e = if x == '(' { braces(p.s, e, p.lang, 0) } else { unit(p.s, e, p.lang, 0) }
+        }
+        e = std.num.min(e, end)
+        let word = format.chars.cut(p.s, k, e)
+        let low = format.chars.lower(word)
+        let x = if p.near.ends_with("keyframes") && (low == "from" || low == "to") { p.d.text(low) } else { p.src(k, e) }
+        out.push(x)
+        k = e
+    }
+    let x = p.d.cat(out)
+    let y = if count > 2 { p.d.indent(x) } else { x }
+    (k, p.d.group(y))
+}
+
+/// `[name=value flag]`
+priv fn Style.attribute(mut p: Style, from: u64, end: u64) -> (u64, u32) {
+    let k = from + 1
+    let eq = NONE
+    while k < end && p.s.byte(k) != ']' {
+        if p.s.byte(k) == '=' && eq == NONE { eq = k }
+        k = unit(p.s, k, p.lang, 0)
+    }
+    if k >= end { return (end, p.src(from, end)) }
+    if eq == NONE {
+        let (a, b) = format.chars.trim(p.s, from + 1, k)
+        return (k + 1, p.d.text("[${format.chars.cut(p.s, a, b)}]"))
+    }
+    let op = eq
+    while op > from + 1 && has("~|^$*", p.s.byte(op - 1)) { op -= 1 }
+    let (a, b) = format.chars.trim(p.s, from + 1, op)
+    let (x, y) = format.chars.trim(p.s, eq + 1, k)
+    let flag = ""
+    let v = y
+    if y > x + 2 && std.text.is_ascii_alpha(p.s.byte(y - 1)) && format.chars.blank(p.s, y - 2) == 1 {
+        flag = " ${format.chars.cut(p.s, y - 1, y)}"
+        v = format.chars.trim(p.s, x, y - 1).1
+    }
+    let value = format.chars.cut(p.s, x, v)
+    let bare = !format.chars.has(value, "\"") && !format.chars.has(value, "'")
+    let shown = if bare { "\"$value\"" } else if quoted(p.s, x, p.lang, 0) == v { requote(value) } else { value.clone() }
+    (k + 1, p.d.text("[${format.chars.cut(p.s, a, b)}${format.chars.cut(p.s, op, eq + 1)}$shown$flag]"))
+}
+
+/// `:name` or `:name(...)`
+priv fn Style.pseudo(mut p: Style, from: u64, end: u64) -> (u64, u32) {
+    let k = from
+    while k < end && p.s.byte(k) == ':' { k += 1 }
+    while k < end && (format.chars.word(p.s.byte(k)) || p.s.byte(k) == '-' || p.s.byte(k) == '\\' || format.chars.at(p.s, k + 1) == '{') { k = unit(p.s, k, p.lang, 0) }
+    let name = plain(format.chars.cut(p.s, from, k))
+    let head = p.d.text(name)
+    if k >= end || p.s.byte(k) != '(' { return (k, head) }
+    let e = braces(p.s, k, p.lang, 0)
+    if e > end { return (end, p.src(from, end)) }
+    if name.starts_with(":nth-") {
+        let t = format.chars.trimmed(numbers(format.chars.cut(p.s, k + 1, e - 1)))
+        let out = "("
+        for j in 0..t.len() {
+            let c = t.byte(j)
+            if c == ' ' || c == '\n' || c == '\t' {
+                if !out.ends_with(" ") { out.push(" ") }
+                continue
+            }
+            let mark = c == '+' && j > 0
+            if mark && !out.ends_with(" ") { out.push(" ") }
+            if c < 128 { out.push_byte(c) } else { return (e, p.src(from, e)) }
+            if mark { out.push(" ") }
+        }
+        out.push(")")
+        let x = p.d.text(out)
+        return (e, p.d.cat([head, x]))
+    }
+    p.depth += 1
+    let x = if p.depth > 200 { p.src(k + 1, e - 1) } else { p.selectors(k + 1, e - 1, format.doc.LINE) }
+    p.depth -= 1
+    let open = p.d.text("(")
+    let close = p.d.text(")")
+    let inner = p.d.cat([format.doc.SOFT, x])
+    let deep = p.d.indent(inner)
+    let y = p.d.cat([open, deep, format.doc.SOFT, close])
+    let g = p.d.group(y)
+    (e, p.d.cat([head, g]))
+}
+
+/// Media queries, joined by commas.
+pub fn Style.media(mut p: Style, a: u64, b: u64) -> u32 {
+    let out: Vec<u32> = []
+    let k = a
+    let gap = false
+    let open = p.d.text("(")
+    let mid = p.d.text(": ")
+    let close = p.d.text(")")
+    while k < b {
+        let c = p.s.byte(k)
+        if format.chars.blank(p.s, k) > 0 {
+            k = format.chars.skip(p.s, k)
+            gap = true
+            continue
+        }
+        if c == ',' {
+            let x = p.d.text(",")
+            out.push(x)
+            out.push(format.doc.LINE)
+            k = format.chars.skip(p.s, k + 1)
+            gap = false
+            continue
+        }
+        if gap && !out.is_empty() { out.push(format.doc.SPACE) }
+        gap = false
+        let e = k
+        if c == '(' {
+            e = std.num.min(braces(p.s, k, p.lang, 0), b)
+            let colon = k
+            while colon < e && p.s.byte(colon) != ':' && (colon == k || p.s.byte(colon) != '(') { colon += 1 }
+            if format.chars.at(p.s, colon) == ':' && colon < e {
+                let (x, y) = format.chars.trim(p.s, k + 1, colon)
+                let (v, w) = format.chars.trim(p.s, colon + 1, e - 1)
+                let name = p.d.text(plain(format.chars.cut(p.s, x, y)))
+                let value = p.d.text(numbers(format.chars.cut(p.s, v, w)))
+                for z in [open, name, mid, value, close] { out.push(z) }
+            } else { out.push(p.src(k, e)) }
+        } else {
+            while e < b && p.s.byte(e) != ',' && p.s.byte(e) != '(' && format.chars.blank(p.s, e) == 0 { e = unit(p.s, e, p.lang, 0) }
+            e = std.num.min(e, b)
+            out.push(p.src(k, e))
+        }
+        k = e
+    }
+    let x = p.d.cat(out)
+    let y = p.d.indent(x)
+    p.d.group(y)
+}

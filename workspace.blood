@@ -14,6 +14,7 @@ Workspace {
         "tools/convert",
         "tools/csv",
         "tools/encode",
+        "tools/format",
         "tools/json",
         "tools/math",
         "tools/net",

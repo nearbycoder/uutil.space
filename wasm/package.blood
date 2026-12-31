@@ -10,6 +10,7 @@ Package {
         Dep { name: "convert" },
         Dep { name: "csv" },
         Dep { name: "encode" },
+        Dep { name: "format" },
         Dep { name: "json" },
         Dep { name: "math" },
         Dep { name: "net" },

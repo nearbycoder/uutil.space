@@ -1,0 +1,14 @@
+{"id":"svg-to-css","cases":[
+{"action":0,"values":{},"out":["background-image: url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20120%20120%22%3E%3Ccircle%20cx%3D%2260%22%20cy%3D%2260%22%20r%3D%2250%22%20fill%3D%22%230ea5e9%22%2F%3E%3C%2Fsvg%3E\");"]},
+{"action":0,"values":{"in":""},"out":["background-image: url(\"data:image/svg+xml,\");"]},
+{"action":0,"values":{"in":"  \n "},"out":["background-image: url(\"data:image/svg+xml,\");"]},
+{"action":0,"values":{"in":"<svg>\n  <g>\n    <path d='M0 0h1'/>\n  </g>\n</svg>"},"out":["background-image: url(\"data:image/svg+xml,%3Csvg%3E%3Cg%3E%3Cpath%20d%3D%27M0%200h1%27%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E\");"]},
+{"action":0,"values":{"in":"<svg  a = \"b\"   c='d'>é 日本 😀 é</svg>"},"out":["background-image: url(\"data:image/svg+xml,%3Csvg%20a%20%3D%20%22b%22%20c%3D%27d%27%3E%C3%A9%20%E6%97%A5%E6%9C%AC%20%F0%9F%98%80%20e%CC%81%3C%2Fsvg%3E\");"]},
+{"action":0,"values":{"in":"<svg>\r\n<text>a  b\tc</text>\r\n</svg>"},"out":["background-image: url(\"data:image/svg+xml,%3Csvg%3E%3Ctext%3Ea%20b%09c%3C%2Ftext%3E%3C%2Fsvg%3E\");"]},
+{"action":0,"values":{"in":"!~*()-_.;,/?:@&=+$#[]{}|\\^`%<>\"'"},"out":["background-image: url(\"data:image/svg+xml,!~*()-_.%3B%2C%2F%3F%3A%40%26%3D%2B%24%23%5B%5D%7B%7D%7C%5C%5E%60%25%3C%3E%22%27\");"]},
+{"action":0,"values":{"in":"<a> <b>\t\n<c>  x </c></b> </a>"},"out":["background-image: url(\"data:image/svg+xml,%3Ca%3E%3Cb%3E%3Cc%3E%20x%20%3C%2Fc%3E%3C%2Fb%3E%3C%2Fa%3E\");"]},
+{"action":0,"values":{"in":" <svg/>﻿"},"out":["background-image: url(\"data:image/svg+xml,%3Csvg%2F%3E\");"]},
+{"action":0,"values":{"in":"a\u0000b"},"out":["background-image: url(\"data:image/svg+xml,a%00b%7F\");"]},
+{"action":0,"values":{"in":"> <"},"out":["background-image: url(\"data:image/svg+xml,%3E%3C\");"]},
+{"action":0,"values":{"in":">  x  <"},"out":["background-image: url(\"data:image/svg+xml,%3E%20x%20%3C\");"]}
+]}
