@@ -1,0 +1,8 @@
+/// Shared, dependency-free helpers: the tool model, JavaScript-compatible JSON and numbers, UTF-16, CSV and HTML escaping.
+Package {
+    name: "kit"
+    src: "."
+    caps: []
+    test_caps: []
+    deps: []
+}

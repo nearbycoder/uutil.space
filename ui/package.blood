@@ -1,0 +1,12 @@
+/// The tool page's browser half: decode the submitted form, run the tool, draw its blocks.
+Package {
+    name: "ui"
+    src: "."
+    caps: []
+    test_caps: []
+    deps: [
+        Dep { name: "kit" },
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "6c5bf35a295272aa863b7b6f11ff21ebdbd56eaa", path: "pkg/web" } },
+        Dep { name: "web.slots", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "6c5bf35a295272aa863b7b6f11ff21ebdbd56eaa", path: "pkg/web/slots" } },
+    ]
+}

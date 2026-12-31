@@ -1,0 +1,5 @@
+{"id":"json-format-validate","cases":[
+{"action":0,"values":{},"out":["{\n  \"hello\": \"world\"\n}"]},
+{"action":1,"values":{"in":"[1, 2,\n {\"a\": 1.50}]"},"out":["[1,2,{\"a\":1.5}]"]},
+{"action":0,"values":{"in":"{"},"error":true}
+]}

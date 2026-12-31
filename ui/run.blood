@@ -1,0 +1,87 @@
+/// The island: one submit event in, one patch out. State lives in the form itself.
+///
+/// DOM contract (built by `site`): the island root holds exactly one `<form>` whose children are
+/// `[0]` a hidden element with one text node (effects for the page script), `[1]` the controls,
+/// `[2]` the result region.
+namespace ui
+
+@derive(Copy)
+pub struct Tools {
+    pub spec: fn(str) -> Option<kit.Spec>
+    pub run: fn(kit.Input) -> Result<kit.Out, kit.Fail>
+}
+
+@derive(Copy)
+pub struct State { priv inst: web.slots.Instance }
+
+@derive(Copy, Eq)
+pub enum Msg { Submit }
+
+pub fn init(_props: [u8]) -> State { State { inst: web.slots.Instance.from_raw(0, 0) } }
+
+pub fn mount(mut s: State, mut arena: web.slots.Arena<Msg>) {
+    let paths: Vec<Vec<u32>> = [[0], [0, 0], [2]]
+    let tpl = web.slots.Template.trusted_static(1, "<form><i> </i><div></div><div></div></form>", move paths)
+    let no_ts: [web.slots.TextSlot; 0] = []
+    let no_tv: [str; 0] = []
+    let binds: [web.slots.Binding; 1] = [arena.binding(web.slots.ElementSlot.root(), web.EV_SUBMIT, .Submit)]
+    s.inst = tpl.spawn(web.ROOT_ID, no_ts, no_tv, binds, mut arena)
+}
+
+/// Checks what the form itself cannot promise: size, required fields and closed lists.
+pub fn validate(spec: kit.Spec, input: kit.Input) fails { kit.Fail } {
+    let total: u64 = 0
+    for f in spec.fields {
+        let v = input.get(f.key)
+        total += kit.js_len(v)
+        if !f.optional && v.trim().is_empty() { fail .Msg("${f.label} is required.") }
+        if f.kind is .Select(opts) {
+            let ok = false
+            for o in opts { if o.0 == v { ok = true } }
+            if !ok { fail .Msg("Choose a valid ${std.text.lower(f.label)}.") }
+        }
+    }
+    if total > spec.limit { fail .Msg("Keep combined input below ${kit.grouped(spec.limit)} characters.") }
+}
+
+/// Result markup and the page effects (a JSON array of string arrays) for one run.
+pub fn answer(tools: Tools, input: kit.Input) -> (str, str) {
+    let find = tools.spec
+    let .Some(spec) = find(input.id) else { return (error_state("This tool is not in this bundle."), "[]") }
+    let run = tools.run
+    try { validate(spec, input)? } catch {
+        kit.Fail.Msg(m) => return (error_state(m), "[[\"fail\"]]"),
+        kit.Fail.Need(_) => return ("", "[]"),
+    }
+    let res: Result<kit.Out, kit.Fail> = run(input)
+    match move res {
+        .Err(.Need(what)) => {
+            let fx = "[[\"need\","
+            kit.push_json_str(mut fx, what)
+            kit.put(mut fx, "]]")
+            ("", move fx)
+        },
+        .Err(.Msg(m)) => (error_state(m), "[[\"fail\"]]"),
+        .Ok(out) => {
+            let fx = "[[\"done\"]"
+            for p in out.set {
+                kit.put(mut fx, ",[\"set\",")
+                kit.push_json_str(mut fx, p.0)
+                kit.put(mut fx, ",")
+                kit.push_json_str(mut fx, p.1)
+                kit.put(mut fx, "]")
+            }
+            kit.put(mut fx, "]")
+            (draw(out.blocks, spec.filename), move fx)
+        },
+    }
+}
+
+pub fn on_submit(tools: Tools, s: State, payload: [u8], mut arena: web.slots.Arena<Msg>) {
+    let (html, fx) = answer(tools, to_input(parse_form(payload)))
+    if !html.is_empty() {
+        // `html` is built by `draw`, which escapes all tool text.
+        arena.ops.set_prop_str(s.inst.el(web.slots.ElementSlot.from_offset(3)), "innerHTML", html)
+    }
+    s.inst.set_text(web.slots.TextSlot.from_offset(2), fx, mut arena.ops)
+}

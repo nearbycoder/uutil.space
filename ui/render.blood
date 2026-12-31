@@ -1,0 +1,124 @@
+/// Turns result blocks into markup. Every piece of tool text passes through `kit.esc`.
+namespace ui
+
+priv fn attr(mut h: str, name: str, val: str) {
+    kit.put(mut h, " ")
+    kit.put(mut h, name)
+    kit.put(mut h, "=\"")
+    kit.esc(mut h, val)
+    kit.put(mut h, "\"")
+}
+
+priv fn el(mut h: str, tag: str, text: str) {
+    kit.put(mut h, "<$tag>")
+    kit.esc(mut h, text)
+    kit.put(mut h, "</$tag>")
+}
+
+priv fn bar(mut h: str, label: str, info: str, buttons: str) {
+    kit.put(mut h, "<header>")
+    el(mut h, "h3", label)
+    if !info.is_empty() { el(mut h, "small", info) }
+    kit.put(mut h, buttons)
+    kit.put(mut h, "</header>")
+}
+
+priv const TEXT_BUTTONS: str = "<button type=button data-do=copy>Copy</button><button type=button data-do=save>Download</button><button type=button data-do=send>Send to…</button>"
+
+/// The panel shown before the first run.
+pub fn empty_state() -> str {
+    "<div class=\"block empty\"><p>Your result appears here.</p></div>"
+}
+
+pub fn error_state(msg: str) -> str {
+    let h = "<p class=note data-tone=bad role=alert>"
+    kit.esc(mut h, msg)
+    kit.put(mut h, "</p>")
+    h
+}
+
+pub fn draw(blocks: [kit.Block], filename: str) -> str {
+    let h = ""
+    for i in 0..blocks.len() {
+        match blocks[i] {
+            .Text { text, label, filename: own } => {
+                kit.put(mut h, "<div class=block")
+                attr(mut h, "data-file", if own.is_empty() { filename } else { own })
+                kit.put(mut h, ">")
+                bar(mut h, if label.is_empty() { "Output" } else { label }, kit.stats(text), TEXT_BUTTONS)
+                // The parser drops one newline right after <pre>, so always give it one to drop.
+                kit.put(mut h, "<pre tabindex=0>\n")
+                kit.esc(mut h, text)
+                kit.put(mut h, "</pre></div>")
+            },
+            .Preview { html, label } => {
+                kit.put(mut h, "<div class=block>")
+                bar(mut h, label, "", "")
+                kit.put(mut h, "<iframe sandbox")
+                attr(mut h, "title", label)
+                attr(mut h, "srcdoc", html)
+                kit.put(mut h, "></iframe></div>")
+            },
+            .Image { src, alt, filename: own } => {
+                kit.put(mut h, "<div class=block")
+                attr(mut h, "data-file", if own.is_empty() { filename } else { own })
+                kit.put(mut h, ">")
+                bar(mut h, "Image", "", "<button type=button data-do=save>Download</button>")
+                kit.put(mut h, "<figure><img")
+                attr(mut h, "src", src)
+                attr(mut h, "alt", alt)
+                kit.put(mut h, "></figure></div>")
+            },
+            .Table { head, rows, label } => {
+                kit.put(mut h, "<div class=block>")
+                if !label.is_empty() { bar(mut h, label, "", "") }
+                kit.put(mut h, "<div class=scroll tabindex=0><table>")
+                if !head.is_empty() {
+                    kit.put(mut h, "<tr>")
+                    for c in head { el(mut h, "th", c) }
+                }
+                for row in rows {
+                    kit.put(mut h, "<tr>")
+                    for c in row { el(mut h, "td", c) }
+                }
+                kit.put(mut h, "</table></div></div>")
+            },
+            .Metrics(items) => {
+                kit.put(mut h, "<dl class=metrics>")
+                for m in items {
+                    kit.put(mut h, "<div>")
+                    el(mut h, "dt", m.0)
+                    el(mut h, "dd", m.1)
+                    kit.put(mut h, "</div>")
+                }
+                kit.put(mut h, "</dl>")
+            },
+            .Meter { value, label, tone } => {
+                kit.put(mut h, "<div class=meter")
+                attr(mut h, "data-tone", tone)
+                kit.put(mut h, "><span>")
+                kit.esc(mut h, label)
+                kit.put(mut h, "</span><meter min=0 max=100 value=$value></meter></div>")
+            },
+            .Swatches(items) => {
+                kit.put(mut h, "<ul class=swatches>")
+                for s in items {
+                    kit.put(mut h, "<li><i")
+                    attr(mut h, "style", "background:${s.0}")
+                    kit.put(mut h, "></i>")
+                    el(mut h, "span", s.1)
+                }
+                kit.put(mut h, "</ul>")
+            },
+            .Note { text, tone } => {
+                kit.put(mut h, "<p class=note")
+                attr(mut h, "data-tone", tone)
+                kit.put(mut h, ">")
+                kit.esc(mut h, text)
+                kit.put(mut h, "</p>")
+            },
+            .Markup(m) => kit.put(mut h, m),
+        }
+    }
+    h
+}

@@ -1,0 +1,96 @@
+/// Fixture format, one file per tool in `tests/golden/<package>/<tool-id>.json`:
+/// `{"id": "...", "cases": [{"action": 0, "values": {...}, "env": {...}, "out": ["text", ...]}]}`.
+/// `values` overrides the spec's defaults. `out` lists the text of every `Text` block in order;
+/// `"error": "message"` expects a failure, `"error": true` any failure. `env` takes `now_ms`, `tz`,
+/// `locale`, `seed` (hex) and `have` (an object of answers). `"why"` explains a deliberate change.
+namespace golden
+
+priv fn field(o: kit.Json, key: str) -> Option<kit.Json> {
+    if o is .Obj(m) && m.find(key) is .Some(i) { return .Some(m.items[i].1.clone()) }
+    .None
+}
+
+priv fn string(o: kit.Json, key: str) -> Option<str> {
+    match field(o, key) {
+        .Some(v) => match v { .Str(s) => .Some(s.clone()), _ => .None },
+        .None => .None,
+    }
+}
+
+priv fn number(o: kit.Json, key: str) -> i64 {
+    match field(o, key) {
+        .Some(v) => match v { .Num(n) => n.to_i64(), _ => 0 },
+        .None => 0,
+    }
+}
+
+priv fn input_for(id: str, spec: kit.Spec, c: kit.Json) -> kit.Input {
+    let i = kit.Input { id: id.clone(), action: number(c, "action").to_u64() }
+    for f in spec.fields {
+        let v = f.value.clone()
+        if field(c, "values") is .Some(vals) { v = string(vals, f.key) ?? f.value.clone() }
+        i.values.push((f.key.clone(), move v))
+    }
+    if field(c, "env") is .Some(e) {
+        i.env.now_ms = number(e, "now_ms")
+        i.env.tz = string(e, "tz") ?? "UTC"
+        i.env.locale = string(e, "locale") ?? "en-US"
+        i.env.seed = std.text.from_hex(string(e, "seed") ?? "") ?? []
+        if field(e, "have") is .Some(h) {
+            if h is .Obj(m) {
+                for p in m.items { i.env.have.push((p.0.clone(), (if p.1 is .Str(s) { s.clone() } else { "" }))) }
+            }
+        }
+    }
+    i
+}
+
+priv fn show(out: kit.Out) -> str {
+    let texts: Vec<kit.Json> = []
+    for b in out.blocks { if b is .Text { text, .. } { texts.push(.Str(text.clone())) } }
+    kit.json_text(.Arr(move texts), "")
+}
+
+/// Runs every fixture of a package and returns readable mismatches (empty when all pass).
+pub fn replay(
+    dir: str,
+    spec_of: fn(str) -> Option<kit.Spec>,
+    run: fn(kit.Input) -> Result<kit.Out, kit.Fail>,
+) -> Vec<str> needs { std.sys.Fs } {
+    let bad: Vec<str> = []
+    let files = std.sys.Fs.list(dir) catch { _ => { bad.push("cannot list $dir"); return bad } }
+    let total: u64 = 0
+    for file in files {
+        if !file.name.ends_with(".json") { continue }
+        let text = std.sys.Fs.read_text("$dir/${file.name}") catch { _ => { bad.push("cannot read ${file.name}"); continue } }
+        let doc = kit.parse_json(text) catch { _ => { bad.push("${file.name} is not JSON"); continue } }
+        let id = string(doc, "id") ?? ""
+        let .Some(spec) = spec_of(id) else { bad.push("${file.name}: unknown tool $id"); continue }
+        let .Some(cases) = field(doc, "cases") else { continue }
+        if cases is .Arr(list) {
+            for n in 0..list.len() {
+                total += 1
+                let c = list[n]
+                let want_error = field(c, "error").is_some()
+                let input = input_for(id, spec, c)
+                match run(input) {
+                    .Ok(out) => {
+                        let got = show(out)
+                        let want = if field(c, "out") is .Some(w) { kit.json_text(w, "") } else { "[]" }
+                        if want_error || got != want {
+                            bad.push("$id case $n\n  want ${if want_error { "an error" } else { want }}\n  got  $got")
+                        }
+                    },
+                    .Err(e) => {
+                        let got = match e { .Msg(m) => m.clone(), .Need(m) => "need $m" }
+                        let any = if field(c, "error") is .Some(v) { v is .Bool(_) } else { false }
+                        let want = string(c, "error") ?? ""
+                        if !want_error || (!any && want != got) { bad.push("$id case $n\n  want error $want\n  got error $got") }
+                    },
+                }
+            }
+        }
+    }
+    if total == 0 { bad.push("no cases in $dir") }
+    bad
+}

@@ -1,0 +1,327 @@
+/// Small unsigned big integers (little-endian `u32` limbs) and exact float conversion built on them.
+/// The standard library's float routines are faster, but their tables cost about 23 KB of compressed
+/// WASM per bundle. These are exact, table-free, and take fast paths for everyday numbers.
+namespace kit
+
+priv struct Big { w: Vec<u32> }
+
+priv fn Big.from(n: u64) -> Big {
+    let b = Big { w: [(n % 4294967296).to_u32(), (n >> 32).to_u32()] }
+    b.trim()
+    b
+}
+
+priv fn Big.trim(mut b: Big) {
+    while !b.w.is_empty() && b.w[b.w.len() - 1] == 0 { let _ = b.w.pop() ?? 0 }
+}
+
+/// `b = b * m + add`
+priv fn Big.mul(mut b: Big, m: u32, add: u32) {
+    let carry = add.to_u64()
+    for i in 0..b.w.len() {
+        let t = b.w[i].to_u64() * m.to_u64() + carry
+        b.w[i] = (t % 4294967296).to_u32()
+        carry = t >> 32
+    }
+    if carry > 0 { b.w.push(carry.to_u32()) }
+}
+
+priv fn Big.mul_pow10(mut b: Big, n: u64) {
+    let left = n
+    while left >= 9 { b.mul(1_000_000_000, 0); left -= 9 }
+    while left > 0 { b.mul(10, 0); left -= 1 }
+}
+
+priv fn Big.shl(mut b: Big, n: u64) {
+    if b.w.is_empty() { return }
+    let limbs = n / 32
+    if limbs > 0 {
+        let out = Vec.filled<u32>(limbs, 0)
+        for x in b.w { out.push(x) }
+        b.w = move out
+    }
+    let bits = (n % 32).to_u32()
+    if bits > 0 { b.mul(1u32 << bits, 0) }
+}
+
+priv fn Big.bits(b: Big) -> i64 {
+    if b.w.is_empty() { return 0 }
+    let n = (b.w.len() - 1) * 32
+    let top = b.w[b.w.len() - 1]
+    while top > 0 { n += 1; top = top >> 1 }
+    n.to_i64()
+}
+
+/// -1, 0 or 1.
+priv fn Big.cmp(a: Big, b: Big) -> i32 {
+    if a.w.len() != b.w.len() { return if a.w.len() < b.w.len() { -1 } else { 1 } }
+    let i = a.w.len()
+    while i > 0 {
+        i -= 1
+        if a.w[i] != b.w[i] { return if a.w[i] < b.w[i] { -1 } else { 1 } }
+    }
+    0
+}
+
+priv fn Big.add(mut a: Big, b: Big) {
+    let carry: u64 = 0
+    let i: u64 = 0
+    while i < b.w.len() || carry > 0 {
+        if i == a.w.len() { a.w.push(0) }
+        let t = a.w[i].to_u64() + carry + (if i < b.w.len() { b.w[i].to_u64() } else { 0 })
+        a.w[i] = (t % 4294967296).to_u32()
+        carry = t >> 32
+        i += 1
+    }
+}
+
+/// `a -= b`; the caller keeps `a >= b`.
+priv fn Big.sub(mut a: Big, b: Big) {
+    let borrow: u64 = 0
+    for i in 0..a.w.len() {
+        let take = borrow + (if i < b.w.len() { b.w[i].to_u64() } else { 0 })
+        let have = a.w[i].to_u64()
+        borrow = if have < take { 1 } else { 0 }
+        a.w[i] = (have + borrow * 4294967296 - take).to_u32()
+    }
+    a.trim()
+}
+
+/// Divides by ten to the ninth and returns the remainder.
+priv fn Big.pop9(mut b: Big) -> u32 {
+    let rem: u64 = 0
+    let i = b.w.len()
+    while i > 0 {
+        i -= 1
+        let t = rem * 4294967296 + b.w[i].to_u64()
+        b.w[i] = (t / 1_000_000_000).to_u32()
+        rem = t % 1_000_000_000
+    }
+    b.trim()
+    rem.to_u32()
+}
+
+priv fn Big.text(move b: Big) -> str {
+    let parts: Vec<u32> = []
+    while !b.w.is_empty() { parts.push(b.pop9()) }
+    if parts.is_empty() { return "0" }
+    let out = ""
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        let part = "${parts[i]}"
+        if i + 1 < parts.len() { for _z in part.len()..9 { put(mut out, "0") } }
+        put(mut out, part)
+    }
+    out
+}
+
+/// Splits a positive finite `x` into `m * 2^e`.
+priv fn split(x: f64) -> (u64, i64) {
+    let bits = x.to_bits()
+    let m = bits % 4503599627370496
+    let e = ((bits >> 52) % 2048).to_i64()
+    if e == 0 { (m, -1074) } else { (m + 4503599627370496, e - 1075) }
+}
+
+priv fn pow10(n: u64) -> f64 {
+    let p = 1.0
+    for _i in 0..n { p = p * 10.0 }
+    p
+}
+
+/// Shortest digits that read back as `x` (positive, finite), and the decimal point's position:
+/// the value is `0.DIGITS * 10^point`.
+pub fn shortest(x: f64) -> (str, i64) {
+    // Up to 15 digits every decimal names one double, so the first scale that reads back is shortest.
+    if x < 1e15 && x >= 1e-7 {
+        for k in 0..22 {
+            let scale = pow10(k)
+            let r = (x * scale + 0.5).floor()
+            if r >= 1e15 { break }
+            if r > 0.0 && r / scale == x {
+                let d = "${r.to_u64()}"
+                let point = d.len().to_i64() - k.to_i64()
+                return (drop_zeros(d), point)
+            }
+        }
+    }
+    let (m, e) = split(x)
+    let even = m % 2 == 0
+    // x = r / s; low and high are the distances to the neighbouring doubles' midpoints.
+    let r = Big.from(m)
+    let s = Big.from(2)
+    let low = Big.from(1)
+    let high = Big.from(1)
+    let edge = m == 4503599627370496 && e > -1074
+    r.shl(if edge { 2 } else { 1 })
+    if edge { s.shl(1); high.shl(1) }
+    if e >= 0 {
+        r.shl(e.to_u64()); low.shl(e.to_u64()); high.shl(e.to_u64())
+    } else {
+        s.shl((-e).to_u64())
+    }
+    let k = (((Big.from(m).bits() + e - 1).to_f64()) * 0.30102999566398114 - 1e-10).floor().to_i64() + 1
+    if k >= 0 {
+        s.mul_pow10(k.to_u64())
+    } else {
+        let n = (-k).to_u64()
+        r.mul_pow10(n); low.mul_pow10(n); high.mul_pow10(n)
+    }
+    // The estimate can be one too small.
+    let top = Big { w: r.w.clone() }
+    top.add(high)
+    let c = top.cmp(s)
+    if c > 0 || (c == 0 && even) { k += 1 } else { r.mul(10, 0); low.mul(10, 0); high.mul(10, 0) }
+    let out = ""
+    while true {
+        let d: u8 = 0
+        while r.cmp(s) >= 0 { r.sub(s); d += 1 }
+        let lo = r.cmp(low)
+        let near_low = lo < 0 || (lo == 0 && even)
+        let up = Big { w: r.w.clone() }
+        up.add(high)
+        let hi = up.cmp(s)
+        let near_high = hi > 0 || (hi == 0 && even)
+        if near_low || near_high {
+            let round_up = near_high
+            if near_low && near_high {
+                let twice = Big { w: r.w.clone() }
+                twice.shl(1)
+                round_up = twice.cmp(s) >= 0
+            }
+            if round_up { d += 1 }
+            out.push_byte('0' + d % 10)
+            break
+        }
+        out.push_byte('0' + d % 10)
+        r.mul(10, 0); low.mul(10, 0); high.mul(10, 0)
+    }
+    (drop_zeros(out), k)
+}
+
+priv fn drop_zeros(d: str) -> str {
+    let end = d.len()
+    while end > 1 && d.byte(end - 1) == '0' { end -= 1 }
+    d[0..end].clone()
+}
+
+/// Reads `[-]digits[.digits][e[+-]digits]`, correctly rounded. The caller has checked the shape.
+pub fn read_num(t: str) -> f64 {
+    let neg = false
+    let digits = Big { w: [] }
+    let small: u64 = 0
+    let count: u64 = 0
+    let lost = false
+    let exp: i64 = 0
+    let dot = false
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '-' { neg = true }
+        else if c == '.' { dot = true }
+        else if c == 'e' || c == 'E' {
+            let en = false
+            let v: i64 = 0
+            for j in i + 1..t.len() {
+                let q = t.byte(j)
+                if q == '-' { en = true }
+                else if q >= '0' && q <= '9' && v < 100_000 { v = v * 10 + (q - '0').to_i64() }
+            }
+            exp += if en { -v } else { v }
+            break
+        } else if c >= '0' && c <= '9' {
+            let d = c - '0'
+            if count >= 800 {
+                if d > 0 { lost = true }
+                if !dot { exp += 1 }
+            } else {
+                if count < 18 { small = small * 10 + d.to_u64() }
+                if count == 18 { digits = Big.from(small) }
+                if count >= 18 { digits.mul(10, d.to_u32()) }
+                if count > 0 || d > 0 { count += 1 }
+                if dot { exp -= 1 }
+            }
+        }
+        i += 1
+    }
+    let v = if count == 0 { 0.0 }
+        else if count <= 18 && small < 9007199254740992 && exp >= -22 && exp <= 22 {
+            if exp < 0 { small.to_f64() / pow10((-exp).to_u64()) } else { small.to_f64() * pow10(exp.to_u64()) }
+        } else {
+            if count <= 18 { digits = Big.from(small) }
+            if lost { digits.mul(10, 1); exp -= 1 }
+            nearest(move digits, exp, count.to_i64())
+        }
+    if neg { -v } else { v }
+}
+
+/// The double nearest to `n * 10^exp`, ties to even.
+priv fn nearest(move n: Big, exp: i64, count: i64) -> f64 {
+    if exp + count > 310 { return 1.0 / 0.0 }
+    if exp + count < -326 { return 0.0 }
+    let den = Big.from(1)
+    if exp >= 0 { n.mul_pow10(exp.to_u64()) } else { den.mul_pow10((-exp).to_u64()) }
+    // Scale so the quotient has 55 or 56 bits, or fewer once the result is subnormal.
+    let shift = 55 - (n.bits() - den.bits())
+    if shift > 1076 { shift = 1076 }
+    if shift >= 0 { n.shl(shift.to_u64()) } else { den.shl((-shift).to_u64()) }
+    den.shl(56)
+    let q: u64 = 0
+    for _b in 0..57 {
+        q = q << 1
+        if n.cmp(den) >= 0 { n.sub(den); q += 1 }
+        n.shl(1)
+    }
+    let sticky = !n.w.is_empty()
+    let e = -shift
+    while q >= 9007199254740992 || e < -1074 {
+        let low = q % 2 == 1
+        let last = q < 18014398509481984 && e >= -1075
+        q = q >> 1
+        e += 1
+        if last {
+            if low && (sticky || q % 2 == 1) { q += 1 }
+        } else if low {
+            sticky = true
+        }
+    }
+    if q < 4503599627370496 { return f64.from_bits(q) }
+    if q == 9007199254740992 { q = q / 2; e += 1 }
+    if e + 1075 >= 2047 { return 1.0 / 0.0 }
+    f64.from_bits(((e + 1075).to_u64() << 52) + (q - 4503599627370496))
+}
+
+/// `x.toFixed(places)` for finite `x`: exact, halves away from zero.
+pub fn fixed(x: f64, places: u64) -> str {
+    let neg = x < 0.0
+    let (m, e) = split(if neg { -x } else { x })
+    let n = Big.from(m)
+    n.mul_pow10(places)
+    if e >= 0 {
+        n.shl(e.to_u64())
+    } else {
+        // Add one half, then drop the fraction bits.
+        let half = Big.from(1)
+        half.shl((-e - 1).to_u64())
+        n.add(half)
+        let drop = (-e).to_u64()
+        let kept: Vec<u32> = []
+        for i in drop / 32..n.w.len() {
+            let hi: u64 = if i + 1 < n.w.len() { n.w[i + 1].to_u64() } else { 0 }
+            let both = hi * 4294967296 + n.w[i].to_u64()
+            kept.push(((both >> (drop % 32)) % 4294967296).to_u32())
+        }
+        n.w = move kept
+        n.trim()
+    }
+    let d = Big.text(move n)
+    let out = if neg { "-" } else { "" }
+    if d.len() <= places { d = "${std.text.repeat("0", places + 1 - d.len())}$d" }
+    put(mut out, d[0..d.len() - places])
+    if places > 0 {
+        put(mut out, ".")
+        put(mut out, d[d.len() - places..d.len()])
+    }
+    out
+}

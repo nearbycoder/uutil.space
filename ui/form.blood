@@ -1,0 +1,66 @@
+/// Decodes the `application/x-www-form-urlencoded` body that a submit event carries.
+/// Names starting with `_` are the page's own: tool id, action, clock, zone, locale, randomness.
+namespace ui
+
+priv fn hex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+    else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+    else { 0 }
+}
+
+/// Undoes percent and plus encoding, and the CRLF that form encoding may add to line breaks.
+priv fn decode(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw[i]
+        if c == '%' && i + 2 < raw.len() {
+            c = hex(raw[i + 1]) * 16 + hex(raw[i + 2])
+            i += 2
+        } else if c == '+' {
+            c = ' '
+        }
+        i += 1
+        if c == '\n' && !out.is_empty() && out.view_of()[out.len() - 1] == '\r' {
+            out.truncate(out.len() - 1)
+        }
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn parse_form(body: [u8]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let from: u64 = 0
+    while from < body.len() {
+        let end = from
+        let eq = body.len()
+        while end < body.len() && body[end] != '&' {
+            if eq == body.len() && body[end] == '=' { eq = end }
+            end += 1
+        }
+        if eq < end { out.push((decode(body[from..eq]), decode(body[eq + 1..end]))) }
+        from = end + 1
+    }
+    out
+}
+
+priv fn whole(s: str) -> i64 { std.num.parse_i64(s) ?? 0 }
+
+/// Sorts decoded pairs into the tool's fields and the page's facts.
+pub fn to_input(move pairs: Vec<(str, str)>) -> kit.Input {
+    let input = kit.Input { id: "" }
+    for pair in move pairs {
+        let (k, v) = move pair
+        if k == "_t" { input.id = move v }
+        else if k == "_a" { input.action = std.num.parse_u64(v) ?? 0 }
+        else if k == "_now" { input.env.now_ms = whole(v) }
+        else if k == "_tz" { input.env.tz = move v }
+        else if k == "_loc" { input.env.locale = move v }
+        else if k == "_seed" { input.env.seed = std.text.from_hex(v) ?? [] }
+        else if k.starts_with("_?") { input.env.have.push((k[2..k.len()].clone(), move v)) }
+        else { input.values.push((move k, move v)) }
+    }
+    input
+}

@@ -1,0 +1,147 @@
+namespace kit
+
+priv fn round(src: str) -> str fails { Fail } { json_text(parse_json(src)?, "") }
+
+test "numbers print like JavaScript" {
+    let cases: [(f64, str); 14] = [
+        (0.0, "0"), (-0.0, "0"), (1.0, "1"), (-1.5, "-1.5"), (0.1, "0.1"), (100.0, "100"),
+        (1e21, "1e+21"), (123456789012345680000.0, "123456789012345680000"), (1e-6, "0.000001"),
+        (1e-7, "1e-7"), (1.5e-10, "1.5e-10"), (0.30000000000000004, "0.30000000000000004"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"), (5e-324, "5e-324"),
+    ]
+    for i in 0..cases.len() { assert num(cases[i].0) == cases[i].1 }
+}
+
+test "text to number" {
+    assert to_num(" 12.50 ") == .Some(12.5)
+    assert to_num(".5") == .Some(0.5)
+    assert to_num("-.5") == .Some(-0.5)
+    assert to_num("5.") == .Some(5.0)
+    assert to_num("+3e2") == .Some(300.0)
+    assert to_num("") == .None
+    assert to_num("1e") == .None
+    assert to_num("0x10") == .None
+    assert to_num("1 2") == .None
+}
+
+test "JSON keeps JavaScript semantics" {
+    assert round("{\"b\":1,\"2\":2,\"a\":3,\"1\":4,\"b\":5}")? == "{\"1\":4,\"2\":2,\"b\":5,\"a\":3}"
+    assert round(" [1.0, 1e3, -0, \"\\u00e9\\ud83d\\ude00\\n\", true, null, {}, []] ")? == "[1,1000,0,\"é😀\\n\",true,null,{},[]]"
+    assert print(parse_json("{\"a\":[1,{\"b\":2}],\"c\":{}}")?) == "{\n  \"a\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ],\n  \"c\": {}\n}"
+}
+
+test "JSON errors name the place" {
+    let bad_docs: [(str, str); 7] = [
+        ("{\"a\":1,}", "Trailing comma at line 1, column 8."),
+        ("[1,\n 2,,]", "Unexpected , at line 2, column 4."),
+        ("", "Unexpected end of JSON at line 1, column 1."),
+        ("01", "Unexpected 1 at line 1, column 2."),
+        ("\"a", "Unterminated string at line 1, column 3."),
+        ("tru", "Unexpected t at line 1, column 1."),
+        ("[1] é", "Unexpected é at line 1, column 5."),
+    ]
+    for i in 0..bad_docs.len() {
+        let r = try { parse_json(bad_docs[i].0)? }
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => assert e == Fail.Msg(bad_docs[i].1.clone()),
+        }
+    }
+}
+
+test "deep JSON fails instead of overflowing the stack" {
+    let deep = std.text.repeat("[", 5000)
+    let r = try { parse_json(deep)? }
+    assert r.is_err()
+}
+
+test "large objects stay consistent through the index" {
+    let o = JsonObj.new()
+    for i in 0..100 { o.set("k$i", .Num(i.to_f64())) }
+    o.set("7", .Null)
+    o.set("k50", .Bool(true))
+    assert o.len() == 101
+    assert o.items[0].0 == "7"
+    assert o.find("k50") == .Some(51)
+    let _ = o.remove("k0")
+    assert o.find("k50") == .Some(50)
+    assert !o.has("k0")
+}
+
+test "UTF-16 lengths and offsets" {
+    assert js_len("a😀é") == 4
+    assert js_offset("a😀é", 3) == 5
+    assert js_offset("a😀é", 2) == 1
+    assert stats("a\nb") == "3 characters · 2 lines"
+    assert grouped(1234567) == "1,234,567"
+}
+
+test "escaping" {
+    let s = ""
+    esc(mut s, "<a href=\"x\">&'é</a>")
+    assert s == "&lt;a href=&quot;x&quot;&gt;&amp;'é&lt;/a&gt;"
+}
+
+test "toFixed" {
+    let cases: [(f64, u64, str); 9] = [
+        (1.005, 2, "1.00"), (2.5, 0, "3"), (-2.5, 0, "-3"), (0.000001, 7, "0.0000010"), (1e21, 2, "1000000000000000000000.00"),
+        (123.456, 2, "123.46"), (0.0, 2, "0.00"), (-0.0001, 2, "-0.00"), (1.45, 1, "1.4"),
+    ]
+    for i in 0..cases.len() { assert fixed(cases[i].0, cases[i].1) == cases[i].2 }
+}
+
+test "float text agrees with the standard library" (seed: u64) {
+    let state = seed * 7919 + 1
+    for _i in 0..400 {
+        state = state ^ (state << 13)
+        state = state ^ (state >> 7)
+        state = state ^ (state << 17)
+        let bits = state % 9218868437227405312
+        let x = f64.from_bits(bits)
+        let text = num(x)
+        let want = ""
+        std.text.push_f64_shortest(mut want, x)
+        assert std.num.parse_f64(text)? == x
+        assert read_num(want) == x
+        let sci = ""
+        std.text.push_f64_sci(mut sci, x, 16)
+        assert read_num(sci) == std.num.parse_f64(sci)?
+        assert shortest(x).0.len() <= 17
+    }
+}
+
+test "float reading edges" {
+    let cases: [str; 12] = [
+        "2.2250738585072011e-308", "2.2250738585072014e-308", "4.9e-324", "2.4e-324", "2.5e-324",
+        "1.7976931348623157e308", "1.7976931348623159e308", "9007199254740993", "9007199254740992.99999999999999999999",
+        "0.000000000000000000000000000000000000001", "179769313486231580793728971405301e276", "123456789012345678901234567890",
+    ]
+    for i in 0..cases.len() { assert read_num(cases[i]) == std.num.parse_f64(cases[i])? }
+}
+
+test "dates" {
+    assert iso(0) == "1970-01-01T00:00:00.000Z"
+    assert iso(951782399999) == "2000-02-28T23:59:59.999Z"
+    assert iso(-1) == "1969-12-31T23:59:59.999Z"
+    assert iso(-62198755200000) == "-000001-01-01T00:00:00.000Z"
+    assert clock(0).weekday == 4
+    for d in 0..4000 {
+        let day = d.to_i64() * 97 - 200000
+        let (y, m, dd) = date_of(day)
+        assert days_from(y, m, dd) == day
+    }
+}
+
+test "zones answer from the page and handle clock changes" {
+    let env = Env {}
+    let asked = try { env.zone("America/New_York", 2026, 2026)? }
+    assert asked.is_err()
+    env.have.push(("zone:America/New_York:2026:2026", "-9000000000000000 -18000 EST;1772953200000 -14400 EDT;1793512800000 -18000 EST"))
+    let z = env.zone("America/New_York", 2026, 2026)?
+    assert z.at(1772953199999).0 == -18000
+    assert z.at(1772953200000).1 == "EDT"
+    // 2026-03-08 02:30 does not exist and moves to 03:30 EDT.
+    assert iso(z.to_utc(1772937000000)) == "2026-03-08T07:30:00.000Z"
+    // 2026-11-01 01:30 happens twice; the first is EDT.
+    assert iso(z.to_utc(1793496600000)) == "2026-11-01T05:30:00.000Z"
+}

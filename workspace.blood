@@ -1,0 +1,11 @@
+Workspace {
+    toolchain: "0.0.28"
+    members: [
+        "kit",
+        "ui",
+        "gen",
+        "golden",
+        "tools/core",
+        "wasm/core",
+    ]
+}

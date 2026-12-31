@@ -1,0 +1,9 @@
+/// Writes the dispatch tables and WASM entries from each package's `tools.txt`.
+Package {
+    name: "gen"
+    src: "."
+    entry: "gen.main"
+    caps: [.Fs, .Stdio]
+    test_caps: []
+    deps: []
+}

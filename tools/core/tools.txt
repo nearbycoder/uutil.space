@@ -1,0 +1,2 @@
+# tool-id  namespace  bundle
+json-format-validate  json_format  core

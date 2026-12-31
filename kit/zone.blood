@@ -1,0 +1,100 @@
+/// Time zones without shipping a zone database: the page looks offsets up once and hands them over.
+namespace kit
+
+pub struct Zone {
+    pub name: str
+    /// `(first utc millisecond, seconds east of UTC, short name)`, oldest first.
+    pub spans: Vec<(i64, i64, str)>
+}
+
+/// The zone's offsets for the given years (inclusive). `name` may be `"local"`.
+/// Fails with `Need("zone:NAME:FROM:TO")` until the page answers with
+/// `start seconds short;start seconds short;…`, or `!` for an unknown zone.
+pub fn Env.zone(e: Env, name: str, from_year: i64, to_year: i64) -> Zone fails { Fail } {
+    let id = if name == "local" { e.tz.clone() } else { name.clone() }
+    let utc = id == "UTC" || id == "Etc/UTC" || id == "GMT"
+    if utc { return Zone { name: move id, spans: [(-9_000_000_000_000_000, 0, "UTC")] } }
+    let answer = e.ask("zone:$id:$from_year:$to_year")?
+    let spans: Vec<(i64, i64, str)> = []
+    for part in answer.split(";") {
+        let cells = part.split(" ")
+        if cells.len() < 3 { continue }
+        spans.push((std.num.parse_i64(cells[0]) ?? 0, std.num.parse_i64(cells[1]) ?? 0, cells[2].clone()))
+    }
+    if spans.is_empty() { fail .Msg("Unknown time zone: $id") }
+    Zone { name: move id, spans: move spans }
+}
+
+/// Seconds east of UTC, and the short name, at a UTC instant.
+pub fn Zone.at(z: Zone, ms: i64) -> (i64, str) {
+    let i = z.spans.len()
+    while i > 1 {
+        i -= 1
+        if z.spans[i].0 <= ms { return (z.spans[i].1, z.spans[i].2.clone()) }
+    }
+    (z.spans[0].1, z.spans[0].2.clone())
+}
+
+/// UTC instant of a wall-clock time given as if it were UTC. Skipped times move forward and
+/// repeated times take the first, like JavaScript's `Date` constructor.
+pub fn Zone.to_utc(z: Zone, wall_ms: i64) -> i64 {
+    let early = wall_ms - z.at(wall_ms - 86_400_000).0 * 1000
+    if z.at(early).0 * 1000 == wall_ms - early { return early }
+    let late = wall_ms - z.at(wall_ms + 86_400_000).0 * 1000
+    if z.at(late).0 * 1000 == wall_ms - late { return late }
+    early
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+pub fn days_from(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let mp = (month + 9) % 12
+    let doy = (153 * mp + 2) / 5 + day - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// `(year, month, day)` for days since 1970-01-01.
+pub fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// Broken-down UTC time.
+@derive(Copy, Eq, Show)
+pub struct Clock { pub year: i64, pub month: i64, pub day: i64, pub hour: i64, pub minute: i64, pub second: i64, pub ms: i64, pub weekday: i64 }
+
+/// Splits UTC milliseconds; `weekday` is 0 for Sunday.
+pub fn clock(ms: i64) -> Clock {
+    let day_ms: i64 = 86_400_000
+    let days = ms / day_ms
+    let rest = ms % day_ms
+    if rest < 0 { rest += day_ms; days -= 1 }
+    let (year, month, day) = date_of(days)
+    let wd = (days + 4) % 7
+    if wd < 0 { wd += 7 }
+    Clock { year, month, day, hour: rest / 3_600_000, minute: rest / 60_000 % 60, second: rest / 1000 % 60, ms: rest % 1000, weekday: wd }
+}
+
+/// Zero-padded decimal.
+pub fn pad(n: i64, width: u64) -> str {
+    let raw = "${if n < 0 { -n } else { n }}"
+    let out = if n < 0 { "-" } else { "" }
+    for _i in raw.len()..width { put(mut out, "0") }
+    put(mut out, raw)
+    out
+}
+
+/// `new Date(ms).toISOString()`.
+pub fn iso(ms: i64) -> str {
+    let c = clock(ms)
+    let year = if c.year >= 0 && c.year <= 9999 { pad(c.year, 4) } else if c.year < 0 { pad(c.year, 6) } else { "+${pad(c.year, 6)}" }
+    "$year-${pad(c.month, 2)}-${pad(c.day, 2)}T${pad(c.hour, 2)}:${pad(c.minute, 2)}:${pad(c.second, 2)}.${pad(c.ms, 3)}Z"
+}

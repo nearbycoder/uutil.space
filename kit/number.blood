@@ -1,0 +1,88 @@
+/// JavaScript number text: `String(x)`, `Number(text)` and whole-number checks.
+namespace kit
+
+pub const MAX_SAFE: f64 = 9007199254740991.0
+
+/// Writes `x` exactly as `String(x)` does.
+pub fn push_num(mut out: str, x: f64) {
+    if x != x { put(mut out, "NaN"); return }
+    if x == 0.0 { put(mut out, "0"); return }
+    let v = x
+    if v < 0.0 { put(mut out, "-"); v = -v }
+    if v > 1.7976931348623157e308 { put(mut out, "Infinity"); return }
+    let (d, point) = shortest(v)
+    let k = d.len().to_i64()
+    if k <= point && point <= 21 {
+        put(mut out, d)
+        for _z in 0..(point - k).to_u64() { put(mut out, "0") }
+    } else if 0 < point && point <= 21 {
+        put(mut out, d[0..point.to_u64()])
+        put(mut out, ".")
+        put(mut out, d[point.to_u64()..d.len()])
+    } else if -6 < point && point <= 0 {
+        put(mut out, "0.")
+        for _z in 0..(-point).to_u64() { put(mut out, "0") }
+        put(mut out, d)
+    } else {
+        let e = point - 1
+        put(mut out, d[0..1])
+        if d.len() > 1 {
+            put(mut out, ".")
+            put(mut out, d[1..d.len()])
+        }
+        put(mut out, if e < 0 { "e-" } else { "e+" })
+        std.text.push_i64(mut out, if e < 0 { -e } else { e })
+    }
+}
+
+pub fn num(x: f64) -> str {
+    let s = ""
+    push_num(mut s, x)
+    s
+}
+
+pub fn is_whole(x: f64) -> bool { x == x && x.abs() <= 1.7976931348623157e308 && x.floor() == x }
+
+/// `Number(text)` for decimal text: trims, and answers `.None` where JavaScript gives `NaN`.
+/// Empty text is `.None` too, because every caller treats it as missing.
+pub fn to_num(text: str) -> Option<f64> {
+    let t = text.trim()
+    if t.is_empty() { return .None }
+    let i: u64 = 0
+    if t.byte(0) == '-' || t.byte(0) == '+' { i = 1 }
+    let digits: u64 = 0
+    let j = i
+    while j < t.len() && std.text.is_ascii_digit(t.byte(j)) { j += 1; digits += 1 }
+    if j < t.len() && t.byte(j) == '.' {
+        j += 1
+        while j < t.len() && std.text.is_ascii_digit(t.byte(j)) { j += 1; digits += 1 }
+    }
+    if digits == 0 { return .None }
+    if j < t.len() && (t.byte(j) == 'e' || t.byte(j) == 'E') {
+        j += 1
+        if j < t.len() && (t.byte(j) == '-' || t.byte(j) == '+') { j += 1 }
+        let from = j
+        while j < t.len() && std.text.is_ascii_digit(t.byte(j)) { j += 1 }
+        if from == j { return .None }
+    }
+    if j != t.len() { return .None }
+    .Some(read_num(t))
+}
+
+/// The original tools' whole-number field check.
+pub fn integer(value: str, min: i64, max: i64) -> i64 fails { Fail } {
+    let n = to_num(value) ?? 0.5
+    if !is_whole(n) || n < min.to_f64() || n > max.to_f64() {
+        fail .Msg("Enter a whole number between $min and $max.")
+    }
+    n.to_i64()
+}
+
+/// The original tools' finite decimal check.
+pub fn finite(value: str, min: f64, max: f64) -> f64 fails { Fail } {
+    let .Some(n) = to_num(value) else { fail .Msg("Enter a finite decimal number.") }
+    if n < min || n > max || n.abs() > 1.7976931348623157e308 {
+        fail .Msg("Use a number between ${num(min)} and ${num(max)}.")
+    }
+    n
+}

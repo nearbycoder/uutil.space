@@ -1,0 +1,8 @@
+/// Replays recorded results of the original TypeScript tools against the Blood ports.
+Package {
+    name: "golden"
+    src: "."
+    caps: [.Fs]
+    test_caps: []
+    deps: [Dep { name: "kit" }]
+}

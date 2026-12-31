@@ -1,0 +1,49 @@
+/// JavaScript strings count UTF-16 units; Blood strings are UTF-8. These helpers bridge the two.
+namespace kit
+
+/// `text.length` as JavaScript counts it.
+pub fn js_len(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 128 || b >= 192 { n += 1 }
+        if b >= 240 { n += 1 }
+    }
+    n
+}
+
+/// Byte offset of UTF-16 position `at`, rounded down to a character boundary.
+pub fn js_offset(s: str, at: u64) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        let w: u64 = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+        let u: u64 = if w == 4 { 2 } else { 1 }
+        if n + u > at { return i }
+        n += u
+        i += w
+    }
+    s.len()
+}
+
+/// Groups digits like `toLocaleString("en-US")` does for whole numbers.
+pub fn grouped(n: u64) -> str {
+    let raw = "$n"
+    let out = ""
+    for i in 0..raw.len() {
+        if i > 0 && (raw.len() - i) % 3 == 0 { put(mut out, ",") }
+        out.push_byte(raw.byte(i) & 127)
+    }
+    out
+}
+
+/// "1,204 characters · 31 lines", or `""` for empty text.
+pub fn stats(s: str) -> str {
+    if s.is_empty() { return "" }
+    let chars = js_len(s)
+    let lines: u64 = 1
+    for i in 0..s.len() { if s.byte(i) == '\n' { lines += 1 } }
+    let unit = if chars == 1 { "character" } else { "characters" }
+    if lines > 1 { "${grouped(chars)} $unit · ${grouped(lines)} lines" } else { "${grouped(chars)} $unit" }
+}
