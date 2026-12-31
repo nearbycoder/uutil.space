@@ -37,10 +37,11 @@ priv fn field(o: kit.JsonObj, key: str) -> str {
     match o.get(key) { .Some(.Str(s)) => s.clone(), _ => "" }
 }
 
-priv fn catalogue() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn catalogue() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let table = ""
     let more = ""
-    let json = kit.parse_json(std.sys.Fs.read_text("catalog/tools.json")?) catch { kit.Fail.Msg(m) => { std.sys.Stdio.eprintln("catalog/tools.json: $m"); return }, kit.Fail.Need(_) => return }
+    let raw = std.sys.Fs.read_text("catalog/tools.json")?
+    let json = kit.parse_json(raw) catch { kit.Fail.Msg(m) => { std.sys.Stdio.eprintln("catalog/tools.json: $m"); return }, kit.Fail.Need(_) => return }
     let .Arr(items) = json else { std.sys.Stdio.eprintln("catalog/tools.json is not a list"); return }
     for t in items {
         let .Obj(o) = t else { continue }
