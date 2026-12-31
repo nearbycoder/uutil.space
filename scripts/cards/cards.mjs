@@ -1,7 +1,7 @@
 // Draws the icon files and one social card for the site and for every tool.
 // Needs Chrome (or CHROME=path) and ImageMagick. Usage: node scripts/cards/cards.mjs [tool-id ...]
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -48,8 +48,11 @@ async function icons() {
 	const svg = readFileSync(`${out}/icon.svg`, "utf8");
 	const at = (size, pad, back) => `<!doctype html><style>body{margin:0;background:${back};width:${size}px;height:${size}px;display:grid;place-items:center}svg{width:${size - pad * 2}px;display:block}</style>${svg}`;
 	await Promise.all([[192, 26], [512, 70]].map(async ([s, pad]) => run("magick", [await shoot(`app${s}`, at(s, pad, "#0a0a0a"), s, s), ...small(16), `PNG8:${out}/app-icon-${s}.png`])));
+	await run("magick", [await shoot("apple", at(180, 24, "#0a0a0a"), 512, 512), "-crop", "180x180+0+0", "+repage", ...small(16), `PNG8:${out}/apple-touch-icon.png`]);
 	const big = await shoot("ico", at(768, 0, "transparent"), 768, 768);
 	await run("magick", [big, "(", "-clone", "0", "-resize", "16x16", ")", "(", "-clone", "0", "-resize", "32x32", ")", "-delete", "0", "-strip", `${out}/favicon.ico`]);
+	await run("magick", [big, "-resize", "32x32", "-strip", `${out}/favicon-32x32.png`]);
+	copyFileSync(`${out}/manifest.json`, `${out}/site.webmanifest`);
 }
 const batch = { id: "batch", name: "Batch files", category: "ten at once", summary: "Convert JSON, YAML, CSV, Base64 and URL encoding for up to ten files. They never leave your browser." };
 const jobs = tools.map((t) => [`cards/${t.id}.png`, card(t)]);

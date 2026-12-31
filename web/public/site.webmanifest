@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "short_name": "uutil",
+  "name": "uutil.space — Everyday & Developer Tools",
+  "description": "172 fast tools for text, data and numbers. Everything runs on your device.",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/app-icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "purpose": "any maskable",
+      "src": "/app-icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#0a0a0a",
+  "background_color": "#0a0a0a"
+}

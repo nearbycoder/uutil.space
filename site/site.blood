@@ -125,10 +125,10 @@ priv fn related(all: [Tool], at: u64) -> str {
 priv fn tool_main(all: [Tool], at: u64, spec: kit.Spec, src: str) -> str {
     let t = all[at]
     let more = catalog.more(t.id)
-    let h = "<div class=\"band tool\"><div class=rail><h1>${e(t.name)}</h1><p>${e(t.summary)}</p><p><a class=stamp href=\"/#${std.text.lower(t.category)}\">${t.category}</a></p><div class=do><button type=button data-do=star aria-pressed=false>favorite</button><button type=button data-do=open data-view=presets>presets</button><button type=button data-do=open data-view=share>share</button><button type=button data-do=open data-view=history>history</button></div><nav class=related aria-label=\"Related tools\"><h2>More ${t.category}</h2>${related(all, at)}</nav></div><div><div${if more.wide { " class=nowrap" } else { "" }} data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"${t.id}\""
+    let h = "<div class=\"band tool\"><div class=rail><h1>${e(t.name)}</h1><p>${e(t.summary)}</p><p><a class=stamp href=\"/#${std.text.lower(t.category)}\">${t.category}</a></p><div class=do><button type=button data-do=star aria-pressed=false>favorite</button><button type=button data-do=open data-view=presets>presets</button><button type=button data-do=open data-view=share>share</button><button type=button data-do=open data-view=history>history</button></div><nav class=related aria-label=\"Related tools\"><h2>More ${t.category}</h2>${related(all, at)}</nav></div><div><div${if more.wide { " class=nowrap" } else { "" }} data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form method=dialog data-tool=\"${t.id}\""
     if spec.live { h.push(" data-live=1") }
     if !more.example.is_empty() { attr(mut h, "data-example", more.example) }
-    h.push("><i hidden> <input type=hidden name=_t value=\"${t.id}\"></i><div class=controls>${controls(spec)}</div><div class=result aria-live=polite>${ui.empty_state()}</div></form></div>")
+    h.push("><i hidden> <input type=hidden name=_t value=\"${t.id}\"></i><div class=controls>${controls(spec)}</div><div class=result>${ui.empty_state()}</div></form></div><p class=said role=status></p>")
     if !more.help.is_empty() { h.push("<div class=help><h2>Notes</h2><p>${e(more.help)}</p></div>") }
     h.push("</div></div>")
     h
@@ -136,8 +136,11 @@ priv fn tool_main(all: [Tool], at: u64, spec: kit.Spec, src: str) -> str {
 
 /// The batch page. It has no tool id, so nothing on it is saved as a preset or listed as recent.
 priv fn batch_main(src: str) -> str {
-    "<div class=\"band tool\"><div class=rail><h1>Batch files</h1><p>one conversion for up to ten text files. each file gets its own result, or its own error.</p><p><a class=stamp href=\"/\">all tools</a></p></div><div><div data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"\" data-live=1><i hidden> </i><div class=controls>${controls(batch.spec())}</div><div class=result aria-live=polite>${ui.empty_state()}</div></form></div></div></div>"
+    "<div class=\"band tool\"><div class=rail><h1>Batch files</h1><p>one conversion for up to ten text files. each file gets its own result, or its own error.</p><p><a class=stamp href=\"/\">all tools</a></p></div><div><div data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form method=dialog data-tool=\"\" data-live=1><i hidden> </i><div class=controls>${controls(batch.spec())}</div><div class=result>${ui.empty_state()}</div></form></div><p class=said role=status></p></div></div>"
 }
+
+/// Pages without a tool load the WASM runtime only when the search dialog opens.
+priv fn starts_idle(route: str) -> bool { route == "/" || route == "/404.html" }
 
 /// The picture a shared link shows (scripts/cards/cards.mjs draws them).
 priv fn card(route: str) -> str {
@@ -148,6 +151,7 @@ priv fn page(base: str, route: str, title: str, about: str, class: str, hero: st
     fill(base, [
         ("title", e(title)), ("description", e(about)), ("route", route.clone()), ("class", class.clone()),
         ("hero", hero.clone()), ("main", main.clone()), ("preload", preload.clone()), ("card", card(route)),
+        ("boot", if starts_idle(route) { "@boot@" } else { "" }),
     ])
 }
 
@@ -203,6 +207,13 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     s.add_html("/batch", move html, opts)
     let rep = s.build()?
     for w in rep.warnings { std.sys.Stdio.eprintln(w) }
+    // Pages without a tool fetch the runtime when the search dialog opens (`ready` in web/app.js).
+    let tag = "<script type=\"module\" src=\"${rep.boot_url}\"></script>"
+    for file in ["dist/index.html", "dist/404.html"] {
+        let html = std.sys.Fs.read_text(file)?
+        if !html.contains(tag) { std.sys.Stdio.eprintln("$file: no runtime script to remove") }
+        std.sys.write_text(file, std.text.replace(std.text.replace(html, tag, ""), "@boot@", rep.boot_url))?
+    }
     // Offline mode needs every file the build wrote, the runtime included. Its version changes
     // whenever any page or file does.
     let sheets: Vec<str> = []

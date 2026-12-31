@@ -5,14 +5,14 @@ namespace server
 
 pub struct File { pub kind: str, pub etag: str, pub cache: str, pub raw: Vec<u8>, pub br: Vec<u8>, pub gz: Vec<u8> }
 
-priv const CSP: str = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://tic.nrby.xyz https://app.bloodhog.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://tic.nrby.xyz https://app.bloodhog.com; frame-src 'self' blob: data:; worker-src 'self'"
+priv const CSP: str = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://tic.nrby.xyz https://app.bloodhog.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://tic.nrby.xyz https://app.bloodhog.com; frame-src 'self' blob: data:; worker-src 'self'"
 
 priv fn mime(path: str) -> str {
     for m in [
         (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"),
         (".json", "application/json; charset=utf-8"), (".svg", "image/svg+xml"), (".png", "image/png"), (".ico", "image/x-icon"),
         (".woff2", "font/woff2"), (".txt", "text/plain; charset=utf-8"), (".xml", "application/xml; charset=utf-8"),
-        (".md", "text/markdown; charset=utf-8"),
+        (".md", "text/markdown; charset=utf-8"), (".webmanifest", "application/manifest+json; charset=utf-8"),
     ] {
         if path.ends_with(m.0) { return m.1.clone() }
     }

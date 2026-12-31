@@ -17,13 +17,13 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{{title}}">
 <meta name="twitter:card" content="summary_large_image">
-<script>try{if((localStorage["uutil.theme.mode"]||localStorage["uutil.shiki.theme"]||document.cookie).includes("github-light"))document.documentElement.dataset.theme="light"}catch{}</script>
+<script>try{if((localStorage["uutil.theme.mode"]||localStorage["uutil.shiki.theme"]||document.cookie).includes("github-light"))document.documentElement.dataset.theme="light",document.querySelector("[name=theme-color]").content="#f4f1ea"}catch{}</script>
 <style>{{css}}</style>
 <link rel="preload" href="{{font-text}}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{font-head}}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{{font-stamp}}" as="font" type="font/woff2" crossorigin>
 {{preload}}<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/app-icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.json">
 <script type="module" src="{{app}}"></script>
 <script type="speculationrules">{"prefetch":[{"where":{"href_matches":"/tools/*"},"eagerness":"moderate"}]}</script>
@@ -37,7 +37,7 @@
 <header class="top"><a class="mark" href="/" aria-label="uutil.space home"><svg viewBox="3 0 236.4 101" fill="currentColor" aria-hidden="true"><path d="M27.6 100.9Q15.1 100.9 9.1 93.9Q3.2 86.9 3.2 73.2V0H22.7V72.4Q22.7 74.9 23 77.2Q23.2 79.5 24.3 81Q25.3 82.5 27.6 82.5Q29.9 82.5 30.9 81.1Q31.9 79.6 32.2 77.3Q32.4 74.9 32.4 72.4V0H51.9V73.2Q51.9 86.9 46 93.9Q40.1 100.9 27.6 100.9ZM85.7 100.9Q73.2 100.9 67.3 93.9Q61.4 86.9 61.4 73.2V0H80.8V72.4Q80.8 74.9 81.1 77.2Q81.4 79.5 82.4 81Q83.4 82.5 85.7 82.5Q88 82.5 89 81.1Q90 79.6 90.3 77.3Q90.6 74.9 90.6 72.4V0H110V73.2Q110 86.9 104.1 93.9Q98.2 100.9 85.7 100.9ZM127.7 100V19.2H115.9V0H159.6V19.2H147.7V100ZM167.8 100V0H187.1V100ZM198.5 100V0H218.5V83H239.1V100Z"/></svg></a>{{hero}}</header>
 <main id="main">{{main}}</main>
 <footer><span>everything runs on your device.</span><a href="https://github.com/nearbycoder/uutil.space">source</a><a href="https://buymeacoffee.com/nearbycoder">buy me a coffee</a><button type="button" data-do="open" data-view="offline">offline &amp; install</button></footer>
-<dialog id="shell" aria-label="Search and workspace" data-offline="{{offline}}" data-extra="{{extra}}"><div data-bw-island="shell" data-bw-src="{{shell}}" data-bw-boot="manual"><form data-live="1"><i hidden> </i><div><div class="bar"><nav class="tabs" aria-label="Workspace"><button type="button" data-do="open" data-view="find">find</button><button type="button" data-do="open" data-view="paste">paste</button><button type="button" data-do="open" data-view="presets">presets</button><button type="button" data-do="open" data-view="history">history</button><button type="button" data-do="open" data-view="pads">snippets</button><button type="button" data-do="open" data-view="share">share</button><button type="button" data-do="open" data-view="offline">offline</button></nav><button type="button" data-do="close">close</button></div><input name="q" type="search" placeholder="Find a tool" aria-label="Find a tool" autocomplete="off" spellcheck="false"><textarea name="x" rows="7" maxlength="100000" placeholder="Paste JSON, a token, a URL, a timestamp, Base64 or a certificate" aria-label="Text to check" autocomplete="off" spellcheck="false"></textarea></div><div class="result" aria-live="polite"></div></form></div></dialog>
+<dialog id="shell" aria-label="Search and workspace" data-offline="{{offline}}" data-extra="{{extra}}" data-boot="{{boot}}"><div data-bw-island="shell" data-bw-src="{{shell}}" data-bw-boot="manual"><form data-live="1"><i hidden> </i><div><div class="bar"><nav class="tabs" aria-label="Workspace"><button type="button" data-do="open" data-view="find">find</button><button type="button" data-do="open" data-view="paste">paste</button><button type="button" data-do="open" data-view="presets">presets</button><button type="button" data-do="open" data-view="history">history</button><button type="button" data-do="open" data-view="pads">snippets</button><button type="button" data-do="open" data-view="share">share</button><button type="button" data-do="open" data-view="offline">offline</button></nav><button type="button" data-do="close">close</button></div><input name="q" type="search" placeholder="Find a tool" aria-label="Find a tool" autocomplete="off" spellcheck="false"><textarea name="x" rows="7" maxlength="100000" placeholder="Paste JSON, a token, a URL, a timestamp, Base64 or a certificate" aria-label="Text to check" autocomplete="off" spellcheck="false"></textarea></div><div class="result"></div></form></div><p class="said" role="status"></p></dialog>
 <div id="toast" role="status" popover="manual"></div>
 </body>
 </html>

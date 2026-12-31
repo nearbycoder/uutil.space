@@ -1,5 +1,7 @@
 # Second 20-tool release
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 Twenty additional, browser-local utilities, bringing the application to **112 tools**. This batch adds no services, accounts, API keys, database provisioning, or runtime dependencies.
 
 Each feature has its own branch and PR. The delivery gate is Biome, TypeScript, cumulative unit tests, a production build, and mobile/desktop browser verification before merge. Each matching Railway merge deployment is then checked for SUCCESS and smoke-tested on https://uutil.space before the next feature merges. There are no hosted GitHub PR checks configured; validation is run locally and recorded in the PR descriptions.

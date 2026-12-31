@@ -87,19 +87,22 @@ priv fn rank(f: Forms, c: u32) -> u32 { if c < 0x300 { 0 } else { class(f.order,
 priv fn reorder(f: Forms, mut s: Vec<u32>) {
     let i: u64 = 0
     while i < s.len() {
-        if rank(f, s[i]) == 0 { i += 1; continue }
-        let run: Vec<(u32, u32)> = []
+        let last = rank(f, s[i])
         let from = i
+        i += 1
+        if last == 0 { continue }
         let sorted = true
         while i < s.len() {
             let r = rank(f, s[i])
             if r == 0 { break }
-            if !run.is_empty() && run[run.len() - 1].0 > r { sorted = false }
-            run.push((r, s[i]))
+            if last > r { sorted = false }
+            last = r
             i += 1
         }
         if sorted { continue }
         // One pass per rank stays linear for absurdly long runs.
+        let run: Vec<(u32, u32)> = []
+        for k in from..i { run.push((rank(f, s[k]), s[k])) }
         let to = from
         for want in 1..64u32 {
             for m in run { if m.0 == want { s[to] = m.1; to += 1 } }

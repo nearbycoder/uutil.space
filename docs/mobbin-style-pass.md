@@ -1,5 +1,7 @@
 # Mobbin-informed style cleanup
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 This pass keeps the compact workspace, equal-width panels, persisted theme,
 and floating search/navigation on desktop and mobile.
 

@@ -1,5 +1,7 @@
 # Everyday productivity release
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 Adds 20 browser-local tools to the **Productivity** category, bringing the library to 172 utilities. Inputs use labeled fields and plain lists rather than JSON. Each tool has an example, help and validation, copy/download controls, favorites, saved workspace settings, and offline route preparation.
 
 | Tool | Result |

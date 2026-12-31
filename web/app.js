@@ -37,8 +37,11 @@ const list = (v) => (Array.isArray(v) ? v : []);
 
 /* ---------- Small UI ---------- */
 
+/** Tells screen readers what changed. An open dialog hides everything outside it from them. */
+const say = (text, form = $("form", shell)) => { form.parentNode.nextElementSibling.textContent = text; };
 let toastTimer;
 function toast(text) {
+	if (shell.open) say(text);
 	const t = $("#toast");
 	t.textContent = text;
 	// A popover sits above an open dialog. Closing it first puts it on top again.
@@ -147,16 +150,29 @@ const NO_LOAD = "This tool could not load. Check your connection and try again."
 /** Resolves once the form's WASM island is attached. */
 async function ready(form) {
 	const root = form.parentNode;
+	if (!window.__bwBoot && shell.dataset.boot) {
+		// Pages without a tool start without the runtime. Fetch both files at once.
+		fetch(root.dataset.bwSrc).catch(() => {});
+		await import(shell.dataset.boot).catch(() => {});
+	}
 	for (let n = 0; !window.__bwBoot; n++) {
-		if (n > 1500) return toast(NO_LOAD);
+		if (n > 1500) return false;
 		await new Promise((r) => setTimeout(r, 10));
 	}
-	if (!root.dataset.bwHydrated && !(await window.__bwBoot(root))) toast(NO_LOAD);
+	if (!root.dataset.bwHydrated) await window.__bwBoot(root);
 	return !!root.dataset.bwHydrated;
 }
 const press = (form, button) => (button ? form.requestSubmit(button) : form.requestSubmit());
 async function run(form, button) {
-	if (form.parentNode.dataset.bwHydrated || (await ready(form))) press(form, button);
+	if (!form.parentNode.dataset.bwHydrated) {
+		const note = (attributes, text) => { form.lastChild.innerHTML = `<p class="note" ${attributes}>${text}</p>`; };
+		// Only a slow connection gets to see this.
+		const slow = setTimeout(note, 250, 'role="status"', "Loading…");
+		const loaded = await ready(form);
+		clearTimeout(slow);
+		if (!loaded) return note('data-tone="bad" role="alert"', NO_LOAD);
+	}
+	press(form, button);
 }
 
 function hidden(form, name, value) {
@@ -237,6 +253,7 @@ const effects = {
 	done(form, button) {
 		if (form !== tool) return;
 		remember(button);
+		say($(".block small,.note", tool.lastChild)?.textContent || "Result updated", tool);
 		if (tool.dataset.live) return;
 		const top = form.lastChild.getBoundingClientRect().top;
 		if (top > innerHeight - 180 || top < 0) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
@@ -255,10 +272,11 @@ const effects = {
 		press(form, button);
 	},
 	set: (form, _b, key, value) => write(form.elements[key], value),
-	shell(_f, button) {
+	shell(form, button) {
+		if (/^(find|send)$/.test(shell.dataset.view) && form.elements.q.value) say(`${$$(".hits a,.hits>button", form).length} matching tools`);
 		for (const t of $$("time[data-ms]", shell)) t.textContent = new Date(+t.dataset.ms).toLocaleString();
 		// The panel was redrawn; keep the keyboard where it was.
-		if (button && !shell.contains(document.activeElement)) ($$("button[name=_a]", shell).find((b) => b.value === button.value) || $(".result :is(input:not([type=hidden]),button,a)", shell))?.focus();
+		if (button && !shell.contains(document.activeElement)) ($$("button[name=_a]", shell).findLast((b) => b.value.replace("unstar", "star") === button.value.replace("unstar", "star")) || $(".result :is(input:not([type=hidden]),button,a)", shell))?.focus();
 	},
 	store: (_f, _b, raw) => { if (store(raw)) paintStar(); },
 	toast: (_f, _b, text) => toast(text),
@@ -340,6 +358,7 @@ const clicks = {
 		const root = document.documentElement;
 		const next = root.dataset.theme === "light" ? "dark" : "light";
 		root.dataset.theme = next;
+		$("[name=theme-color]").content = next === "light" ? "#f4f1ea" : "#0a0a0a";
 		try { localStorage.setItem("uutil.theme.mode", `github-${next}`); } catch {}
 	},
 	reveal(b) {
@@ -439,8 +458,11 @@ addEventListener("keydown", (e) => {
 		const at = items.indexOf(document.activeElement);
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();
-			(items[at + (e.key === "ArrowDown" ? 1 : -1)] || (at > 0 ? items[0] : $("form", shell).elements.q)).focus();
-		} else if (e.key === "Enter" && e.target.name === "q") {
+			((e.key === "ArrowDown" ? items[at + 1] || items[0] : at ? items.at(Math.max(at, 0) - 1) : null) || $("form", shell).elements.q).focus();
+		} else if (at >= 0 && (e.key === "Home" || e.key === "End")) {
+			e.preventDefault();
+			items.at(e.key === "Home" ? 0 : -1).focus();
+		} else if (e.key === "Enter" && e.target.name === "q" && !e.isComposing) {
 			e.preventDefault();
 			items[0]?.click();
 		}

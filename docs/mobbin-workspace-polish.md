@@ -1,5 +1,7 @@
 # Mobbin-informed workspace polish
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 ## References
 
 Inspected through the connected Mobbin MCP on 2026-09-19:

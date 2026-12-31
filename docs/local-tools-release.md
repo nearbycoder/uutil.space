@@ -1,5 +1,7 @@
 # 20 local-only tools
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 Each feature was developed on its own branch and delivered in a separate pull request. No package dependencies, accounts, API keys, databases, or hosted services were added.
 
 | PR | Feature | Included behavior |

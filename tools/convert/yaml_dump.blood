@@ -1,8 +1,7 @@
-/// JSON to YAML in js-yaml's style: 2 spaces, lines folded at 100 characters, and quotes only where
+/// JSON to YAML in js-yaml's style: 2 spaces, long lines folded, and quotes only where
 /// YAML 1.1 or 1.2 would read plain text as something else.
 namespace convert.yaml
 
-priv const WIDTH: u64 = 100
 
 /// Would a YAML 1.1 or 1.2 reader see something other than text here?
 priv fn means_more(s: str) -> bool {
@@ -151,7 +150,7 @@ priv fn double(mut out: str, s: str) {
     kit.put(mut out, "\"")
 }
 
-priv struct Writer { out: str = "", open: bool = false }
+priv struct Writer { out: str = "", open: bool = false, width: u64 }
 
 priv fn Writer.line(mut w: Writer, level: u64) {
     kit.put(mut w.out, "\n")
@@ -239,7 +238,7 @@ priv fn Writer.text(mut w: Writer, s: str, level: u64, key: bool) {
     }
     if invisible(s) || (!s.is_empty() && convert.skip_space(s, 0) == s.len()) || (lines && !blockable) { double(mut w.out, s); return }
     if !key && blockable {
-        let width = std.num.max(40, WIDTH.saturating_sub(2 * std.num.max(1, level)))
+        let width = std.num.max(40, w.width.saturating_sub(2 * std.num.max(1, level)))
         let long = false
         let next: u64 = 0
         while next < s.len() {
@@ -319,9 +318,9 @@ priv fn chars(s: str) -> u64 {
     n
 }
 
-/// Writes a value as one YAML document.
-pub fn dump(v: kit.Json) -> str {
-    let w = Writer {}
+/// Writes a value as one YAML document with lines folded at `width` characters.
+pub fn dump(v: kit.Json, width: u64) -> str {
+    let w = Writer { width }
     w.value(v, 0, true)
     kit.put(mut w.out, if w.open { "\n...\n" } else { "\n" })
     move w.out

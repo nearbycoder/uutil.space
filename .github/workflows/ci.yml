@@ -45,7 +45,7 @@ jobs:
       - run: npm install --prefix tests/browser --no-save playwright-core@1.66.1 && node tests/browser/node_modules/playwright-core/cli.js install --with-deps chromium-headless-shell
       - run: |
           # Every recorded case through the real pages, then the workspace, files, batch and offline mode.
-          for t in shell files compat batch offline every golden; do
+          for t in shell edges files compat batch offline every golden; do
             echo "== $t"; node "tests/browser/$t.mjs" > "$t.txt" || { cat "$t.txt"; exit 1; }; tail -1 "$t.txt"
           done
       - run: |

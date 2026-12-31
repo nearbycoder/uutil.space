@@ -116,10 +116,10 @@ The whole site is written in [Blood](https://github.com/anomalyco/blood) with [b
 
 - Every page is plain HTML, prerendered at build time with its CSS inside.
 - Each tool is a pure function from its form fields to a result. It runs as WebAssembly in the browser. Each page downloads only its own tool, about 30 KB.
-- `web/app.js` is the only hand-written page script. It supplies what WebAssembly cannot know (the clock, time zones, randomness) and handles files, the clipboard and saved items.
+- `web/app.js` is the page script. It supplies what WebAssembly cannot know (the clock, time zones, randomness) and handles files, the clipboard and saved items. Two more load only when needed: `web/extra.js` (image files and browser facts) and `web/offline.js`.
 - A small Blood program serves the finished files from memory.
 
-The look follows [blood-lang.org](https://blood-lang.org). The fonts are subsets of OpenMono, and the wordmark is drawn from Anton, both under the [Open Font License](web/fonts/LICENSE.txt).
+The look follows [blood-lang.org](https://blood-lang.org). The fonts are subsets of OpenMono, and the wordmark is drawn from Anton, both under the [Open Font License](web/fonts/LICENSE.txt). Tools that follow the rules of other open source projects are listed in the [third-party notices](web/public/THIRD-PARTY-NOTICES.txt).
 
 ## Development
 

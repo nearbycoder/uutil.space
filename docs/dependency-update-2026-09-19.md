@@ -1,5 +1,7 @@
 # Dependency update — September 19, 2026
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 Updated 48 dependency declarations, including the existing Nitro nightly alias,
 and refreshed compatible transitive dependencies in both npm and Bun lockfiles.
 Packages already at their latest release remain unchanged.

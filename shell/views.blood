@@ -53,24 +53,29 @@ priv fn name_of(all: [Tool], id: str) -> str {
 priv fn link(mut h: str, t: Tool) {
     kit.put(mut h, "<a href=\"/tools/${t.id}\">")
     tag(mut h, "b", t.name)
+    kit.put(mut h, " ")
     kit.esc(mut h, t.summary)
     kit.put(mut h, "</a>")
+}
+
+/// A tool with the button that adds it to the favorites or takes it out.
+priv fn hit(mut h: str, t: Tool, stars: [str]) {
+    let on = false
+    for id in stars { if id == t.id { on = true } }
+    kit.put(mut h, "<div>")
+    link(mut h, t)
+    kit.put(mut h, if on { "<button name=_a value=\"unstar:" } else { "<button name=_a value=\"star:" })
+    kit.put(mut h, t.id)
+    kit.put(mut h, if on { "\" aria-label=\"Remove " } else { "\" aria-label=\"Add " })
+    kit.esc(mut h, t.name)
+    kit.put(mut h, if on { " from favorites\">★</button></div>" } else { " to favorites\">☆</button></div>" })
 }
 
 priv fn favorites(mut h: str, all: [Tool], list: [str]) {
     if list.is_empty() { return }
     tag(mut h, "h3", "Favorites")
     kit.put(mut h, "<div class=hits>")
-    for id in list {
-        for t in all {
-            if t.id != id { continue }
-            kit.put(mut h, "<div>")
-            link(mut h, t)
-            kit.put(mut h, "<button name=_a value=\"unstar:${t.id}\" aria-label=\"Remove ")
-            kit.esc(mut h, t.name)
-            kit.put(mut h, " from favorites\">remove</button></div>")
-        }
-    }
+    for id in list { for t in all { if t.id == id { hit(mut h, t, list) } } }
     kit.put(mut h, "</div>")
 }
 
@@ -96,7 +101,7 @@ priv fn find(i: kit.Input, s: Store) -> str {
     let hits = search(move all, q)
     if hits.is_empty() { note(mut h, "No tool matches “$q”. Try a shorter word, or paste your text and let it guess."); return h }
     kit.put(mut h, "<div class=hits>")
-    for t in hits { link(mut h, t) }
+    for t in hits { hit(mut h, t, s.favorites) }
     kit.put(mut h, "</div>")
     h
 }
@@ -112,6 +117,7 @@ priv fn paste(i: kit.Input) -> str {
     for f in found {
         kit.put(mut h, "<button name=_a value=\"open:${f.0}\">")
         tag(mut h, "b", name_of(all, f.0))
+        kit.put(mut h, " ")
         kit.esc(mut h, f.1)
         kit.put(mut h, "</button>")
     }
@@ -127,6 +133,7 @@ priv fn send(i: kit.Input) -> str {
     for t in search(tools(), i.get("q")) {
         kit.put(mut h, "<button name=_a value=\"send:${t.id}\">")
         tag(mut h, "b", t.name)
+        kit.put(mut h, " ")
         kit.esc(mut h, t.summary)
         kit.put(mut h, "</button>")
     }
@@ -272,6 +279,7 @@ priv fn act(i: kit.Input, verb: str, id: str, view: str, mut s: Store, mut p: Pa
     else if verb == "off" { s.keeps = false; s.history = [] }
     else if verb == "wipe" { s.history = [] }
     else if verb == "forget" { s.recent = [] }
+    else if verb == "star" { if s.favorites.len() < 100 { s.favorites.push(id.clone()) } }
     else if verb == "unstar" { s.favorites = [x for x in move std.mem.take(mut s.favorites) if x != id] }
     else if verb == "days" { s.days = std.num.parse_u64(id) ?? 7 }
     else if verb == "tear" { s.pads = tear(std.mem.take(mut s.pads), id) }

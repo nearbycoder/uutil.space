@@ -22,4 +22,4 @@ pub fn spec() -> kit.Spec {
     }
 }
 
-pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(convert.yaml.dump(kit.parse_json(i.get("in"))?)) }
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(convert.yaml.dump(kit.parse_json(i.get("in"))?, 100)) }

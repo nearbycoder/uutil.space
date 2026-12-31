@@ -1,5 +1,7 @@
 # Third 20-tool release
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 Twenty additional browser-local utilities bring the application to **132 tools**. No new dependencies, services, accounts, API keys or databases are required.
 
 Each feature has its own PR. Local lint, TypeScript, cumulative unit tests, a production build and mobile/desktop workflow checks gate each merge. The matching Railway commit is checked for SUCCESS and smoke-tested on https://uutil.space before the next feature merges. GitHub hosted PR checks are not configured; validation evidence is recorded in the PR descriptions.

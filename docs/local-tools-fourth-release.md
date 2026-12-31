@@ -1,5 +1,7 @@
 # Fourth local-tool release
 
+> Written for the React version, last in git at `0b9195b`. Its commands no longer exist.
+
 20 new utilities bring the library to 152 tools. Every tool runs in the browser without new dependencies, API keys, accounts or services.
 
 ## Features

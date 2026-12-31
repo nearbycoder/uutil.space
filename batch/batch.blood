@@ -37,7 +37,7 @@ pub fn convert(op: str, text: str) -> str fails { kit.Fail } {
     match op {
         "JSON format" => kit.print(kit.parse_json(text)?),
         "JSON minify" => kit.json_text(kit.parse_json(text)?, ""),
-        "JSON to YAML" => convert.yaml.dump(kit.parse_json(text)?),
+        "JSON to YAML" => convert.yaml.dump(kit.parse_json(text)?, 80),
         "YAML to JSON" => kit.print(convert.yaml.load(text)?),
         "JSON to CSV" => {
             if !(kit.parse_json(text)? is .Arr(_)) { fail .Msg("CSV needs a JSON array.") }
