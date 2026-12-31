@@ -1,13 +1,15 @@
 {
   "$schema": "https://schema.railpack.com",
   "buildAptPackages": ["...", "clang", "lld", "brotli"],
+  "caches": { "blood": { "directory": "/root/.cache/blood", "type": "locked" } },
   "steps": {
     "build": {
+      "caches": ["blood"],
       "inputs": [{ "step": "packages:apt:build" }, { "local": true, "include": ["."] }],
       "commands": [
         { "cmd": "scripts/install-blood.sh", "customName": "install Blood" },
         {
-          "cmd": "sh -c 'PATH=$HOME/.blood/bin:$PATH BLOOD_CPU=generic scripts/build.sh'",
+          "cmd": "sh -c 'PATH=$HOME/.blood/bin:$PATH scripts/build.sh'",
           "customName": "build the site"
         }
       ]

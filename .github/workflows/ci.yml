@@ -41,6 +41,10 @@ jobs:
           "$RUNNER_TEMP/railpack" prepare --start-cmd 'node .output/server/index.mjs' --env 'RAILPACK_DEPLOY_APT_PACKAGES=... curl wget' --plan-out "$RUNNER_TEMP/plan.json" .
           RAILPACK_DEPLOY_APT_PACKAGES='... curl wget' docker buildx build --build-arg BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v$RAILPACK --secret id=RAILPACK_DEPLOY_APT_PACKAGES,env=RAILPACK_DEPLOY_APT_PACKAGES -f "$RUNNER_TEMP/plan.json" --progress plain --load -t uutil .
       - run: docker image ls uutil
+      - run: |
+          # Compiler settings can double the bundles without any other sign.
+          size=$(docker run --rm --entrypoint sh uutil -c 'find dist -name "*.wasm.br" -exec cat {} +' | wc -c)
+          echo "all bundles: $size bytes"; test "$size" -lt 6000000
       - run: docker run -d --name uutil -e PORT=8080 -p 3000:8080 uutil && sleep 2 && docker logs uutil
       - run: |
           # Coolify's health check runs in the container, with Node.
