@@ -5,7 +5,7 @@ pub fn spec() -> kit.Spec {
         text.area("left", "List A (one item per line)", "apple\nbanana\nbanana\npear"),
         text.free(text.area("right", "List B (one item per line)", "banana\norange")),
         text.pick("operation", "Set operation", "Intersection|Union|A minus B|Symmetric difference"),
-        text.pick("compare", "Match items", "Trim|Exact|Trim and ignore case"),
+        text.from(text.pick("compare", "Match items", "Exact|Trim|Trim and ignore case"), "Trim"),
         text.pick("format", "Output format", "JSON report|Lines"),
     ], "set-result.txt")
 }

@@ -67,12 +67,14 @@ const saveText = (text, name) => save(new Blob([text], { type: "text/plain;chars
 
 /** Saves an <img>. SVG results become a crisp PNG when the file name asks for one. */
 async function saveImage(img, name) {
+	if (!/\.(png|svg)$/.test(name)) name = `image.${/^data:image\/([a-z]+)/.exec(img.src)?.[1] || "png"}`;
 	if (!name.endsWith(".png") || !img.src.startsWith("data:image/svg")) return save(await (await fetch(img.src)).blob(), name);
 	const c = document.createElement("canvas");
-	c.width = c.height = 1024;
+	const size = img.naturalWidth * 3;
+	c.width = c.height = size;
 	const x = c.getContext("2d");
 	x.imageSmoothingEnabled = false;
-	x.drawImage(img, 0, 0, 1024, 1024);
+	x.drawImage(img, 0, 0, size, size);
 	c.toBlob((b) => save(b, name));
 }
 
@@ -92,7 +94,8 @@ function count(f) {
 	const picker = f.previousElementSibling;
 	if (picker?.dataset.mirror && /^#[\da-f]{6}$/i.test(f.value)) picker.value = f.value;
 }
-const snapshot = () => fields().map((f) => ({ label: f.dataset.label, kind: f.dataset.kind, value: read(f) }));
+/** What presets, history and links hold: never a password or key. */
+const snapshot = () => fields().filter((f) => f.dataset.secret === undefined).map((f) => ({ label: f.dataset.label, kind: f.dataset.kind, value: read(f) }));
 const firstInput = () => fields().find((f) => f.dataset.kind === "input" && !isBox(f) && f.type !== "hidden");
 
 /** Loads saved fields (matched by label and kind) or plain text into the current tool. */
@@ -178,7 +181,12 @@ function after(e) {
 	const raw = form.firstChild?.firstChild?.nodeValue;
 	if (!form.parentNode.dataset.bwIsland || e.defaultPrevented === false) return;
 	if (!raw) return void restart(form);
-	for (const [name, ...args] of JSON.parse(raw)) effects[name]?.(form, e.submitter, ...args);
+	const todo = JSON.parse(raw);
+	// The HTML parser drops NUL characters, so results mark them.
+	for (const n of $$("wbr", form.lastChild)) n.replaceWith("\0");
+	// A chosen file is used once; the next click works on the other fields.
+	if (todo[0]?.[0] !== "need") for (const f of $$(".file input[name]", form)) f.value = "";
+	for (const [name, ...args] of todo) effects[name]?.(form, e.submitter, ...args);
 }
 
 /** A trapped WASM instance is dead for good: detach it and attach a fresh one. */
@@ -237,11 +245,13 @@ const extra = () => import(shell.dataset.extra);
 const readers = {
 	text: ([file]) => readText(file),
 };
-async function take(input, files) {
+async function take(input, chosen) {
+	// Copied at once: the list empties when the input is reset.
+	const files = [...chosen];
 	if (!files.length) return;
 	try {
 		const target = input.dataset.for ? tool.elements[input.dataset.for] : input;
-		write(target, await ({ ...readers, ...(input.dataset.read && (await extra()).readers) })[input.dataset.read || "text"]([...files]));
+		write(target, await ({ ...readers, ...(input.dataset.read && (await extra()).readers) })[input.dataset.read || "text"](files, readText));
 		toast(files.length > 1 ? `Loaded ${files.length} files` : `Loaded ${files[0].name}`);
 		if (tool.dataset.live) run(tool);
 		else if (input.dataset.for) run(tool, $$("button[name=_a]", tool)[input.dataset.run || 0]);
@@ -277,10 +287,6 @@ const clicks = {
 	send: (_b, block) => open("send", $("pre", block).textContent),
 	open: (b) => open(b.dataset.view),
 	close: () => shell.close(),
-	set(b) {
-		write(tool.elements[b.dataset.field], b.dataset.value);
-		run(tool);
-	},
 	star() {
 		const s = load();
 		const f = list(s.favorites);
@@ -291,6 +297,12 @@ const clicks = {
 		const next = root.dataset.theme === "light" ? "dark" : "light";
 		root.dataset.theme = next;
 		try { localStorage.setItem("uutil.theme.mode", `github-${next}`); } catch {}
+	},
+	reveal(b) {
+		const f = b.previousElementSibling;
+		const show = f.type === "password";
+		f.type = show ? "text" : "password";
+		b.textContent = show ? "hide" : "show";
 	},
 	select(b) {
 		const f = tool.elements[b.dataset.field];

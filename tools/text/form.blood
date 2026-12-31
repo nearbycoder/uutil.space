@@ -30,6 +30,12 @@ pub fn pick(key: str, label: str, options: str) -> kit.Field {
     kit.Field { key: key.clone(), label: label.clone(), value: move first, kind: .Select(move list), setting: true }
 }
 
+/// The same field, starting at another of its options.
+pub fn from(move f: kit.Field, value: str) -> kit.Field {
+    f.value = value.clone()
+    f
+}
+
 /// The same field, but allowed to stay empty.
 pub fn free(move f: kit.Field) -> kit.Field {
     f.optional = true

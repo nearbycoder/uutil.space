@@ -42,7 +42,11 @@ priv fn control(mut h: str, f: kit.Field) {
         },
         .Line => line(mut h, f, "type=text"),
         .Number => line(mut h, f, "type=text inputmode=decimal"),
-        .Secret => line(mut h, f, "type=password"),
+        .Secret => {
+            h.push("<div class=color>")
+            line(mut h, f, "type=password data-secret")
+            h.push("<button type=button class=ghost data-do=reveal>show</button></div>")
+        },
         .DateTime => line(mut h, f, "type=datetime-local step=1"),
         .Date => line(mut h, f, "type=date"),
         .Color => {

@@ -4,7 +4,7 @@ namespace csv.mock
 pub fn spec() -> kit.Spec {
     kit.Spec {
         fields: [
-            csv.field("count", "Record count", "10", .Number),
+            csv.optional(csv.field("count", "Record count", "10", .Number)),
             csv.optional(csv.field("seed", "Random seed", "42", .Number)),
             kit.Field {
                 key: "fields", label: "Mock fields (name:type)", title: "Fields, one name:type per line", placeholder: "Mock fields (name:type)",

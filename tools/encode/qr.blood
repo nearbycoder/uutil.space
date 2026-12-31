@@ -87,5 +87,5 @@ pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let .Some(g) = encode.qr_write.symbol(text) else {
         fail .Msg("This text is too long for a QR code. Keep it below 2,332 bytes, or 5,597 digits.")
     }
-    kit.blocks([.Image { src: picture(g), alt: "QR Code", filename: "qr-code.svg" }])
+    kit.blocks([.Image { src: picture(g), alt: "QR Code", filename: "qr-code.png" }])
 }

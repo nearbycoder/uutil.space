@@ -93,14 +93,15 @@ function zone(timeZone, first, last) {
 }
 
 export const readers = {
-	async texts(files) {
+	async texts(files, readText) {
 		if (files.length > 10) throw "Choose at most 10 files.";
 		return JSON.stringify(await Promise.all(files.map(async (f) => {
 			try { return { name: f.name, text: await readText(f) }; } catch (e) { return { name: f.name, error: e }; }
 		})));
 	},
 	async dataurl([file]) {
-		if (file.size > 5e6) throw "Keep images below 5 MB.";
+		if (!file.type.startsWith("image/")) throw "Choose a recognized image file.";
+		if (file.size > 10485760) throw "Images must be 10 MB or smaller.";
 		return new Promise((ok, no) => {
 			const r = new FileReader();
 			r.onload = () => ok(r.result);
@@ -109,8 +110,11 @@ export const readers = {
 		});
 	},
 	async luma([file]) {
+		if (!file.type.startsWith("image/")) throw "Choose a recognized image file.";
+		if (file.size > 10485760) throw "QR images must be 10 MB or smaller.";
 		let bmp;
-		try { bmp = await createImageBitmap(file); } catch { throw "Choose an image file."; }
+		try { bmp = await createImageBitmap(file); } catch { throw "Could not decode uploaded image."; }
+		if (Math.max(bmp.width, bmp.height) > 4096) throw "QR images must be no larger than 4096 × 4096 pixels.";
 		const k = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
 		const w = Math.max(1, Math.round(bmp.width * k));
 		const h = Math.max(1, Math.round(bmp.height * k));
