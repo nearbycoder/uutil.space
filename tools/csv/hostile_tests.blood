@@ -1,0 +1,94 @@
+/// Every tool must answer, whatever it is given: a trap would kill the page's WASM instance.
+namespace csv
+
+priv fn ids() -> Vec<str> {
+    [
+        "csv-data-profiler", "csv-column-editor", "csv-deduplicator", "csv-markdown-table", "csv-multi-sort",
+        "csv-group-aggregate", "csv-table-join", "csv-transpose", "csv-unpivot", "csv-row-filter",
+        "csv-cell-transform", "csv-pivot-table", "csv-keyed-diff", "csv-concatenate", "csv-seeded-sampler",
+        "json-to-csv", "csv-to-json", "mock-data-generator", "markdown-table-formatter",
+    ]
+}
+
+priv fn hostile() -> Vec<str> {
+    let many = std.text.repeat("x,", 100_000)
+    [
+        "", " ", "a", "é", "😀", "\u{301}", "\u{feff}", "\u{feff}\u{feff}\"", "\"", "\"\"", "\"\"\"", "\"a\"b", "\\", "|", "||\n|-|", "-", ":", "=",
+        "\0", "\0\u{1}\u{7f}\u{85}", "\r", "\r\n\r\n", "\n\n\n", "\t", ",", ",,\n,", "a,b\r\n\"", "a,b\n1,2,3", "a\n\"é\"\"", "a\n\"é\" ", "a\n\"é\"\u{3000}",
+        "0", "-0", "-5", "1e999", "-1e999", "99999999999999999999999999", "0.5", "1e-400", "4294967296", "NaN", "0x10",
+        "[", "]", "{", "}", "[{\"", "{\"a\":", "[]", "{}", "[[]]", "[{}]", "null", "[null]", "[0,\"a\",[],{},true]", "[[1],null]", "{\"length\":3}",
+        "[{\"0\":1,\"length\":2},\"é😀\",[1],5]", "{\"\":\"\"}", "[\"\"]", "[{\"column\":\"\",\"operator\":\"\",\"type\":\"\",\"direction\":\"\",\"operation\":\"\"}]",
+        "a:id", ":", "a:id:", "::", "é:id", "name:name\r\nx:date",
+        std.text.repeat("[", 5000), std.text.repeat("{\"a\":", 5000), std.text.repeat("\"", 5000), std.text.repeat("(", 5000),
+        std.text.repeat("a", 190_000), std.text.repeat("é", 95_000), many, "$many\n$many", std.text.repeat("\"\",", 60_000),
+        std.text.repeat("\n", 190_000), std.text.repeat("\"a\"b", 40_000), std.text.repeat("|", 190_000), std.text.repeat("\\", 190_001),
+        std.text.repeat("- ", 90_000),
+    ]
+}
+
+/// Runs a tool and, when it asks the page something, runs it again with wrong answers.
+priv fn poke(i: kit.Input) -> u64 {
+    let kept = i.env.have.len()
+    match run(i) {
+        .Ok(out) => out.blocks.len(),
+        .Err(.Msg(m)) => m.len(),
+        .Err(.Need(need)) => {
+            let sum: u64 = 0
+            if kept > 0 { return 1 }
+            for answer in ["", "[", "[]", "[null]", "{}", "[1,2]", "\"x\"", "[\"é\"]", "[\"\"]", "[1e999]"] {
+                let next = i.clone()
+                next.env.have.push((need.clone(), answer.clone()))
+                sum += poke(next)
+            }
+            sum
+        },
+    }
+}
+
+priv fn base(id: str) -> (kit.Input, kit.Spec) {
+    let s = spec(id) ?? kit.Spec { fields: [] }
+    let i = kit.Input { id: id.clone() }
+    for f in s.fields { i.values.push((f.key.clone(), f.value.clone())) }
+    (move i, move s)
+}
+
+priv fn attack(part: u64) -> u64 {
+    let sum: u64 = 0
+    let bad = hostile()
+    let all = ids()
+    for t in 0..all.len() {
+        if t % 4 != part { continue }
+        let (start, s) = base(all[t])
+        for h in bad {
+            let every = start.clone()
+            for f in 0..s.fields.len() {
+                if s.fields[f].kind is .Select(_) { continue }
+                let one = start.clone()
+                one.values[f].1 = h.clone()
+                sum += poke(one)
+                every.values[f].1 = h.clone()
+            }
+            sum += poke(every)
+            for f in 0..s.fields.len() {
+                let .Select(options) = s.fields[f].kind else { continue }
+                for o in options {
+                    let one = start.clone()
+                    one.values[f].1 = o.0.clone()
+                    for g in 0..s.fields.len() { if !(s.fields[g].kind is .Select(_)) { one.values[g].1 = h.clone(); break } }
+                    sum += poke(one)
+                    every.values[f].1 = o.0.clone()
+                    sum += poke(every)
+                }
+            }
+        }
+    }
+    sum
+}
+
+test "hostile input never traps (1)" { assert attack(0) > 0 }
+
+test "hostile input never traps (2)" { assert attack(1) > 0 }
+
+test "hostile input never traps (3)" { assert attack(2) > 0 }
+
+test "hostile input never traps (4)" { assert attack(3) > 0 }

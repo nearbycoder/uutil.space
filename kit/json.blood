@@ -52,7 +52,9 @@ pub fn JsonObj.set(mut o: JsonObj, move key: str, move value: Json) {
         return
     }
     let n = array_index(key)
-    if n is .Some(want) {
+    // Ascending integer keys, by far the usual case, take the plain append below.
+    let last = if o.items.is_empty() { n } else { array_index(o.items[o.items.len() - 1].0) }
+    if n is .Some(want) && !(last is .Some(end) && end <= want) {
         let at: u64 = 0
         while at < o.items.len() {
             let cur = array_index(o.items[at].0)

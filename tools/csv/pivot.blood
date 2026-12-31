@@ -1,0 +1,61 @@
+namespace csv.pivot
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("pivot-table.csv", [
+        csv.area("input", "CSV data", "team,quarter,sales\nDesign,Q1,12\nEngineering,Q1,20\nDesign,Q2,18\nEngineering,Q2,25\nDesign,Q1,3"),
+        csv.delimiter(),
+        csv.line("rows", "Row category column", "team"),
+        csv.line("columns", "Pivot category column", "quarter"),
+        csv.optional(csv.line("values", "Numeric value column (unused for Count)", "sales")),
+        csv.pick("aggregation", "Aggregation", "Sum|Count|Average|Minimum|Maximum"),
+        csv.pick("missing", "Missing combinations", "Blank|Zero"),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let n = t.head.len()
+    let rc = csv.col(t.head, i.get("rows"))
+    let cc = csv.col(t.head, i.get("columns"))
+    let vc = csv.col(t.head, i.get("values"))
+    let what = i.get("aggregation")
+    let count = what == "Count"
+    if rc == n || cc == n || (!count && vc == n) { fail .Msg("Choose existing column names.") }
+    let down: Map<str, u64> = Map.new()
+    let across: Map<str, u64> = Map.new()
+    let found: Vec<(u64, u64, f64)> = []
+    for row in t.rows {
+        let r = csv.id(mut down, row[rc]).0
+        let c = csv.id(mut across, row[cc]).0
+        if count { found.push((r, c, 1.0)); continue }
+        let cell = csv.trim(row[vc])
+        if !cell.is_empty() { found.push((r, c, kit.finite(cell, -1e100, 1e100)?)) }
+    }
+    let wide = across.len()
+    if wide > 100 || down.len() > 1000 { fail .Msg("Use at most 100 pivot categories and 1,000 row categories.") }
+    let grid = Vec.filled<csv.Tally>(wide * down.len(), csv.Tally {})
+    for f in found {
+        let at = f.0 * wide + f.1
+        grid[at].rows += 1
+        grid[at].add(f.2)
+    }
+    let w = csv.sheet(i)
+    w.cell("row-key")
+    for c in across.keys_view() { w.cell("value:$c") }
+    w.end()
+    let none = if i.get("missing") == "Zero" { "0" } else { "" }
+    let r: u64 = 0
+    for name in down.keys_view() {
+        w.cell(name)
+        for c in 0..wide {
+            let a = grid[r * wide + c]
+            if a.n == 0 { w.cell(none) } else { w.cell(kit.num(a.get(what))) }
+        }
+        w.end()
+        r += 1
+    }
+    w.done()?
+}

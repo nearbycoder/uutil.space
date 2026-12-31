@@ -125,11 +125,11 @@ priv fn related(all: [Tool], at: u64) -> str {
 priv fn tool_main(all: [Tool], at: u64, spec: kit.Spec, src: str) -> str {
     let t = all[at]
     let more = catalog.more(t.id)
-    let h = "<div class=\"band tool\"><div class=rail><h1>${e(t.name)}</h1><p>${e(t.summary)}</p><p><a class=stamp href=\"/#${std.text.lower(t.category)}\">${t.category}</a></p><div class=do><button type=button data-do=star aria-pressed=false>favorite</button><button type=button data-do=open data-view=presets>presets</button><button type=button data-do=open data-view=share>share</button><button type=button data-do=open data-view=history>history</button></div><nav class=related aria-label=\"Related tools\"><h3>More ${t.category}</h3>${related(all, at)}</nav></div><div><div${if more.wide { " class=nowrap" } else { "" }} data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"${t.id}\""
+    let h = "<div class=\"band tool\"><div class=rail><h1>${e(t.name)}</h1><p>${e(t.summary)}</p><p><a class=stamp href=\"/#${std.text.lower(t.category)}\">${t.category}</a></p><div class=do><button type=button data-do=star aria-pressed=false>favorite</button><button type=button data-do=open data-view=presets>presets</button><button type=button data-do=open data-view=share>share</button><button type=button data-do=open data-view=history>history</button></div><nav class=related aria-label=\"Related tools\"><h2>More ${t.category}</h2>${related(all, at)}</nav></div><div><div${if more.wide { " class=nowrap" } else { "" }} data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"${t.id}\""
     if spec.live { h.push(" data-live=1") }
     if !more.example.is_empty() { attr(mut h, "data-example", more.example) }
     h.push("><i hidden> <input type=hidden name=_t value=\"${t.id}\"></i><div class=controls>${controls(spec)}</div><div class=result aria-live=polite>${ui.empty_state()}</div></form></div>")
-    if !more.help.is_empty() { h.push("<div class=help><h3>Notes</h3><p>${e(more.help)}</p></div>") }
+    if !more.help.is_empty() { h.push("<div class=help><h2>Notes</h2><p>${e(more.help)}</p></div>") }
     h.push("</div></div>")
     h
 }
@@ -156,6 +156,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
     css = std.text.replace(css, "/fonts/stamp.woff2", stamp)
     let app = s.add_asset_bytes("app.js", std.bytes.Bytes.into_vec(std.text.into_bytes(compact(std.sys.Fs.read_text("web/app.js")?))))
     let offline = s.add_asset_bytes("offline.js", std.bytes.Bytes.into_vec(std.text.into_bytes(compact(std.sys.Fs.read_text("web/offline.js")?))))
+    let extra = s.add_asset_bytes("extra.js", std.bytes.Bytes.into_vec(std.text.into_bytes(compact(std.sys.Fs.read_text("web/extra.js")?))))
     let shell = s.add_asset("shell.wasm", "target/wasm/shell.wasm")?
     let template = std.sys.Fs.read_text("web/page.html")?
     let all = tools()
@@ -173,7 +174,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
 
     let base = fill(template, [
         ("css", move css), ("font-text", text.clone()), ("font-head", head.clone()), ("font-stamp", stamp.clone()),
-        ("app", app.clone()), ("offline", offline.clone()), ("shell", shell.clone()),
+        ("app", app.clone()), ("offline", offline.clone()), ("extra", extra.clone()), ("shell", shell.clone()),
     ])
     let state = ""
     let routes: Vec<str> = ["/"]
@@ -195,7 +196,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.M
         s.add_html(route, move html, opts)
     }
     // The service worker's version changes whenever any page or file changes.
-    let sheets: Vec<str> = [text, head, stamp, app, offline, shell]
+    let sheets: Vec<str> = [text, head, stamp, app, offline, extra, shell]
     for w in wasm { sheets.push(w.1.clone()) }
     for name in ["/icon.svg", "/manifest.json", "/app-icon-192.png"] { sheets.push(name.clone()) }
     let sw = fill(std.sys.Fs.read_text("web/sw.js")?, [

@@ -1,0 +1,40 @@
+namespace csv.transpose
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("transposed.csv", [
+        csv.data(),
+        csv.pick("headings", "Output headings", "Generated|From column"),
+        csv.help(csv.optional(csv.line("column", "Heading source column", "name")), "Used only by From column. Its values must be unique and non-empty."),
+        csv.pick("include", "Include heading source as a data row", "No|Yes"),
+        csv.line("label", "First output column name", "field"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    if t.rows.len() > 199 { fail .Msg("Transpose at most 199 records (200 output columns).") }
+    let named = i.get("headings") == "From column"
+    let source = csv.col(t.head, i.get("column"))
+    if named && source == t.head.len() { fail .Msg("Choose an existing heading source column.") }
+    let head: Vec<str> = [i.get("label")]
+    for r in 0..t.rows.len() { head.push(if named { t.rows[r][source].clone() } else { "row_${r + 1}" }) }
+    if csv.any_blank(head) || !csv.unique(head) {
+        fail .Msg("Output headings must be non-empty and unique, including the first column name.")
+    }
+    let skip = named && i.get("include") == "No"
+    if skip && t.head.len() == 1 { fail .Msg("Include the heading source or provide another data column.") }
+    csv.recheck(i, head)?
+    let w = csv.sheet(i)
+    w.row(head)
+    for c in 0..t.head.len() {
+        if skip && c == source { continue }
+        w.cell(t.head[c])
+        for row in t.rows { w.cell(row[c]) }
+        w.end()
+    }
+    w.done()?
+}

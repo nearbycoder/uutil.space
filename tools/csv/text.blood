@@ -1,0 +1,59 @@
+/// Plain byte-loop text helpers. The standard library's are faster on long text, but their wide
+/// scanners would cost this bundle about 15 KB of code.
+namespace csv
+
+/// Byte offset of `part` at or after `from`, or `s.len()` when absent (or when both end there).
+@inline(never)
+pub fn seek(s: str, part: str, from: u64) -> u64 {
+    if part.is_empty() { return from }
+    let first = part.byte(0)
+    for i in from..s.len() {
+        if s.byte(i) == first && std.text.matches_at(s, i, part) { return i }
+    }
+    s.len()
+}
+
+pub fn has(s: str, part: str) -> bool { part.is_empty() || seek(s, part, 0) < s.len() }
+
+/// `text.split(sep)` for a non-empty separator.
+@inline(never)
+pub fn split(s: str, sep: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while true {
+        let at = seek(s, sep, from)
+        out.push(s[from..at].clone())
+        if at == s.len() { break }
+        from = at + sep.len()
+    }
+    out
+}
+
+@inline(never)
+pub fn join(parts: Vec<str>, sep: str) -> str {
+    let out = ""
+    for n in 0..parts.len() {
+        if n > 0 { kit.put(mut out, sep) }
+        kit.put(mut out, parts[n])
+    }
+    out
+}
+
+/// ASCII letters in the other case: `from` is `'a'` to raise or `'A'` to lower.
+@inline(never)
+pub fn recase(s: str, from: u8) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= from && c < from + 26 { c ^ 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Code points, as `Array.from(text).length` counts them.
+@inline(never)
+pub fn points(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.byte(i) < 128 || s.byte(i) >= 192 { n += 1 } }
+    n
+}

@@ -1,0 +1,16 @@
+{"id":"csv-markdown-table","cases":[
+{"action":0,"values":{},"out":["| name | team | score |\n| :--- | :--- | :--- |\n| Alex | Design | 92 |\n| Sam | Engineering | 88 |\n| Riley | Design |  |\n| Alex | Design | 92 |"]},
+{"action":0,"values":{"alignment":"Center","limit":"1"},"out":["| name | team | score |\n| :---: | :---: | :---: |\n| Alex | Design | 92 |\n\n_3 additional rows omitted._"]},
+{"action":0,"values":{"alignment":"Right","limit":"4"},"out":["| name | team | score |\n| ---: | ---: | ---: |\n| Alex | Design | 92 |\n| Sam | Engineering | 88 |\n| Riley | Design |  |\n| Alex | Design | 92 |"]},
+{"action":0,"values":{"input":"a,b\n<script>|**x**\\,\"y\r\nz\n&\"\n`_{}[]()#+.!|~-`,😀é"},"out":["| a | b |\n| :--- | :--- |\n| &lt;script&gt;\\|\\*\\*x\\*\\*\\\\ | y<br>z<br>&amp; |\n| \\`\\_\\{\\}\\[\\]\\(\\)\\#\\+\\.\\!\\|\\~\\-\\` | 😀é |"]},
+{"action":0,"values":{"input":"a,b\nx,\"1\r2\""},"out":["| a | b |\n| :--- | :--- |\n| x | 1\r2 |"]},
+{"action":0,"values":{"limit":"0"},"error":"Enter a whole number between 1 and 5000."},
+{"action":0,"values":{"limit":"5001"},"error":"Enter a whole number between 1 and 5000."},
+{"action":0,"values":{"limit":"1.5"},"error":"Enter a whole number between 1 and 5000."},
+{"action":0,"values":{"limit":"x"},"error":"Enter a whole number between 1 and 5000."},
+{"action":0,"values":{"limit":"1e2"},"out":["| name | team | score |\n| :--- | :--- | :--- |\n| Alex | Design | 92 |\n| Sam | Engineering | 88 |\n| Riley | Design |  |\n| Alex | Design | 92 |"]},
+{"action":0,"values":{"limit":" 2 "},"out":["| name | team | score |\n| :--- | :--- | :--- |\n| Alex | Design | 92 |\n| Sam | Engineering | 88 |\n\n_2 additional rows omitted._"]},
+{"action":0,"values":{"input":"h"},"out":["| h |\n| :--- |"]},
+{"action":0,"values":{"input":"a\tb\n1\t2","delimiter":"Tab"},"out":["| a | b |\n| :--- | :--- |\n| 1 | 2 |"]},
+{"action":0,"values":{"input":"a,b\n1"},"error":"Data row 1 has 1 cells; expected 2."}
+]}

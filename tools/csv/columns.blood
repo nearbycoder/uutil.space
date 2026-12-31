@@ -1,0 +1,41 @@
+namespace csv.columns
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("selected-columns.csv", [
+        csv.data(),
+        csv.help(csv.area("columns", "Column names (one per line)", "name\nscore"), "Names match headers exactly. Keep mode uses this order."),
+        csv.pick("mode", "Selection mode", "Keep|Remove"),
+        csv.area("rename", "Rename map (JSON object)", "{\"score\":\"points\"}"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let named = csv.cols(t.head, csv.names(i.get("columns")), "Choose unique column names that exist in the CSV header.")?
+    let keep = if i.get("mode") == "Keep" { named } else {
+        [c for c in csv.count_to(t.head.len()) if !named.contains(c)]
+    }
+    if keep.is_empty() { fail .Msg("Keep at least one column.") }
+    let heads = t.head.clone()
+    let problem = "Rename map must use existing column names and non-empty string values."
+    let .Obj(map) = kit.strict_json(i.get("rename"))? else { fail .Msg(move problem) }
+    for m in map.items {
+        let c = csv.col(t.head, m.0)
+        let name = if m.1 is .Str(s) { s.clone() } else { "" }
+        if c == t.head.len() || csv.blank(name) { fail .Msg(problem.clone()) }
+        heads[c] = move name
+    }
+    let head = [heads[c].clone() for c in keep]
+    if !csv.unique(head) { fail .Msg("Renamed headers must remain unique.") }
+    let w = csv.sheet(i)
+    w.row(head)
+    for row in t.rows {
+        for c in keep { w.cell(row[c]) }
+        w.end()
+    }
+    w.done()?
+}

@@ -1,0 +1,20 @@
+# tool-id  namespace  bundle
+csv-data-profiler         profile      csv
+csv-column-editor         columns      csv_rules
+csv-deduplicator          dedupe       csv_rules
+csv-markdown-table        to_markdown  csv
+csv-multi-sort            multi_sort   csv_rules
+csv-group-aggregate       group        csv
+csv-table-join            table_join   csv_rules
+csv-transpose             transpose    csv
+csv-unpivot               unpivot      csv_rules
+csv-row-filter            row_filter   csv_rules
+csv-cell-transform        transform    csv_rules
+csv-pivot-table           pivot        csv
+csv-keyed-diff            keyed_diff   csv
+csv-concatenate           concat       csv
+csv-seeded-sampler        sampler      csv
+json-to-csv               from_json    csv_convert
+csv-to-json               to_json      csv_convert
+mock-data-generator       mock         csv_convert
+markdown-table-formatter  pipe_table   csv_convert

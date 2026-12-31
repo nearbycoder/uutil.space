@@ -11,6 +11,7 @@ const tool = $("form[data-tool]");
 const shell = $("#shell");
 const toolId = tool?.dataset.tool || "";
 const answers = new Map();
+let again = false;
 
 /* ---------- Storage ---------- */
 
@@ -155,10 +156,14 @@ function before(e) {
 		e.stopImmediatePropagation();
 		return void run(form, e.submitter);
 	}
-	hidden(form, "_now", Date.now());
+	// A tool that asked for a fact runs again with the same clock and random bytes.
+	if (!again) {
+		hidden(form, "_now", Date.now());
+		hidden(form, "_seed", hex(64));
+	}
+	again = false;
 	hidden(form, "_tz", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 	hidden(form, "_loc", navigator.language || "en-US");
-	hidden(form, "_seed", hex(64));
 	if (form !== tool) {
 		hidden(form, "store", localStorage.getItem(KEY) || "");
 		hidden(form, "tool", toolId);
@@ -197,9 +202,10 @@ const effects = {
 		}
 		if (innerWidth < 900) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 	},
-	need(form, button, what) {
-		if (!answers.has(what)) answers.set(what, answer(what));
+	async need(form, button, what) {
+		if (!answers.has(what)) answers.set(what, (await extra()).answer(what));
 		hidden(form, `_?${what}`, answers.get(what));
+		again = true;
 		press(form, button);
 	},
 	set: (form, _b, key, value) => write(form.elements[key], value),
@@ -217,46 +223,6 @@ const effects = {
 	offline: async () => (await import(shell.dataset.offline)).paint($("#offline")),
 };
 
-/** Facts a tool may ask for: `zone:NAME:FROM:TO` and `date:MS:OPTIONS`. */
-function answer(what) {
-	const [kind, ...rest] = what.split(":");
-	try {
-		if (kind === "date") return new Intl.DateTimeFormat(navigator.language, JSON.parse(rest.slice(1).join(":"))).format(+rest[0]);
-		if (kind === "zone") return zone(rest[0], +rest[1], +rest[2]);
-	} catch {}
-	return "!";
-}
-function zone(timeZone, from, to) {
-	const f = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", era: "short" });
-	const n = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" });
-	const offset = (ms) => {
-		const p = {};
-		for (const { type, value } of f.formatToParts(ms)) p[type] = value;
-		const d = new Date(0);
-		d.setUTCFullYear(p.era[0] === "B" ? 1 - p.year : +p.year, p.month - 1, p.day);
-		return (d.setUTCHours(p.hour, p.minute, p.second) - ms) / 1000;
-	};
-	const label = (ms) => n.formatToParts(ms).find((p) => p.type === "timeZoneName").value.replaceAll(" ", "");
-	const start = Date.UTC(from, 0, 1) - 864e5 * 2;
-	let at = start;
-	let cur = offset(at);
-	const out = [`-9000000000000000 ${cur} ${label(at)}`];
-	for (const end = Date.UTC(to + 1, 0, 3); at < end; at += 864e5 * 14) {
-		const next = offset(at + 864e5 * 14);
-		if (next === cur) continue;
-		let lo = at / 1000;
-		let hi = lo + 86400 * 14;
-		while (hi - lo > 1) {
-			const mid = Math.floor((lo + hi) / 2);
-			if (offset(mid * 1000) === cur) lo = mid;
-			else hi = mid;
-		}
-		cur = next;
-		out.push(`${hi * 1000} ${cur} ${label(hi * 1000)}`);
-	}
-	return out.join(";");
-}
-
 /* ---------- Files ---------- */
 
 const TOO_BIG = "Keep files below 1 MB.";
@@ -264,47 +230,16 @@ async function readText(file) {
 	if (file.size > 1e6) throw TOO_BIG;
 	try { return new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); } catch { throw "Choose a UTF-8 text file."; }
 }
+/** Rarely needed: file formats and facts only the browser knows. */
+const extra = () => import(shell.dataset.extra);
 const readers = {
 	text: ([file]) => readText(file),
-	async texts(files) {
-		if (files.length > 10) throw "Choose at most 10 files.";
-		return JSON.stringify(await Promise.all(files.map(async (f) => {
-			try { return { name: f.name, text: await readText(f) }; } catch (e) { return { name: f.name, error: e }; }
-		})));
-	},
-	async dataurl([file]) {
-		if (file.size > 5e6) throw "Keep images below 5 MB.";
-		return new Promise((ok, no) => {
-			const r = new FileReader();
-			r.onload = () => ok(r.result);
-			r.onerror = () => no("This file could not be read.");
-			r.readAsDataURL(file);
-		});
-	},
-	async luma([file]) {
-		let bmp;
-		try { bmp = await createImageBitmap(file); } catch { throw "Choose an image file."; }
-		const k = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
-		const w = Math.max(1, Math.round(bmp.width * k));
-		const h = Math.max(1, Math.round(bmp.height * k));
-		const c = document.createElement("canvas");
-		c.width = w;
-		c.height = h;
-		const x = c.getContext("2d", { willReadFrequently: true });
-		x.fillStyle = "#fff";
-		x.fillRect(0, 0, w, h);
-		x.drawImage(bmp, 0, 0, w, h);
-		const d = x.getImageData(0, 0, w, h).data;
-		let s = "";
-		for (let i = 0; i < d.length; i += 4) s += String.fromCharCode((d[i] * 54 + d[i + 1] * 183 + d[i + 2] * 19) >> 8);
-		return `${w} ${h} ${btoa(s)}`;
-	},
 };
 async function take(input, files) {
 	if (!files.length) return;
 	try {
 		const target = input.dataset.for ? tool.elements[input.dataset.for] : input;
-		write(target, await readers[input.dataset.read || "text"]([...files]));
+		write(target, await ({ ...readers, ...(input.dataset.read && (await extra()).readers) })[input.dataset.read || "text"]([...files]));
 		toast(files.length > 1 ? `Loaded ${files.length} files` : `Loaded ${files[0].name}`);
 		if (tool.dataset.live) run(tool);
 		else if (input.dataset.for) run(tool, $$("button[name=_a]", tool)[input.dataset.run || 0]);

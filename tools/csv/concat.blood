@@ -1,0 +1,42 @@
+namespace csv.concat
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("combined.csv", [
+        csv.area("input", "First CSV", "name,team\nAlex,Design\nSam,Engineering"),
+        csv.area("second", "Second CSV", "team,name,location\nDesign,Riley,Remote"),
+        csv.delimiter(),
+        csv.pick("schema", "Column matching", "Union|Intersection|Require same columns"),
+        csv.pick("duplicates", "Identical output rows", "Keep|Remove"),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let a = csv.table(i, "input")?
+    let b = csv.table(i, "second")?
+    let schema = i.get("schema")
+    let shared = [h.clone() for h in a.head if b.head.contains(h)]
+    let head = a.head.clone()
+    if schema == "Require same columns" && (shared.len() != a.head.len() || shared.len() != b.head.len()) {
+        fail .Msg("Both files must have the same column names.")
+    }
+    if schema == "Intersection" { head = move shared }
+    else { for h in b.head { if !a.head.contains(h) { head.push(h.clone()) } } }
+    if head.is_empty() || head.len() > 200 { fail .Msg("Output must contain between 1 and 200 columns.") }
+    let distinct = i.get("duplicates") == "Remove"
+    let seen: Map<str, u64> = Map.new()
+    let all = csv.count_to(head.len())
+    let w = csv.sheet(i)
+    w.row(head)
+    for t in [a, b] {
+        let at = [csv.col(t.head, h) for h in head]
+        for row in t.rows {
+            let cells = [if c < row.len() { row[c].clone() } else { "" } for c in at]
+            if distinct && !csv.id(mut seen, csv.key_of(cells, all)).1 { continue }
+            w.row(cells)
+        }
+    }
+    w.done()?
+}

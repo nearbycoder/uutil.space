@@ -64,7 +64,7 @@ kbd{font:inherit;color:var(--ink3);border-bottom:1px solid var(--line)}
 .rail nav a{color:var(--ink2)}
 .rail nav a:hover{color:var(--ink)}
 .rail nav a::before{content:"▸";color:var(--red);margin-right:.6ch}
-.rail h3,.help h3{font-size:1em;color:var(--ink2);margin-top:.8em}
+.rail .related h2,.help h2{font-size:1em;color:var(--ink2);margin-top:.8em}
 .do{display:flex;flex-wrap:wrap;gap:.2em 1.4em}
 .do button{color:var(--ink3)}
 .do button:hover{color:var(--ink)}

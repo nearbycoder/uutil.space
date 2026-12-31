@@ -4,6 +4,25 @@ namespace registry
 pub fn spec(id: str) -> Option<kit.Spec> {
     match id {
         "json-format-validate" => .Some(core.json_format.spec()),
+        "csv-data-profiler" => .Some(csv.profile.spec()),
+        "csv-column-editor" => .Some(csv.columns.spec()),
+        "csv-deduplicator" => .Some(csv.dedupe.spec()),
+        "csv-markdown-table" => .Some(csv.to_markdown.spec()),
+        "csv-multi-sort" => .Some(csv.multi_sort.spec()),
+        "csv-group-aggregate" => .Some(csv.group.spec()),
+        "csv-table-join" => .Some(csv.table_join.spec()),
+        "csv-transpose" => .Some(csv.transpose.spec()),
+        "csv-unpivot" => .Some(csv.unpivot.spec()),
+        "csv-row-filter" => .Some(csv.row_filter.spec()),
+        "csv-cell-transform" => .Some(csv.transform.spec()),
+        "csv-pivot-table" => .Some(csv.pivot.spec()),
+        "csv-keyed-diff" => .Some(csv.keyed_diff.spec()),
+        "csv-concatenate" => .Some(csv.concat.spec()),
+        "csv-seeded-sampler" => .Some(csv.sampler.spec()),
+        "json-to-csv" => .Some(csv.from_json.spec()),
+        "csv-to-json" => .Some(csv.to_json.spec()),
+        "mock-data-generator" => .Some(csv.mock.spec()),
+        "markdown-table-formatter" => .Some(csv.pipe_table.spec()),
         _ => .None,
     }
 }
@@ -11,6 +30,25 @@ pub fn spec(id: str) -> Option<kit.Spec> {
 pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
     match i.id {
         "json-format-validate" => try { core.json_format.run(i)? },
+        "csv-data-profiler" => try { csv.profile.run(i)? },
+        "csv-column-editor" => try { csv.columns.run(i)? },
+        "csv-deduplicator" => try { csv.dedupe.run(i)? },
+        "csv-markdown-table" => try { csv.to_markdown.run(i)? },
+        "csv-multi-sort" => try { csv.multi_sort.run(i)? },
+        "csv-group-aggregate" => try { csv.group.run(i)? },
+        "csv-table-join" => try { csv.table_join.run(i)? },
+        "csv-transpose" => try { csv.transpose.run(i)? },
+        "csv-unpivot" => try { csv.unpivot.run(i)? },
+        "csv-row-filter" => try { csv.row_filter.run(i)? },
+        "csv-cell-transform" => try { csv.transform.run(i)? },
+        "csv-pivot-table" => try { csv.pivot.run(i)? },
+        "csv-keyed-diff" => try { csv.keyed_diff.run(i)? },
+        "csv-concatenate" => try { csv.concat.run(i)? },
+        "csv-seeded-sampler" => try { csv.sampler.run(i)? },
+        "json-to-csv" => try { csv.from_json.run(i)? },
+        "csv-to-json" => try { csv.to_json.run(i)? },
+        "mock-data-generator" => try { csv.mock.run(i)? },
+        "markdown-table-formatter" => try { csv.pipe_table.run(i)? },
         _ => .Err(.Msg("Unknown tool.")),
     }
 }
@@ -19,6 +57,25 @@ pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
 pub fn bundle(id: str) -> str {
     match id {
         "json-format-validate" => "core",
+        "csv-data-profiler" => "csv",
+        "csv-column-editor" => "csv_rules",
+        "csv-deduplicator" => "csv_rules",
+        "csv-markdown-table" => "csv",
+        "csv-multi-sort" => "csv_rules",
+        "csv-group-aggregate" => "csv",
+        "csv-table-join" => "csv_rules",
+        "csv-transpose" => "csv",
+        "csv-unpivot" => "csv_rules",
+        "csv-row-filter" => "csv_rules",
+        "csv-cell-transform" => "csv_rules",
+        "csv-pivot-table" => "csv",
+        "csv-keyed-diff" => "csv",
+        "csv-concatenate" => "csv",
+        "csv-seeded-sampler" => "csv",
+        "json-to-csv" => "csv_convert",
+        "csv-to-json" => "csv_convert",
+        "mock-data-generator" => "csv_convert",
+        "markdown-table-formatter" => "csv_convert",
         _ => "",
     }
 }

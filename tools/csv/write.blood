@@ -1,0 +1,164 @@
+/// Writing CSV as Papa Parse does, and indented JSON without building a value first.
+namespace csv
+
+/// Stop assembling here: more bytes than this is always over the 2,000,000 character limit.
+pub const FULL: u64 = 6_000_000
+/// The same stop for the two converters that had no limit.
+pub const HUGE: u64 = 64_000_000
+
+/// Builds one CSV document cell by cell.
+pub struct Sheet {
+    pub out: str = ""
+    /// Prefix formula-like cells with an apostrophe.
+    pub protect: bool = false
+    pub eol: str = "\n"
+    pub full: u64 = FULL
+    priv mid: bool = false
+}
+
+/// A sheet that follows the `formulas` field.
+pub fn sheet(i: kit.Input) -> Sheet { Sheet { protect: i.get("formulas") != "Preserve" } }
+
+/// Papa Parse's default output, for the converters that had no size limit.
+pub fn crlf_sheet() -> Sheet { Sheet { eol: "\r\n", full: HUGE } }
+
+/// The original's `/^[=+\-@\t\r].*$/`, in which `.` stops at a line break.
+priv fn is_formula(s: str) -> bool {
+    let c = s.byte(0)
+    if c != '=' && c != '+' && c != '-' && c != '@' && c != '\t' && c != '\r' { return false }
+    for i in 1..s.len() { if s.byte(i) == '\n' || s.byte(i) == '\r' { return false } }
+    !has(s, "\u{2028}") && !has(s, "\u{2029}")
+}
+
+@inline(never)
+pub fn Sheet.cell(mut w: Sheet, s: str) {
+    if w.out.len() > w.full { return }
+    if w.mid { kit.put(mut w.out, ",") }
+    w.mid = true
+    if s.is_empty() { return }
+    let guard = w.protect && is_formula(s)
+    let quote = guard || s.byte(0) == ' ' || s.byte(s.len() - 1) == ' ' || has(s, "\u{feff}")
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == ',' || c == '\n' || c == '\r' { quote = true }
+    }
+    if !quote { kit.put(mut w.out, s); return }
+    kit.put(mut w.out, if guard { "\"'" } else { "\"" })
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == '"' {
+            kit.put(mut w.out, s[from..i + 1])
+            from = i
+        }
+    }
+    kit.put(mut w.out, s[from..s.len()])
+    kit.put(mut w.out, "\"")
+}
+
+pub fn Sheet.end(mut w: Sheet) {
+    w.mid = false
+    kit.put(mut w.out, w.eol)
+}
+
+pub fn Sheet.row(mut w: Sheet, cells: Vec<str>) {
+    for c in cells { w.cell(c) }
+    w.end()
+}
+
+/// The text without the last line break.
+pub fn Sheet.text(w: Sheet) -> str {
+    if w.out.len() < w.eol.len() { return "" }
+    w.out[0..w.out.len() - w.eol.len()].clone()
+}
+
+pub fn Sheet.done(w: Sheet) -> kit.Out fails { kit.Fail } { done(w.text())? }
+
+/// Writes a table with the `formulas` setting.
+pub fn save(i: kit.Input, head: Vec<str>, rows: Vec<Vec<str>>) -> kit.Out fails { kit.Fail } {
+    let w = sheet(i)
+    w.row(head)
+    for row in rows { w.row(row) }
+    w.done()?
+}
+
+/// Formula protection can make two headings equal, so written headings are read back.
+pub fn recheck(i: kit.Input, head: Vec<str>) fails { kit.Fail } {
+    let w = sheet(i)
+    w.row(head)
+    let _ = parse(w.text(), ',')?
+}
+
+/// The original's result limit.
+pub fn done(move s: str) -> kit.Out fails { kit.Fail } {
+    if s.len() > 2_000_000 && kit.js_len(s) > 2_000_000 {
+        fail .Msg("Result exceeds 2 MB. Reduce the input or output size.")
+    }
+    kit.text(move s)
+}
+
+/// `JSON.stringify(value, null, 2)`, written as the value is visited.
+pub struct Js {
+    pub out: str = ""
+    priv depth: u64 = 0
+    priv empty: bool = true
+}
+
+pub fn js() -> Js { Js {} }
+
+priv fn Js.line(mut j: Js) {
+    kit.put(mut j.out, "\n")
+    for _d in 0..j.depth { kit.put(mut j.out, "  ") }
+}
+
+/// Starts an array element.
+pub fn Js.item(mut j: Js) {
+    if !j.empty { kit.put(mut j.out, ",") }
+    j.empty = false
+    j.line()
+}
+
+/// Starts a member; its value follows.
+pub fn Js.key(mut j: Js, name: str) {
+    j.item()
+    kit.push_json_str(mut j.out, name)
+    kit.put(mut j.out, ": ")
+}
+
+pub fn Js.open(mut j: Js, bracket: str) {
+    kit.put(mut j.out, bracket)
+    j.depth += 1
+    j.empty = true
+}
+
+pub fn Js.close(mut j: Js, bracket: str) {
+    j.depth -= 1
+    if !j.empty { j.line() }
+    j.empty = false
+    kit.put(mut j.out, bracket)
+}
+
+pub fn Js.str(mut j: Js, s: str) { kit.push_json_str(mut j.out, s) }
+
+pub fn Js.num(mut j: Js, x: f64) {
+    if x != x || x.abs() > 1.7976931348623157e308 { kit.put(mut j.out, "null") } else { kit.push_num(mut j.out, x) }
+}
+
+pub fn Js.count(mut j: Js, name: str, n: u64) {
+    j.key(name)
+    std.text.push_u64(mut j.out, n)
+}
+
+/// An array of strings under `name`.
+pub fn Js.list(mut j: Js, name: str, xs: Vec<str>) {
+    j.key(name)
+    j.open("[")
+    for x in xs { j.item(); j.str(x) }
+    j.close("]")
+}
+
+/// `{heading: cell, …}` with columns in the given order (see `js_order`).
+pub fn Js.record(mut j: Js, head: Vec<str>, order: Vec<u64>, row: Vec<str>) {
+    j.open("{")
+    for c in order { j.key(head[c]); j.str(row[c]) }
+    j.close("}")
+}

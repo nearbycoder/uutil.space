@@ -1,0 +1,82 @@
+namespace csv.row_filter
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("filtered.csv", [
+        csv.data(),
+        csv.area("rules", "Filter rules (JSON)", "[{\"column\":\"team\",\"operator\":\"equals\",\"value\":\"Design\"},{\"column\":\"score\",\"operator\":\">=\",\"value\":\"90\"}]"),
+        csv.pick("combine", "Combine rules", "All|Any"),
+        csv.pick("keep", "Output rows", "Matching|Non-matching"),
+        csv.pick("case", "Text comparison", "Case sensitive|Ignore case"),
+        csv.pick("trim", "Comparison whitespace", "Trim|Preserve"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+priv fn numeric(s: str) -> f64 fails { kit.Fail } {
+    let .Some(x) = csv.decimal(s) else { fail .Msg("Numeric comparisons require finite decimal values.") }
+    if !csv.is_safe(x) {
+        fail .Msg("Numeric comparison exceeds the safe integer range; use exact text equality for large identifiers.")
+    }
+    x
+}
+
+priv const OPS: str = "empty|not empty|equals|not equals|contains|starts with|ends with|<|<=|>|>="
+/// The first numeric entry of `OPS`.
+priv const LESS: u64 = 7
+
+/// One rule against one cell.
+priv fn holds(op: u64, s: str, want: str) -> bool fails { kit.Fail } {
+    if op < 2 { return s.is_empty() == (op == 0) }
+    if op < 4 { return (s == want) == (op == 2) }
+    if op == 4 { return csv.has(s, want) }
+    if op < LESS {
+        if s.len() < want.len() { return false }
+        return std.text.matches_at(s, if op == 5 { 0 } else { s.len() - want.len() }, want)
+    }
+    if csv.blank(s) { return false }
+    let a = numeric(s)?
+    let b = numeric(want)?
+    if a == b { op % 2 == 0 } else { (a < b) == (op < LESS + 2) }
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let trimmed = i.get("trim") == "Trim"
+    let at: Vec<u64> = []
+    let ops: Vec<u64> = []
+    let want: Vec<str> = []
+    let known = csv.split(OPS, "|")
+    for r in csv.json_steps(i.get("rules"), "Provide 1–20 filter rules.")? {
+        let c = csv.col(t.head, csv.text_of(r, "column") ?? "")
+        let op = csv.col(known, csv.text_of(r, "operator") ?? "")
+        if c == t.head.len() || op == known.len() { fail .Msg("Each rule needs an existing column and supported operator.") }
+        let value = csv.text_of(r, "value")
+        if op < 2 { value = .Some("") }
+        let .Some(v) = value else { fail .Msg("Rule values must be strings.") }
+        if trimmed { v = csv.trim(v) }
+        if op >= LESS { let _ = numeric(v)? }
+        at.push(c)
+        ops.push(op)
+        want.push(move v)
+    }
+    // Rule values and cells are prepared together so the page is asked at most once.
+    let all = want.clone()
+    all.append_move(csv.cells(t.rows, at, trimmed))
+    if i.get("case") == "Ignore case" { csv.each(i.env, "toLowerCase", mut all)? }
+    let any = i.get("combine") == "Any"
+    let matching = i.get("keep") == "Matching"
+    let w = csv.sheet(i)
+    w.row(t.head)
+    for r in 0..t.rows.len() {
+        let hit = !any
+        for k in 0..ops.len() {
+            if holds(ops[k], all[(r + 1) * ops.len() + k], all[k])? != hit { hit = any } 
+        }
+        if hit == matching { w.row(t.rows[r]) }
+    }
+    csv.recheck(i, t.head)?
+    w.done()?
+}

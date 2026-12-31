@@ -1,0 +1,17 @@
+{"id":"csv-deduplicator","cases":[
+{"action":0,"values":{},"out":["name,team,score\nAlex,Design,92\nSam,Engineering,88\nRiley,Design,"]},
+{"action":0,"values":{"input":"name,value\nAlex,1\nSam,2\nAlex,3","mode":"First occurrence"},"out":["name,value\nAlex,1\nSam,2"]},
+{"action":0,"values":{"input":"name,value\nAlex,1\nSam,2\nAlex,3","mode":"Last occurrence"},"out":["name,value\nSam,2\nAlex,3"]},
+{"action":0,"values":{"input":"name,value\nAlex,1\nSam,2\nAlex,3","mode":"Duplicate groups"},"out":["name,value\nAlex,1\nAlex,3"]},
+{"action":0,"values":{"input":"name,value\nAlex,1\nSam,2\nAlex,3","mode":"Unique only"},"out":["name,value\nSam,2"]},
+{"action":0,"values":{"keys":""},"out":["name,team,score\nAlex,Design,92\nSam,Engineering,88\nRiley,Design,"]},
+{"action":0,"values":{"keys":"team\nscore\n"},"out":["name,team,score\nAlex,Design,92\nSam,Engineering,88\nRiley,Design,"]},
+{"action":0,"values":{"input":"name\n Alex \nalex","compare":"Trim and ignore case"},"out":["name\n\" Alex \""]},
+{"action":0,"values":{"input":"name\nÉCOLE\nécole\n\u00a0École　\nΟΔΟΣ\nοδος\nİ\ni\u0307","compare":"Trim and ignore case"},"env":{"have":{"text:toLowerCase:[\"ÉCOLE\",\"école\",\"École\",\"ΟΔΟΣ\",\"οδος\",\"İ\",\"i\u0307\"]":"[\"école\",\"école\",\"école\",\"οδος\",\"οδος\",\"i\u0307\",\"i\u0307\"]"}},"out":["name\nÉCOLE\nΟΔΟΣ\nİ"]},
+{"action":0,"values":{"input":"a,b\n\"x\"\",\"\"y\",z\nx,\"y\"\",\"\"z\"","keys":"a\nb"},"out":["a,b\n\"x\"\",\"\"y\",z\nx,\"y\"\",\"\"z\""]},
+{"action":0,"values":{"keys":"missing"},"error":"Key columns must be unique existing headers."},
+{"action":0,"values":{"keys":"name\nname"},"error":"Key columns must be unique existing headers."},
+{"action":0,"values":{"input":"name,v\n=1,2\n=1,3","formulas":"Preserve"},"out":["name,v\n=1,2"]},
+{"action":0,"values":{"input":"name,v\n=1,2\n=1,3"},"out":["name,v\n\"'=1\",2"]},
+{"action":0,"values":{"input":"name"},"out":["name"]}
+]}

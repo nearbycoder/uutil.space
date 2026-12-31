@@ -1,0 +1,87 @@
+namespace csv.table_join
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("joined.csv", [
+        csv.area("input", "Left CSV table", "id,name\n1,Alex\n2,Sam\n3,Riley"),
+        csv.area("right", "Right CSV table", "id,team\n1,Design\n2,Engineering\n4,Operations"),
+        csv.area("leftKeys", "Left key columns (one per line)", "id"),
+        csv.area("rightKeys", "Right key columns (one per line)", "id"),
+        csv.preset(csv.pick("join", "Join type", "Inner|Left|Full"), "Left"),
+        csv.pick("matching", "Key comparison", "Exact|Trim|Trim and ignore case"),
+        csv.pick("blanks", "Blank keys", "Never match|Match"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+priv const NONE: u64 = 1_000_000
+
+priv fn key_columns(i: kit.Input, key: str, head: Vec<str>) -> Vec<u64> fails { kit.Fail } {
+    let problem = "Join keys must be unique existing column names."
+    let at = csv.cols(head, csv.names(i.get(key)), problem)?
+    if at.is_empty() { fail .Msg(move problem) }
+    at
+}
+
+/// The group number of every row's key, or `NONE` for a blank key that must not match.
+priv fn groups(i: kit.Input, rows: Vec<Vec<str>>, at: Vec<u64>, mut ids: Map<str, u64>) -> Vec<u64> fails { kit.Fail } {
+    let how = i.get("matching")
+    let cells = csv.cells(rows, at, how != "Exact")
+    if how == "Trim and ignore case" { csv.each(i.env, "toLowerCase", mut cells)? }
+    let never = i.get("blanks") == "Never match"
+    let part = csv.count_to(at.len())
+    let out: Vec<u64> = []
+    for r in 0..rows.len() {
+        let skip = false
+        for c in 0..part.len() {
+            part[c] = r * at.len() + c
+            if never && cells[part[c]].is_empty() { skip = true }
+        }
+        out.push(if skip { NONE } else { csv.id(mut ids, csv.key_of(cells, part)).0 })
+    }
+    out
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let left = csv.table(i, "input")?
+    let right = csv.table(i, "right")?
+    let lk = key_columns(i, "leftKeys", left.head)?
+    let rk = key_columns(i, "rightKeys", right.head)?
+    if lk.len() != rk.len() { fail .Msg("Left and right need the same number of key columns.") }
+    let ids: Map<str, u64> = Map.new()
+    let of_right = groups(i, right.rows, rk, mut ids)?
+    let members: Vec<Vec<u64>> = []
+    for r in 0..of_right.len() {
+        let g = of_right[r]
+        if g == NONE { continue }
+        if g == members.len() { members.push([]) }
+        members[g].push(r)
+    }
+    let of_left = groups(i, left.rows, lk, mut ids)?
+    let join = i.get("join")
+    let pairs: Vec<(u64, u64)> = []
+    let used = Vec.filled<bool>(right.rows.len(), false)
+    for l in 0..left.rows.len() {
+        let g = of_left[l]
+        if g < members.len() {
+            for r in members[g] { pairs.push((l, r)); used[r] = true }
+        } else if join != "Inner" {
+            pairs.push((l, NONE))
+        }
+        if pairs.len() > 10_000 { break }
+    }
+    if join == "Full" { for r in 0..used.len() { if !used[r] { pairs.push((NONE, r)) } } }
+    if pairs.len() > 10_000 { fail .Msg("Join exceeds 10,000 output rows. Deduplicate or narrow the input keys.") }
+    let w = csv.sheet(i)
+    for h in left.head { w.cell("left.$h") }
+    for h in right.head { w.cell("right.$h") }
+    w.end()
+    for p in pairs {
+        for c in 0..left.head.len() { w.cell(if p.0 == NONE { "" } else { left.rows[p.0][c].clone() }) }
+        for c in 0..right.head.len() { w.cell(if p.1 == NONE { "" } else { right.rows[p.1][c].clone() }) }
+        w.end()
+    }
+    w.done()?
+}

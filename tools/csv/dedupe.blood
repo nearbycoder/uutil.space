@@ -1,0 +1,46 @@
+namespace csv.dedupe
+
+@inline(never)
+pub fn spec() -> kit.Spec {
+    csv.form("deduplicated.csv", [
+        csv.data(),
+        csv.optional(csv.area("keys", "Key columns (one per line, blank for entire row)", "name")),
+        csv.pick("mode", "Rows to retain", "First occurrence|Last occurrence|Duplicate groups|Unique only"),
+        csv.pick("compare", "Comparison", "Exact|Trim and ignore case"),
+        csv.delimiter(),
+        csv.formulas(),
+    ])
+}
+
+@inline(never)
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let t = csv.table(i, "input")?
+    let at = csv.cols(t.head, csv.names(i.get("keys")), "Key columns must be unique existing headers.")?
+    if at.is_empty() { at = csv.count_to(t.head.len()) }
+    let loose = i.get("compare") != "Exact"
+    let cells = csv.cells(t.rows, at, loose)
+    if loose { csv.each(i.env, "toLowerCase", mut cells)? }
+    let groups: Map<str, u64> = Map.new()
+    let of: Vec<u64> = []
+    // First row, last row and size of each group.
+    let info: Vec<(u64, u64, u64)> = []
+    let part = csv.count_to(at.len())
+    for r in 0..t.rows.len() {
+        for c in 0..part.len() { part[c] = r * at.len() + c }
+        let (g, fresh) = csv.id(mut groups, csv.key_of(cells, part))
+        of.push(g)
+        if fresh { info.push((r, r, 1)) } else { info[g] = (info[g].0, r, info[g].2 + 1) }
+    }
+    let mode = i.get("mode")
+    let w = csv.sheet(i)
+    w.row(t.head)
+    for r in 0..t.rows.len() {
+        let g = info[of[r]]
+        let keep = if mode == "First occurrence" { g.0 == r }
+            else if mode == "Last occurrence" { g.1 == r }
+            else if mode == "Duplicate groups" { g.2 > 1 }
+            else { g.2 == 1 }
+        if keep { w.row(t.rows[r]) }
+    }
+    w.done()?
+}

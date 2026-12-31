@@ -11,7 +11,11 @@ Workspace {
         "shell",
         "server",
         "tools/core",
+        "tools/csv",
         "wasm/core",
+        "wasm/csv",
+        "wasm/csv_convert",
+        "wasm/csv_rules",
         "wasm/shell",
     ]
     // The HTTP server uses the clock, certificate files and sockets.
