@@ -9,7 +9,7 @@ priv fn table(left: str, right: str, layout: str, detail: str) -> str fails { ki
     let i = kit.Input { id: "text-diff" }
     i.values = [("left", left.clone()), ("right", right.clone()), ("layout", layout.clone()), ("detail", detail.clone())]
     let out = time.diff.run(i)?
-    for b in out.blocks { if b is .Markup(m) { return m.clone() } }
+    for b in out.blocks { if b is .Markup(m) && m.starts_with("<table") { return m.clone() } }
     ""
 }
 
