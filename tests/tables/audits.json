@@ -1,0 +1,11 @@
+[
+{"in":"HTTP/2 200\nContent-Security-Policy: default-src 'self'; script-src 'self'\nStrict-Transport-Security: max-age=31536000; includeSubDomains\nX-Content-Type-Options: nosniff\nReferrer-Policy: strict-origin-when-cross-origin","score":67,"present":4},
+{"in":"","score":0,"present":0},
+{"in":"nonsense","score":0,"present":0},
+{"in":"Content-Security-Policy: script-src 'Unsafe-Inline' 'unsafe-eval'\r\nX-Content-Type-Options: sniff","score":33,"present":2},
+{"in":"content-security-policy: default-src 'self'\nstrict-transport-security: max-age=1\nx-content-type-options: NoSniff\nreferrer-policy: no-referrer\npermissions-policy: camera=()\nx-frame-options: DENY","score":100,"present":6},
+{"in":"X-Frame-Options:\nReferrer-Policy: a\nReferrer-Policy: ","score":0,"present":0},
+{"in":"HTTP/1.1 200 X-Frame-Options: DENY\nhttp/1.12 200: x\n  Permissions-Policy : é  ","score":17,"present":1},
+{"in":": x\nX-Content-Type-Options: nosniff, nosniff","score":17,"present":1},
+{"in":"HTTP/2 200 x-frame-options: a\nHTTP/2 20: x","score":0,"present":0}
+]

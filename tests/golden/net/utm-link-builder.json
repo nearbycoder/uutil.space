@@ -1,0 +1,21 @@
+{"id": "utm-link-builder", "cases": [
+{"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta#quickstart"]},
+{"values":{"campaign":"launch & learn"},"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=launch+%26+learn&utm_content=primary-cta#quickstart"]},
+{"values":{"campaign":"  é 💡 日本  "},"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=%C3%A9+%F0%9F%92%A1+%E6%97%A5%E6%9C%AC&utm_content=primary-cta#quickstart"]},
+{"values":{"campaign":"a+b=c%"},"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=a%2Bb%3Dc%25&utm_content=primary-cta#quickstart"]},
+{"values":{"existing":"Preserve existing","url":"https://example.com/?utm_source=old&utm_term=remove"},"out":["https://example.com/?utm_source=old&utm_term=remove&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]},
+{"values":{"url":"https://example.com/?utm_source=old&utm_term=remove&utm_source=older"},"out":["https://example.com/?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]},
+{"values":{"url":"https://example.com/?q=a b&utm_source=1&utm_medium=1&utm_campaign=1&utm_term=1&utm_content=1","existing":"Preserve existing"},"out":["https://example.com/?q=a%20b&utm_source=1&utm_medium=1&utm_campaign=1&utm_term=1&utm_content=1"]},
+{"values":{"url":"javascript:alert(1)"},"error":"Use an HTTP(S) URL without embedded credentials."},
+{"values":{"url":"https://user:pass@example.com"},"error":"Use an HTTP(S) URL without embedded credentials."},
+{"values":{"url":"not a url"},"error":true},
+{"values":{"url":"  https://EXAMPLE.com  "},"out":["https://example.com/?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]},
+{"values":{"url":"https://example.com/p?x=1%20'2#frag"},"out":["https://example.com/p?x=1+%272&utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta#frag"]},
+{"values":{"url":"/relative"},"error":true},
+{"values":{"url":"http://[::1]:8080/?a"},"out":["http://[::1]:8080/?a=&utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]},
+{"values":{"url":"mailto:x@y.z"},"error":"Use an HTTP(S) URL without embedded credentials."},
+{"values":{"url":"\r\nhttps://x.test\r\n"},"out":["https://x.test/?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]},
+{"values":{"content":"","term":"running shoes"},"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_term=running+shoes#quickstart"]},
+{"values":{"content":" ","term":"﻿x"},"out":["https://example.com/docs?ref=guide&utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_term=x#quickstart"]},
+{"values":{"url":"https://münchen.example/"},"env":{"have":{"hosts:münchen.example":"xn--mnchen-3ya.example"}},"out":["https://xn--mnchen-3ya.example/?utm_source=newsletter&utm_medium=email&utm_campaign=autumn-launch&utm_content=primary-cta"]}
+]}

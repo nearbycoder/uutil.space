@@ -1,0 +1,36 @@
+namespace net.url_canonical
+
+pub fn spec() -> kit.Spec {
+    net.form.single(
+        [
+            net.form.line("in", net.form.Names { label: "URL to canonicalize", title: "Source URL" }, "https://Example.com/docs/?utm_source=newsletter&b=2&a=1#install", "https://example.com/path?b=2&a=1"),
+            net.form.check("tracking", "Remove tracking"),
+            net.form.check("fragment", "Remove fragment"),
+            net.form.check("slash", "Trim trailing slash"),
+        ],
+        "Canonicalize URL",
+        "canonical-url.txt",
+    )
+}
+
+priv fn is_tracking(key: str) -> bool {
+    let k = net.js.ascii_lower(key)
+    net.js.has_at(k, 0, "utm_") || match k { "fbclid" | "gclid" | "mc_cid" | "mc_eid" | "ref" => true, _ => false }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let u = net.url.parse(net.js.trim(i.get("in")), .None, i.env)?
+    if !u.is_web() { fail net.js.err("Only HTTP and HTTPS URLs can be canonicalized.") }
+    if u.has_login() { fail net.js.err("URLs containing embedded credentials are not accepted.") }
+    let list = net.params.of(u)
+    if i.on("tracking") { list = [(p.0.clone(), p.1.clone()) for p in list if !is_tracking(p.0)] }
+    let order = net.js.rank([p.0.clone() for p in list])
+    net.params.store(mut u, [(list[n].0.clone(), list[n].1.clone()) for n in order])
+    if i.on("fragment") { u.fragment = .None }
+    if i.on("slash") {
+        let end = u.path.len()
+        while end > 1 && u.path.byte(end - 1) == '/' { end -= 1 }
+        u.path = u.path[0..end].clone()
+    }
+    kit.text(u.href())
+}

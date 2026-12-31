@@ -1,0 +1,59 @@
+/// The two reference lists: HTTP statuses and MIME types.
+namespace net.lookups
+
+priv const STATUSES: str = "100 Continue\n101 Switching Protocols\n102 Processing\n103 Early Hints\n200 OK\n201 Created\n202 Accepted\n203 Non-Authoritative Information\n204 No Content\n205 Reset Content\n206 Partial Content\n207 Multi-Status\n208 Already Reported\n226 IM Used\n300 Multiple Choices\n301 Moved Permanently\n302 Found\n303 See Other\n304 Not Modified\n307 Temporary Redirect\n308 Permanent Redirect\n400 Bad Request\n401 Unauthorized\n402 Payment Required\n403 Forbidden\n404 Not Found\n405 Method Not Allowed\n406 Not Acceptable\n407 Proxy Authentication Required\n408 Request Timeout\n409 Conflict\n410 Gone\n411 Length Required\n412 Precondition Failed\n413 Content Too Large\n414 URI Too Long\n415 Unsupported Media Type\n416 Range Not Satisfiable\n417 Expectation Failed\n418 I'm a Teapot\n421 Misdirected Request\n422 Unprocessable Content\n423 Locked\n424 Failed Dependency\n425 Too Early\n426 Upgrade Required\n428 Precondition Required\n429 Too Many Requests\n431 Request Header Fields Too Large\n451 Unavailable For Legal Reasons\n500 Internal Server Error\n501 Not Implemented\n502 Bad Gateway\n503 Service Unavailable\n504 Gateway Timeout\n505 HTTP Version Not Supported\n506 Variant Also Negotiates\n507 Insufficient Storage\n508 Loop Detected\n510 Not Extended\n511 Network Authentication Required"
+
+priv const TYPES: str = "application/json .json\napplication/ld+json .jsonld\napplication/pdf .pdf\napplication/wasm .wasm\napplication/xml .xml\napplication/zip .zip\napplication/gzip .gz\napplication/octet-stream .bin\napplication/vnd.api+json .jsonapi\napplication/x-tar .tar\napplication/x-www-form-urlencoded\nfont/otf .otf\nfont/ttf .ttf\nfont/woff .woff\nfont/woff2 .woff2\nimage/avif .avif\nimage/gif .gif\nimage/jpeg .jpg, .jpeg\nimage/png .png\nimage/svg+xml .svg\nimage/webp .webp\ntext/css .css\ntext/csv .csv\ntext/html .html, .htm\ntext/javascript .js, .mjs\ntext/markdown .md, .markdown\ntext/plain .txt, .log\nvideo/mp4 .mp4\nvideo/webm .webm\naudio/mpeg .mp3\naudio/ogg .ogg"
+
+priv fn live(move field: kit.Field) -> kit.Spec { kit.Spec { fields: [move field], live: true } }
+
+pub fn status_spec() -> kit.Spec {
+    live(net.form.line("q", net.form.Names { label: "HTTP status search", title: "Code, name, or response class" }, "gateway", "404, gateway, client error..."))
+}
+
+pub fn mime_spec() -> kit.Spec {
+    live(net.form.line("q", net.form.Names { label: "MIME type search", title: "Media type search" }, "json", ".svg, application, markdown..."))
+}
+
+/// A count and a table, or a note that nothing matched.
+priv fn found(move rows: Vec<Vec<str>>, head: str, count: str, none: str) -> kit.Out {
+    if rows.is_empty() { return kit.blocks([.Note { text: "$count $none" }]) }
+    kit.blocks([.Note { text: count.clone() }, .Table { head: net.js.split(head, '|'), rows: move rows }])
+}
+
+pub fn statuses(i: kit.Input) -> kit.Out {
+    let query = i.get("q")
+    let q = net.js.ascii_lower(net.js.trim(query))
+    let rows: Vec<Vec<str>> = []
+    for line in net.js.split(STATUSES, '\n') {
+        let class = match line.byte(0) {
+            '1' => "Informational",
+            '2' => "Success",
+            '3' => "Redirection",
+            '4' => "Client Error",
+            _ => "Server Error",
+        }
+        let hit = net.js.has_at(line[0..3], 0, q) || net.js.has(net.js.ascii_lower(line[4..]), q) || net.js.has(net.js.ascii_lower(class), q)
+        if hit { rows.push([line[0..3].clone(), line[4..].clone(), class.clone()]) }
+    }
+    let count = "${rows.len()} ${if rows.len() == 1 { "status" } else { "statuses" }} found."
+    found(move rows, "Code|Name|Class", count, "No matching HTTP statuses.")
+}
+
+pub fn types(i: kit.Input) -> kit.Out {
+    let query = i.get("q")
+    let q = net.js.ascii_lower(net.js.trim(query))
+    let bare: view str = if net.js.has_at(q, 0, ".") { q[1..] } else { q[0..] }
+    let rows: Vec<Vec<str>> = []
+    for line in net.js.split(TYPES, '\n') {
+        let cut = net.js.find(line, ' ', 0)
+        let hit = net.js.has(line[0..cut], bare)
+        let ends: str = if cut < line.len() { line[cut + 1..].clone() } else { "" }
+        // Extensions are stored as shown; compare them without their dots.
+        for e in net.js.split(ends, ' ') { if !e.is_empty() && net.js.has(e[1..net.js.find(e, ',', 0)], bare) { hit = true } }
+        if ends.is_empty() { ends = "No conventional file extension" }
+        if hit { rows.push([line[0..cut].clone(), move ends]) }
+    }
+    let count = "${rows.len()} ${if rows.len() == 1 { "match" } else { "matches" }} in the local reference."
+    found(move rows, "Media type|Extensions", count, "No matching MIME types.")
+}

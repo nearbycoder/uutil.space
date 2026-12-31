@@ -1,0 +1,189 @@
+namespace net.curl
+
+pub fn spec() -> kit.Spec {
+    let area = net.form.area("in", net.form.Names { label: "curl ...", title: "cURL input" }, "curl -X GET https://api.github.com/users/octocat")
+    area.optional = true
+    let target = net.form.pick("target", "Target language", "node-fetch")
+    target.kind = .Select([
+        ("node-fetch", "Node Fetch"), ("javascript", "JavaScript (fetch)"), ("python", "Python (requests)"), ("go", "Go"),
+        ("php", "PHP"),
+    ])
+    net.form.single([move area, move target], "Convert", "request.txt")
+}
+
+/// Splits like a shell: quotes group, a backslash escapes outside single quotes.
+priv fn tokens(input: str) -> Vec<str> fails { kit.Fail } {
+    let out: Vec<str> = []
+    let token = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < input.len() {
+        let c = input.byte(i)
+        if c == '\\' && quote != '\'' {
+            // The next character, whatever it is, belongs to the token.
+            i += 1
+            token.push_byte(if i < input.len() { input.byte(i) } else { c })
+            i += 1
+            while i < input.len() && !input.is_char_boundary(i) { token.push_byte(input.byte(i)); i += 1 }
+            continue
+        }
+        if quote != 0 {
+            if c == quote { quote = 0 } else { token.push_byte(c) }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else {
+            let w = if input.is_char_boundary(i) { net.js.space_at(input, i) } else { 0 }
+            if w > 0 {
+                if !token.is_empty() { out.push(std.text.from_utf8_lossy(token.view_of())); token.clear() }
+                i += w
+                continue
+            }
+            token.push_byte(c)
+        }
+        i += 1
+    }
+    if quote != 0 { fail net.js.err("cURL command contains an unterminated quote.") }
+    if !token.is_empty() { out.push(std.text.from_utf8_lossy(token.view_of())) }
+    out
+}
+
+/// Matches `-X value`, `-Xvalue` and `--request=value` spellings of one option.
+/// Answers the value; moves `at` past a separate one.
+priv fn option(all: [str], mut at: u64, names: [str], glued: [str], what: str) -> Option<str> fails { kit.Fail } {
+    let token: view str = all[at]
+    for n in names {
+        if n != token { continue }
+        if at + 1 >= all.len() { fail net.js.err("$token requires $what.") }
+        at += 1
+        return .Some(all[at].clone())
+    }
+    for g in glued { if token.len() > g.len() - (if g.ends_with("=") { 1 } else { 0 }) && net.js.has_at(token, 0, g) { return .Some(token[g.len()..].clone()) } }
+    .None
+}
+
+/// `/^[a-z][a-z\d+.-]*:\/\//i`
+priv fn is_url(s: str) -> bool {
+    let end = net.js.find(s, ':', 0)
+    if end == 0 || !std.text.is_ascii_alpha(s.byte(0)) || !net.js.has_at(s, end, "://") { return false }
+    for i in 0..end {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '.' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn quoted(s: str) -> str {
+    let out = ""
+    kit.push_json_str(mut out, s)
+    out
+}
+
+/// `{ "name": "value" }` over several lines, each starting with `pad`.
+priv fn object(headers: net.report.Record, pad: str) -> str {
+    let out = "{\n"
+    let first = true
+    for at in headers.order() {
+        if !first { kit.put(mut out, ",\n") }
+        first = false
+        kit.put(mut out, pad)
+        kit.put(mut out, "  ")
+        kit.push_json_str(mut out, headers.items[at].0)
+        kit.put(mut out, ": ")
+        kit.push_json_str(mut out, headers.items[at].1[0])
+    }
+    kit.put(mut out, "\n")
+    kit.put(mut out, pad)
+    kit.put(mut out, "}")
+    out
+}
+
+priv struct Request {
+    url: str = ""
+    method: str = "GET"
+    data: Option<str> = .None
+    headers: net.report.Record
+}
+
+priv fn parse(all: [str]) -> Request fails { kit.Fail } {
+    let q = Request { headers: net.report.Record.new() }
+    let i: u64 = 1
+    while i < all.len() {
+        if option(all, mut i, ["-X", "--request"], ["-X", "--request="], "a method")? is .Some(m) {
+            q.method = std.text.ascii_upper_str(net.js.own(m))
+        } else if option(all, mut i, ["-H", "--header"], ["-H", "--header="], "a header")? is .Some(h) {
+            let colon = net.js.find(h, ':', 0)
+            if colon == 0 || colon == h.len() { fail net.js.err("Invalid header: $h") }
+            let (at, _seen) = q.headers.slot(net.js.own(net.js.trim(h[0..colon])))
+            q.headers.items[at].1.clear()
+            q.headers.items[at].1.push(net.js.trim(h[colon + 1..]).to_owned())
+        } else if option(all, mut i, ["-d", "--data", "--data-raw", "--data-binary"], ["--data=", "--data-raw="], "a value")? is .Some(d) {
+            q.data = .Some(d.clone())
+        } else if option(all, mut i, ["--url"], ["--url="], "a value")? is .Some(u) {
+            q.url = u.clone()
+        } else if is_url(all[i]) {
+            q.url = all[i].clone()
+        }
+        i += 1
+    }
+    if q.url.is_empty() { fail net.js.err("Could not detect a target URL in the cURL command.") }
+    if q.data.is_some() && q.method == "GET" { q.method = "POST" }
+    q
+}
+
+priv fn javascript(q: Request) -> str {
+    let out = "const response = await fetch(${quoted(q.url)}, {\n  method: ${quoted(q.method)}"
+    if !q.headers.items.is_empty() { kit.put(mut out, ",\n  headers: ${object(q.headers, "  ")}") }
+    if q.data is .Some(d) { kit.put(mut out, ",\n  body: ${quoted(d)}") }
+    kit.put(mut out, "\n});\n\nconst data = await response.text();\nconsole.log(data);")
+    out
+}
+
+priv fn python(q: Request) -> str {
+    let out = "import requests\n\nresponse = requests.request(${quoted(q.method)}, ${quoted(q.url)}"
+    if !q.headers.items.is_empty() { kit.put(mut out, ", headers=${object(q.headers, "")}") }
+    if q.data is .Some(d) { kit.put(mut out, ", data=${quoted(d)}") }
+    kit.put(mut out, ")\nprint(response.text)")
+    out
+}
+
+priv fn go(q: Request) -> str {
+    let out = "package main\n\nimport (\n  \"fmt\"\n  \"io\"\n  \"net/http\""
+    let body = "nil"
+    if q.data is .Some(d) {
+        kit.put(mut out, "\n  \"strings\"")
+        body = "strings.NewReader(${quoted(d)})"
+    }
+    kit.put(mut out, "\n)\n\nfunc main() {\n  req, err := http.NewRequest(${quoted(q.method)}, ${quoted(q.url)}, $body)\n  if err != nil { panic(err) }\n")
+    for at in q.headers.order() {
+        kit.put(mut out, "  req.Header.Set(${quoted(q.headers.items[at].0)}, ${quoted(q.headers.items[at].1[0])})\n")
+    }
+    kit.put(mut out, "  res, err := http.DefaultClient.Do(req)\n  if err != nil { panic(err) }\n  defer res.Body.Close()\n\n  data, err := io.ReadAll(res.Body)\n  if err != nil { panic(err) }\n  fmt.Println(string(data))\n}")
+    out
+}
+
+priv fn php(q: Request) -> str {
+    let out = "<?php\n\n$$ch = curl_init();\ncurl_setopt_array($$ch, [\n  CURLOPT_URL => ${quoted(q.url)},\n  CURLOPT_RETURNTRANSFER => true,\n  CURLOPT_CUSTOMREQUEST => ${quoted(q.method)}"
+    let lead = ",\n  CURLOPT_HTTPHEADER => ["
+    for at in q.headers.order() {
+        kit.put(mut out, lead)
+        kit.push_json_str(mut out, "${q.headers.items[at].0}: ${q.headers.items[at].1[0]}")
+        lead = ","
+    }
+    if !q.headers.items.is_empty() { kit.put(mut out, "]") }
+    if q.data is .Some(d) { kit.put(mut out, ",\n  CURLOPT_POSTFIELDS => ${quoted(d)}") }
+    kit.put(mut out, "\n]);\n\n$$response = curl_exec($$ch);\nif ($$response === false) {\n  throw new RuntimeException(curl_error($$ch));\n}\ncurl_close($$ch);\n\necho $$response;")
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let all = tokens(i.get("in"))?
+    if all.is_empty() || !net.js.same(all[0], "curl") { fail net.js.err("Input must start with 'curl'.") }
+    let q = parse(all)?
+    kit.text(match i.get("target") {
+        "javascript" => javascript(q),
+        "python" => python(q),
+        "go" => go(q),
+        "php" => php(q),
+        _ => "import fetch from \"node-fetch\";\n\n${javascript(q)}",
+    })
+}

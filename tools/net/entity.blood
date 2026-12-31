@@ -1,0 +1,161 @@
+/// HTML character references, as the `he` package reads and writes them.
+namespace net.entity
+
+pub fn spec() -> kit.Spec {
+    let area = net.form.area("in", net.form.Names { label: "&amp;", title: "Text / HTML" }, "<div class=\"title\">A & B</div>", 10)
+    area.optional = true
+    kit.Spec {
+        fields: [move area],
+        actions: [kit.Action { label: "Encode" }, kit.Action { label: "Decode", ghost: true }],
+    }
+}
+
+/// Escapes markup characters, control characters and everything outside ASCII as `&#x…;`.
+priv fn encode(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let size: u64 = if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+        let cp = c.to_u32()
+        if size > 1 {
+            cp = if size == 2 { cp - 192 } else if size == 3 { cp - 224 } else { cp - 240 }
+            for k in 1..size { cp = cp * 64 + (s.byte(i + k) & 63).to_u32() }
+        }
+        let keep = match cp {
+            0 | 10 | 13 => true,
+            '"' | '&' | '\'' | '<' | '>' | '`' | 0x81 | 0x8D | 0x8F | 0x90 | 0x9D => false,
+            _ => cp > 31 && cp < 127 || cp > 127 && cp < 160,
+        }
+        if !keep {
+            kit.put(mut out, s[from..i])
+            kit.put(mut out, "&#x")
+            std.text.push_hex_u64_upper(mut out, cp.to_u64(), 1)
+            kit.put(mut out, ";")
+            from = i + size
+        }
+        i += size
+    }
+    kit.put(mut out, s[from..])
+    out
+}
+
+/// Marks names that work without a semicolon.
+priv const LEGACY: u64 = 1 << 62
+
+priv fn table() -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    let i: u64 = 0
+    let cp: u64 = 0
+    let second: u64 = 0
+    let step: u64 = 1
+    while i < TABLE.len() {
+        let c = TABLE.byte(i)
+        if std.text.is_ascii_alpha(c) {
+            let from = i
+            while i < TABLE.len() && std.text.is_ascii_alnum(TABLE.byte(i)) { i += 1 }
+            let value = cp + step + (second << 32)
+            let name = TABLE[from..i].clone()
+            if i < TABLE.len() && TABLE.byte(i) == '.' { value += LEGACY; i += 1 }
+            out.insert(move name, value)
+            continue
+        }
+        i += 1
+        match c {
+            ';' => { cp += step; step = 1; second = 0 },
+            '=' => { step = 0 },
+            '-' => { step = 2 },
+            '*' => { step = 3 },
+            '!' => { second = 0x338 },
+            '?' => { second = 0x20D2 },
+            '^' => { second = 0xFE00 },
+            '~' => { second = 0x20E5 },
+            '|' => { second = 0x333 },
+            ' ' => {},
+            _ => {
+                let from = if c == '+' { i } else { i - 1 }
+                i = net.js.find(TABLE, ' ', from)
+                let n = net.js.digits(TABLE[from..i])
+                if c == '+' { second = n } else { step = n }
+            },
+        }
+    }
+    out
+}
+
+priv fn push(mut out: str, value: u64) {
+    std.text.push_scalar(mut out, (value & 0xFFFFFFFF).to_u32())
+    let second = (value & (LEGACY - 1)) >> 32
+    if second > 0 { std.text.push_scalar(mut out, second.to_u32()) }
+}
+
+/// Windows-1252 meanings of `&#128;` to `&#159;`; 0 keeps the number.
+priv const C1: [u32; 32] = [
+    0x20AC, 0, 0x201A, 0x192, 0x201E, 0x2026, 0x2020, 0x2021, 0x2C6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17D, 0,
+    0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x2DC, 0x2122, 0x161, 0x203A, 0x153, 0, 0x17E, 0x178,
+]
+
+/// Decodes `#123;` or `#x1F;` from `at` on. Answers where the text continues, or 0 when there is no number.
+priv fn numeric(mut out: str, s: str, at: u64) -> u64 {
+    let i = at + 1
+    let radix: u64 = 10
+    if i < s.len() && (s.byte(i) | 32) == 'x' { radix = 16; i += 1 }
+    let from = i
+    let n: u64 = 0
+    while i < s.len() && net.url.unhex(s.byte(i)).to_u64() < radix {
+        n = n * radix + net.url.unhex(s.byte(i)).to_u64()
+        if n > 0x110000 { n = 0x110000 }
+        i += 1
+    }
+    if i == from { return 0 }
+    if n == 0 || n > 0x10FFFF || (n >= 0xD800 && n < 0xE000) { n = 0xFFFD }
+    if n >= 128 && n < 160 && C1[n - 128] > 0 { n = C1[n - 128].to_u64() }
+    push(mut out, n)
+    if i < s.len() && s.byte(i) == ';' { i + 1 } else { i }
+}
+
+priv fn decode(s: str) -> str {
+    let out = ""
+    let names: Map<str, u64> = Map.new()
+    let from: u64 = 0
+    let i = net.js.find(s, '&', 0)
+    while i < s.len() {
+        let end = i + 1
+        while end < s.len() && std.text.is_ascii_alnum(s.byte(end)) { end += 1 }
+        let next: u64 = 0
+        let value: u64 = 0
+        if end == i + 1 {
+            if end < s.len() && s.byte(end) == '#' {
+                kit.put(mut out, s[from..i])
+                from = i
+                next = numeric(mut out, s, end)
+            }
+        } else {
+            if names.len() == 0 { names = table() }
+            if end < s.len() && s.byte(end) == ';' && end - i < 33 {
+                value = names.lookup(s[i + 1..end]) ?? 0
+                next = end + 1
+            }
+            // No short name starts another one, so the first hit is the only one.
+            let stop = i + 3
+            while value == 0 && stop <= end && stop < i + 8 {
+                let v = names.lookup(s[i + 1..stop]) ?? 0
+                if v >= LEGACY { value = v; next = stop }
+                stop += 1
+            }
+            if value == 0 { next = 0 } else {
+                kit.put(mut out, s[from..i])
+                push(mut out, value)
+            }
+        }
+        if next > 0 { from = next; end = next }
+        i = net.js.find(s, '&', end)
+    }
+    kit.put(mut out, s[from..])
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    kit.text(if i.action == 0 { encode(i.get("in")) } else { decode(i.get("in")) })
+}

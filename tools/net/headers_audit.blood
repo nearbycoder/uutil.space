@@ -1,0 +1,68 @@
+namespace net.headers_audit
+
+pub fn spec() -> kit.Spec {
+    let area = net.form.area("in", net.form.Names { label: "Paste an HTTP status line and response headers", title: "Response headers" }, "HTTP/2 200\nContent-Security-Policy: default-src 'self'; script-src 'self'\nStrict-Transport-Security: max-age=31536000; includeSubDomains\nX-Content-Type-Options: nosniff\nReferrer-Policy: strict-origin-when-cross-origin", 14)
+    area.optional = true
+    area.help = "This tool analyzes pasted text locally and never requests the target server."
+    net.form.single([move area], "Audit Headers", "security-headers.txt")
+}
+
+priv const RULES: [str; 6] = [
+    "Content-Security-Policy: Restrict permitted script, style, image, and connection sources.",
+    "Strict-Transport-Security: Enforce HTTPS with a long max-age after validating every subdomain.",
+    "X-Content-Type-Options: Set the value to nosniff.",
+    "Referrer-Policy: Limit cross-origin referrer data, such as strict-origin-when-cross-origin.",
+    "Permissions-Policy: Disable browser capabilities that the application does not use.",
+    "X-Frame-Options: Set DENY or SAMEORIGIN, or use CSP frame-ancestors.",
+]
+
+/// `/^HTTP\/\d(?:\.\d)?\s+\d{3}/i`
+priv fn is_status_line(s: str) -> bool {
+    if s.len() < 10 || !s.is_char_boundary(5) || !net.js.same(s[0..5], "http/") { return false }
+    if !std.text.is_ascii_digit(s.byte(5)) { return false }
+    let at: u64 = if s.byte(6) == '.' && std.text.is_ascii_digit(s.byte(7)) { 8 } else { 6 }
+    let from = net.js.skip_space(s, at)
+    from > at && from + 3 <= s.len() && s.is_char_boundary(from + 3) && net.js.all_digits(s[from..from + 3])
+}
+
+/// The last value given for a header, trimmed, or `""`.
+priv fn value(lines: [str], name: str) -> str {
+    let out = ""
+    for raw in lines {
+        let line = net.js.trim(raw)
+        let colon = net.js.find(line, ':', 0)
+        if colon == 0 || colon == line.len() || is_status_line(line) { continue }
+        if net.js.same(net.js.trim(line[0..colon]), name) { out = net.js.trim(line[colon + 1..]).to_owned() }
+    }
+    out
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let lines = net.js.lines(i.get("in"))
+    let findings: Vec<str> = []
+    let present: u64 = 0
+    for rule in RULES {
+        if value(lines, net.js.ascii_lower(rule[0..net.js.find(rule, ':', 0)])).is_empty() { net.js.add(mut findings, rule) } else { present += 1 }
+    }
+    let policy = net.js.ascii_lower(value(lines, "content-security-policy"))
+    if net.js.has(policy, "unsafe-inline") {
+        net.js.add(mut findings, "Content-Security-Policy contains unsafe-inline; prefer nonces or hashes where possible.")
+    }
+    if net.js.has(policy, "unsafe-eval") {
+        net.js.add(mut findings, "Content-Security-Policy contains unsafe-eval, which weakens script protections.")
+    }
+    let sniff = net.js.ascii_lower(value(lines, "x-content-type-options"))
+    if !sniff.is_empty() && sniff != "nosniff" { net.js.add(mut findings, "X-Content-Type-Options should be exactly nosniff.") }
+    if findings.is_empty() { net.js.add(mut findings, "All baseline security headers are present.") }
+    let score = (present * 100 + 3) / 6
+    let text = ""
+    for n in 0..findings.len() {
+        if n > 0 { kit.put(mut text, "\n") }
+        kit.put(mut text, findings[n])
+    }
+    kit.blocks([
+        .Meter { value: score.to_u32(), label: "Baseline score $score", tone: if score < 50 { "bad" } else if score < 100 { "warn" } else { "good" } },
+        .Note { text: "$present of 6 protections present" },
+        .Text { text: move text, label: "Findings" },
+    ])
+}

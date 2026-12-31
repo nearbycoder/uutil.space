@@ -1,0 +1,37 @@
+/// `URLSearchParams`.
+namespace net.params
+
+/// Decodes a query without its `?`.
+pub fn parse(query: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let from: u64 = 0
+    while from < query.len() {
+        let end = net.js.find(query, '&', from)
+        if end > from {
+            let pair: view str = query[from..end]
+            let eq = net.js.find(pair, '=', 0)
+            let value = if eq < pair.len() { plain(pair[eq + 1..]) } else { "" }
+            out.push((plain(pair[0..eq]), move value))
+        }
+        from = end + 1
+    }
+    out
+}
+
+/// The parameters of a URL.
+pub fn of(u: net.url.Url) -> Vec<(str, str)> { if u.query is .Some(q) { parse(q) } else { [] } }
+
+priv fn plain(s: str) -> str { std.text.from_utf8_lossy(net.url.decode(s, true).view_of()) }
+
+/// Stores the parameters back; an empty list removes the query.
+pub fn store(mut u: net.url.Url, list: [(str, str)]) {
+    if list.is_empty() { u.query = .None; return }
+    let out = std.bytes.Bytes.new()
+    for p in list {
+        if !out.is_empty() { out.push_byte('&') }
+        net.url.encode(mut out, p.0, net.url.FORM)
+        out.push_byte('=')
+        net.url.encode(mut out, p.1, net.url.FORM)
+    }
+    u.query = .Some(std.text.from_utf8_lossy(out.view_of()))
+}

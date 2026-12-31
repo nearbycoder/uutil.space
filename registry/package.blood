@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "core" },
         Dep { name: "csv" },
+        Dep { name: "net" },
         Dep { name: "kit" },
     ]
 }

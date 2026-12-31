@@ -1,0 +1,16 @@
+{"id": "mac-address-inspector", "cases": [
+{"out":["{\n  \"normalized\": \"02:42:AC:11:00:02\",\n  \"compact\": \"0242AC110002\",\n  \"isUnicast\": true,\n  \"isMulticast\": false,\n  \"isLocallyAdministered\": true,\n  \"isUniversallyAdministered\": false\n}"]},
+{"values":{"in":"00:1A:2B:3C:4D:5E"},"out":["{\n  \"normalized\": \"00:1A:2B:3C:4D:5E\",\n  \"compact\": \"001A2B3C4D5E\",\n  \"isUnicast\": true,\n  \"isMulticast\": false,\n  \"isLocallyAdministered\": false,\n  \"isUniversallyAdministered\": true\n}"]},
+{"values":{"in":"001a.2b3c.4d5e"},"out":["{\n  \"normalized\": \"00:1A:2B:3C:4D:5E\",\n  \"compact\": \"001A2B3C4D5E\",\n  \"isUnicast\": true,\n  \"isMulticast\": false,\n  \"isLocallyAdministered\": false,\n  \"isUniversallyAdministered\": true\n}"]},
+{"values":{"in":"ffffffffffff"},"out":["{\n  \"normalized\": \"FF:FF:FF:FF:FF:FF\",\n  \"compact\": \"FFFFFFFFFFFF\",\n  \"isUnicast\": false,\n  \"isMulticast\": true,\n  \"isLocallyAdministered\": true,\n  \"isUniversallyAdministered\": false\n}"]},
+{"values":{"in":"01:00:5e:00:00:fb"},"out":["{\n  \"normalized\": \"01:00:5E:00:00:FB\",\n  \"compact\": \"01005E0000FB\",\n  \"isUnicast\": false,\n  \"isMulticast\": true,\n  \"isLocallyAdministered\": false,\n  \"isUniversallyAdministered\": true\n}"]},
+{"values":{"in":" 00-1a-2b-3c-4d-5e "},"out":["{\n  \"normalized\": \"00:1A:2B:3C:4D:5E\",\n  \"compact\": \"001A2B3C4D5E\",\n  \"isUnicast\": true,\n  \"isMulticast\": false,\n  \"isLocallyAdministered\": false,\n  \"isUniversallyAdministered\": true\n}"]},
+{"values":{"in":""},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"00:1A:2B:3C:4D"},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"00:1A:2B:3C:4D:5E:6F"},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"00:1G:2B:3C:4D:5E"},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"...::--0123.4567.89aB--"},"out":["{\n  \"normalized\": \"01:23:45:67:89:AB\",\n  \"compact\": \"0123456789AB\",\n  \"isUnicast\": false,\n  \"isMulticast\": true,\n  \"isLocallyAdministered\": false,\n  \"isUniversallyAdministered\": true\n}"]},
+{"values":{"in":"00 1A 2B 3C 4D 5E"},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"é"},"error":"Enter a valid 48-bit MAC address."},
+{"values":{"in":"03:00:00:00:00:00"},"out":["{\n  \"normalized\": \"03:00:00:00:00:00\",\n  \"compact\": \"030000000000\",\n  \"isUnicast\": false,\n  \"isMulticast\": true,\n  \"isLocallyAdministered\": true,\n  \"isUniversallyAdministered\": false\n}"]}
+]}

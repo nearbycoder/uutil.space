@@ -1,0 +1,163 @@
+namespace net.http_request
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("input", net.form.Names { label: "Raw HTTP request" }, "POST /api/users?notify=true HTTP/1.1\nHost: example.com\nContent-Type: application/json\nAuthorization: Bearer demo-token\nContent-Length: 15\n\n{\"name\":\"Alex\"}"),
+            net.form.pick("scheme", "Origin-form scheme", "https|http"),
+            net.form.pick("secrets", "Sensitive headers", "Mask|Reveal"),
+            net.form.pick("body", "Body output", "Summary only|Include body"),
+        ],
+        "http-request.json",
+    )
+}
+
+priv struct Header { name: str, low: str, value: str }
+
+/// The header lines after the request line.
+priv fn read_headers(lines: [str]) -> Vec<Header> fails { kit.Fail } {
+    let out: Vec<Header> = []
+    for line in lines {
+        let colon = net.js.find(line, ':', 0)
+        let ok = colon < line.len() && net.js.is_token(line[0..colon]) && !net.js.has_control(line[colon + 1..], true)
+        if !ok { fail net.js.err("Invalid header name/value; folded header lines are not supported.") }
+        let name = line[0..colon].clone()
+        out.push(Header { low: net.js.ascii_lower(name), name: move name, value: net.js.trim(line[colon + 1..]).to_owned() })
+    }
+    out
+}
+
+priv fn values(headers: [Header], name: str) -> Vec<str> { [h.value.clone() for h in headers if h.low == name] }
+
+/// `host:port` with a name, an IPv4 address or a bracketed IPv6 address.
+priv fn is_authority(s: str) -> bool {
+    let colon = s.len()
+    while colon > 0 && s.byte(colon - 1) != ':' { colon -= 1 }
+    if colon < 2 || !net.js.all_digits(s[colon..]) { return false }
+    let port = net.js.digits(s[colon..])
+    if port < 1 || port > 65535 { return false }
+    let host: view str = s[0..colon - 1]
+    let six = host.byte(0) == '['
+    if six && (host.len() < 3 || !host.ends_with("]")) { return false }
+    let edge: u64 = if six { 1 } else { 0 }
+    for n in edge..host.len() - edge {
+        let c = host.byte(n)
+        let ok = if six { c == ':' || net.url.unhex(c) < 16 } else { std.text.is_ascii_alnum(c) || c == '.' || c == '-' }
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let raw = i.get("input")
+    let text = ""
+    let from: u64 = 0
+    while from < raw.len() {
+        let end = net.js.find(raw, '\n', from)
+        let cut = if end < raw.len() && end > from && raw.byte(end - 1) == '\r' { end - 1 } else { end }
+        kit.put(mut text, raw[from..cut])
+        if end < raw.len() { kit.put(mut text, "\n") }
+        from = end + 1
+    }
+    let split: u64 = 0
+    while split < text.len() && !net.js.has_at(text, split, "\n\n") { split += 1 }
+    let lines = net.js.split(text[0..split], '\n')
+    let body: str = if split < text.len() { text[split + 2..].clone() } else { "" }
+
+    let start = net.js.split(lines[0], ' ')
+    let shaped = start.len() == 3 && net.js.is_token(start[0]) && !start[1].is_empty() && !net.js.has_control(start[1], false)
+    if !shaped || (start[2] != "HTTP/1.0" && start[2] != "HTTP/1.1") {
+        fail net.js.err("Use METHOD target HTTP/1.0 or HTTP/1.1 on the first line.")
+    }
+    let method: view str = start[0]
+    let target: view str = start[1]
+    let version: view str = start[2][5..]
+    if lines.len() > 201 { fail net.js.err("Limit requests to 200 headers.") }
+    let headers = read_headers(lines.view_of()[1..])?
+
+    let warnings: Vec<str> = []
+    let hosts = values(headers, "host")
+    if version == "1.1" && hosts.len() != 1 { net.js.add(mut warnings, "HTTP/1.1 requires exactly one Host header.") }
+    let url: Option<net.url.Url> = .None
+    let form = "origin"
+    let low = net.js.ascii_lower(target[0..std.text.floor_char_boundary(target, 8)])
+    if target == "*" {
+        if method != "OPTIONS" { fail net.js.err("Asterisk-form requires OPTIONS.") }
+        form = "asterisk"
+    } else if method == "CONNECT" {
+        if !is_authority(target) { fail net.js.err("CONNECT requires a host:port authority.") }
+        form = "authority"
+    } else if net.js.has_at(low, 0, "http://") || net.js.has_at(low, 0, "https://") {
+        url = .Some(net.url.parse(target, .None, i.env)?)
+        form = "absolute"
+    } else if !net.js.has_at(target, 0, "/") {
+        fail net.js.err("Use origin, absolute, CONNECT authority, or OPTIONS asterisk target form.")
+    } else if hosts.len() == 1 {
+        let host: view str = hosts[0]
+        let ok = !host.is_empty()
+        for n in 0..host.len() { if net.js.has_byte("/?#@", host.byte(n)) || (host.is_char_boundary(n) && net.js.space_at(host, n) > 0) { ok = false } }
+        if !ok { fail net.js.err("Invalid Host header.") }
+        let base = net.url.parse("${i.get("scheme")}://$host", .None, i.env)?
+        // The host is already in its final form, so only the target needs reading.
+        let full = net.url.parse("${base.scheme}://h$target", .None, i.env)?
+        full.host = base.host.clone()
+        full.port = base.port.clone()
+        url = .Some(move full)
+    } else {
+        net.js.add(mut warnings, "Cannot reconstruct URL without a single Host header.")
+    }
+    let login = if url is .Some(u) { u.has_login() } else { false }
+    if login || net.js.has(target, "#") { fail net.js.err("Request targets cannot contain fragments or embedded credentials.") }
+
+    let lengths = values(headers, "content-length")
+    let transfers = !values(headers, "transfer-encoding").is_empty()
+    let bytes = body.len()
+    if lengths.len() > 1 { net.js.add(mut warnings, "Duplicate Content-Length headers require rejection or strict normalization.") }
+    if lengths.any({ n => !net.js.all_digits(n) || net.js.digits(n) > 9007199254740991 }) {
+        net.js.add(mut warnings, "Invalid Content-Length.")
+    }
+    if !lengths.is_empty() && transfers {
+        net.js.add(mut warnings, "Both Transfer-Encoding and Content-Length are present: ambiguous framing.")
+    }
+    if transfers {
+        net.js.add(mut warnings, "Transfer encoding is not decoded; pasted body length is not a framing check.")
+    } else if lengths.len() == 1 && net.js.all_digits(lengths[0]) && net.js.digits(lengths[0]) != bytes {
+        net.js.add(mut warnings, "Content-Length differs from pasted UTF-8 body byte count.")
+    }
+
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("method", method)
+    r.text("version", version)
+    r.text("targetForm", form)
+    r.text("target", target)
+    if url is .Some(u) { r.text("url", u.href()) } else { r.raw("url", "null") }
+    r.open("query", true)
+    if url is .Some(u) { for p in net.params.of(u) { pair(mut r, p.0, p.1) } }
+    r.close()
+    r.open("headers", true)
+    let mask = i.get("secrets") == "Mask"
+    for h in headers {
+        let secret = match h.low {
+            "authorization" | "proxy-authorization" | "cookie" | "set-cookie" | "x-api-key" => mask,
+            _ => false,
+        }
+        pair(mut r, h.name, if secret { "[redacted]" } else { h.value })
+    }
+    r.close()
+    r.open("body", false)
+    r.num("utf8Bytes", bytes)
+    if i.get("body") == "Include body" { r.text("text", body) }
+    r.close()
+    r.list("warnings", warnings)
+    r.close()
+    r.done()?
+}
+
+@inline(never)
+priv fn pair(mut r: net.report.Report, name: str, value: str) {
+    r.open("", false)
+    r.text("name", name)
+    r.text("value", value)
+    r.close()
+}

@@ -1,0 +1,5 @@
+namespace net.mime
+
+pub fn spec() -> kit.Spec { net.lookups.mime_spec() }
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { net.lookups.types(i) }

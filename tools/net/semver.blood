@@ -1,0 +1,90 @@
+namespace net.semver
+
+pub fn spec() -> kit.Spec {
+    net.form.single(
+        [
+            net.form.line("a", net.form.Names { label: "First semantic version", title: "Version A" }, "2.0.0-beta.2", "1.0.0-beta.1"),
+            net.form.line("b", net.form.Names { label: "Second semantic version", title: "Version B" }, "2.0.0", "1.0.0"),
+        ],
+        "Compare Versions",
+        "semver.json",
+    )
+}
+
+priv struct Version { core: Vec<str>, pre: Vec<str> }
+
+/// Dot-separated nonempty identifiers of letters, digits and hyphens.
+priv fn identifiers(s: str) -> Option<Vec<str>> {
+    let parts = net.js.split(s, '.')
+    for p in parts {
+        if p.is_empty() { return .None }
+        for i in 0..p.len() { if !std.text.is_ascii_alnum(p.byte(i)) && p.byte(i) != '-' { return .None } }
+    }
+    .Some(move parts)
+}
+
+priv fn read(input: str) -> Option<Version> {
+    let t = net.js.own(net.js.trim(input))
+    let from: u64 = if net.js.has_at(t, 0, "v") { 1 } else { 0 }
+    let plus = net.js.find(t, '+', from)
+    if plus < t.len() && identifiers(net.js.own(t[plus + 1..])).is_none() { return .None }
+    let dash = net.js.find(t[0..plus], '-', from)
+    let pre: Vec<str> = []
+    if dash < plus { pre = identifiers(net.js.own(t[dash + 1..plus]))? }
+    let core = net.js.split(t[from..dash], '.')
+    if core.len() != 3 { return .None }
+    for c in core { if !net.js.all_digits(c) || (c.len() > 1 && c.byte(0) == '0') { return .None } }
+    .Some(Version { core: move core, pre: move pre })
+}
+
+/// Compares whole numbers of any length.
+priv fn numbers(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && a.byte(i) == '0' { i += 1 }
+    while j < b.len() && b.byte(j) == '0' { j += 1 }
+    if a.len() - i != b.len() - j { return (a.len() - i).cmp(b.len() - j) }
+    net.js.compare(a[i..], b[j..])
+}
+
+priv fn order(a: Version, b: Version) -> i32 {
+    for i in 0..3 {
+        let c = numbers(a.core[i], b.core[i])
+        if !(c is .Equal) { return if c is .Less { -1 } else { 1 } }
+    }
+    if a.pre.is_empty() || b.pre.is_empty() {
+        return if a.pre.len() == b.pre.len() { 0 } else if a.pre.is_empty() { 1 } else { -1 }
+    }
+    let i: u64 = 0
+    while i < a.pre.len() || i < b.pre.len() {
+        if i >= a.pre.len() { return -1 }
+        if i >= b.pre.len() { return 1 }
+        let x: view str = a.pre[i]
+        let y: view str = b.pre[i]
+        i += 1
+        if x == y { continue }
+        let nx = net.js.all_digits(x)
+        let ny = net.js.all_digits(y)
+        let less = if nx && ny { numbers(x, y) is .Less } else if nx != ny { nx } else { net.js.compare(x, y) is .Less }
+        return if less { -1 } else { 1 }
+    }
+    0
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let left = i.get("a")
+    let right = i.get("b")
+    let .Some(a) = read(left) else { fail net.js.err("Enter a valid semantic version such as 2.1.0-beta.1.") }
+    let .Some(b) = read(right) else { fail net.js.err("Enter a valid semantic version such as 2.1.0-beta.1.") }
+    let n = order(a, b)
+    let relation = if n == 0 { "equal" } else if n < 0 { "older" } else { "newer" }
+    let x = net.js.trim(left)
+    let y = net.js.trim(right)
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.raw("result", if n == 0 { "0" } else if n < 0 { "-1" } else { "1" })
+    r.text("relation", relation)
+    r.text("summary", if n == 0 { "$x and $y have equal precedence." } else { "$x is $relation than $y." })
+    r.close()
+    kit.blocks([.Note { text: "Version A is $relation" }, .Text { text: r.out.clone() }])
+}

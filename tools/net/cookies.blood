@@ -1,0 +1,160 @@
+namespace net.cookies
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("input", net.form.Names { label: "Set-Cookie headers (one per line)" }, "Set-Cookie: __Host-session=demo-token; Path=/; Secure; HttpOnly; SameSite=Lax\nSet-Cookie: preference=dark; Max-Age=86400; SameSite=None"),
+            net.form.pick("values", "Cookie values in output", "Mask|Reveal"),
+        ],
+        "cookie-inspection.json",
+    )
+}
+
+/// The attribute's text. `Secure` alone has no text, which JavaScript printed as `true`.
+priv fn attr(attrs: net.report.Record, key: str) -> Option<str> {
+    let .Some(at) = attrs.find(key) else { return .None }
+    let v = attrs.items[at].1
+    .Some(if v.is_empty() { "true" } else { v[0].clone() })
+}
+
+priv fn drop_name(line: str) -> view str {
+    let at = net.js.skip_space(line, 0)
+    let name: str = "set-cookie:"
+    let end = at + name.len()
+    if end <= line.len() && line.is_char_boundary(end) && net.js.same(line[at..end], name) {
+        return net.js.trim(line[end..])
+    }
+    net.js.trim(line)
+}
+
+/// Whether `Date.parse` accepts the text. The standard form is checked here; browsers accept many
+/// others, so the page answers for the rest.
+priv fn is_date(s: str, env: kit.Env) -> bool fails { kit.Fail } {
+    let form: str = "Www, 00 Mmm 0000 00:00:00 GMT"
+    let ok = s.len() == form.len()
+    for n in 0..form.len() {
+        if !ok { break }
+        let c = s.byte(n)
+        ok = match form.byte(n) {
+            '0' => std.text.is_ascii_digit(c),
+            'W' | 'w' | 'M' | 'm' => std.text.is_ascii_alpha(c),
+            _ => c == form.byte(n) || (n == 7 || n == 11) && c == '-',
+        }
+    }
+    if ok {
+        let day = net.js.digits(s[5..7])
+        ok = day > 0 && day < 29 && net.js.digits(s[17..19]) < 24 && s.byte(20) < '6' && s.byte(23) < '6'
+            && net.js.has("JanFebMarAprMayJunJulAugSepOctNovDec", s[8..11])
+    }
+    ok || env.ask("dateparse:$s")? != "NaN"
+}
+
+priv fn failed(mut r: net.report.Report, line: u64, why: str) {
+    r.open("", false)
+    r.num("line", line)
+    r.text("error", why)
+    r.close()
+}
+
+priv fn inspect(mut r: net.report.Report, line: u64, text: str, i: kit.Input) fails { kit.Fail } {
+    let body = drop_name(text)
+    let pair_end = net.js.find(body, ';', 0)
+    let eq = net.js.find(body, '=', 0)
+    if eq == 0 || eq >= pair_end { failed(mut r, line, "Expected a cookie name=value pair."); return }
+    let name = net.js.trim(body[0..eq])
+    let value = net.js.own(net.js.trim(body[eq + 1..pair_end]))
+    if net.js.has_at(value, 0, "\"") && value.ends_with("\"") {
+        value = if value.len() > 1 { net.js.own(value[1..value.len() - 1]) } else { "" }
+    }
+    if !net.js.is_token(name) { failed(mut r, line, "Cookie name contains unsupported characters."); return }
+
+    let attrs = net.report.Record.new()
+    let notes: Vec<str> = []
+    let from = pair_end + 1
+    while from <= body.len() {
+        let end = net.js.find(body, ';', from)
+        let part: view str = body[from..end]
+        from = end + 1
+        if net.js.trim(part).is_empty() { continue }
+        let cut = net.js.find(part, '=', 0)
+        let key = net.js.ascii_lower(net.js.trim(part[0..cut]))
+        let (at, seen) = attrs.slot(key)
+        if seen { net.js.add(mut notes, "Duplicate $key attribute; displaying the last value.") }
+        attrs.items[at].1.clear()
+        if cut < part.len() { attrs.items[at].1.push(net.js.trim(part[cut + 1..]).to_owned()) }
+    }
+
+    let secure = attrs.find("secure").is_some()
+    let http_only = attrs.find("httponly").is_some()
+    let domain = attrs.find("domain").is_some()
+    let same_site = net.js.ascii_lower(attr(attrs, "samesite") ?? "")
+    if !secure { net.js.add(mut notes, "Secure is absent; this cookie may be sent over HTTP.") }
+    if !http_only { net.js.add(mut notes, "HttpOnly is absent; JavaScript access is not restricted by this attribute.") }
+    match same_site {
+        "none" => { if !secure { net.js.add(mut notes, "SameSite=None requires Secure.") } },
+        "" | "lax" | "strict" => {},
+        _ => net.js.add(mut notes, "Unrecognized SameSite value."),
+    }
+    if attrs.find("partitioned").is_some() && !secure { net.js.add(mut notes, "Partitioned cookies require Secure.") }
+    if net.js.has_at(name, 0, "__Secure-") && !secure { net.js.add(mut notes, "__Secure- prefix requires Secure and a secure origin.") }
+    if net.js.has_at(name, 0, "__Host-") && (!secure || domain || (attr(attrs, "path") ?? "") != "/") {
+        net.js.add(mut notes, "__Host- prefix requires Secure, Path=/ and no Domain attribute.")
+    }
+    if (net.js.has_at(name, 0, "__Http-") || net.js.has_at(name, 0, "__Host-Http-")) && (!secure || !http_only) {
+        net.js.add(mut notes, "__Http- prefixes require Secure and HttpOnly in supporting browsers.")
+    }
+    if attr(attrs, "max-age") is .Some(age) {
+        let minus = net.js.has_at(age, 0, "-")
+        let digits: view str = if minus { age[1..] } else { age[0..] }
+        net.js.add(mut notes, 
+            if !net.js.all_digits(digits) { "Max-Age must be an integer number of seconds." }
+            else if minus || net.js.digits(digits) == 0 { "Max-Age requests immediate expiry." }
+            else { "Max-Age takes precedence over Expires." },
+        )
+    }
+    if attr(attrs, "expires") is .Some(when) {
+        if !is_date(when, i.env)? { net.js.add(mut notes, "Expires could not be parsed as a date.") }
+    }
+    let odd = false
+    for n in 0..value.len() {
+        let c = value.byte(n)
+        if c < 33 || c > 126 || c == '"' || c == ',' || c == ';' || c == '\\' { odd = true }
+    }
+    if odd {
+        net.js.add(mut notes, "Value contains characters outside the RFC 6265 cookie-octet range; encode the value or check for combined headers.")
+    }
+
+    r.open("", false)
+    r.num("line", line)
+    r.text("name", name)
+    r.text("value", if i.get("values") == "Reveal" { value } else { "[hidden]" })
+    r.num("valueLength", kit.js_len(value))
+    r.open("attributes", false)
+    for at in attrs.order() {
+        if attrs.items[at].1.is_empty() { r.flag(attrs.items[at].0, true) }
+        else { r.text(attrs.items[at].0, attrs.items[at].1[0]) }
+    }
+    r.close()
+    r.list("notes", notes)
+    r.close()
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let lines = net.js.lines(i.get("input"))
+    if lines.len() > 100 { fail net.js.err("Inspect at most 100 header lines.") }
+    let list = net.report.Report.nested()
+    let count: u64 = 0
+    for n in 0..lines.len() {
+        if net.js.trim(lines[n]).is_empty() { continue }
+        count += 1
+        inspect(mut list, n + 1, lines[n], i)?
+    }
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.num("count", count)
+    r.open("cookies", true)
+    r.splice(list)
+    r.close()
+    r.close()
+    r.done()?
+}

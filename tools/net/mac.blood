@@ -1,0 +1,39 @@
+namespace net.mac
+
+pub fn spec() -> kit.Spec {
+    let line = net.form.line("in", net.form.Names { label: "MAC address", title: "48-bit MAC address" }, "02-42-ac-11-00-02", "00:1A:2B:3C:4D:5E")
+    line.help = "Colon, hyphen, Cisco dot, and compact formats are supported."
+    net.form.single([move line], "Inspect Address", "mac-address.json")
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("in")
+    let compact = ""
+    let shown = ""
+    let first: u8 = 0
+    let count: u64 = 0
+    let ok = true
+    let text = net.js.trim(input)
+    for n in 0..text.len() {
+        let c = text.byte(n)
+        if c == ':' || c == '-' || c == '.' { continue }
+        let d = net.url.unhex(c)
+        if d > 15 || count == 12 { ok = false; break }
+        if count < 2 { first = first * 16 + d }
+        if count > 0 && count % 2 == 0 { shown.push_byte(':') }
+        shown.push_byte(std.text.ascii_upper(c) & 127)
+        compact.push_byte(std.text.ascii_upper(c) & 127)
+        count += 1
+    }
+    if !ok || count != 12 { fail net.js.err("Enter a valid 48-bit MAC address.") }
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("normalized", shown)
+    r.text("compact", compact)
+    r.flag("isUnicast", first & 1 == 0)
+    r.flag("isMulticast", first & 1 > 0)
+    r.flag("isLocallyAdministered", first & 2 > 0)
+    r.flag("isUniversallyAdministered", first & 2 == 0)
+    r.close()
+    r.done()?
+}

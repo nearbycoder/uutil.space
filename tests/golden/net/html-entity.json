@@ -1,0 +1,22 @@
+{"id": "html-entity", "cases": [
+{"out":["&#x3C;div class=&#x22;title&#x22;&#x3E;A &#x26; B&#x3C;/div&#x3E;"]},
+{"action":1,"out":["<div class=\"title\">A & B</div>"]},
+{"values":{"in":""},"out":[""]},
+{"values":{"in":"é💡日本́ `'\"&<> "},"out":["&#xE9;&#x1F4A1;&#x65E5;&#x672C;&#x301; &#x60;&#x27;&#x22;&#x26;&#x3C;&#x3E;&#xA0;"]},
+{"values":{"in":"\u0000\u0001\t\n\r\u000b\u001f ~￿"},"out":["\u0000&#x1;&#x9;\n\r&#xB;&#x1F;&#x7F;&#x81;&#x8D;&#x9D;&#xA0;~&#xFFFF;"]},
+{"values":{"in":"a\r\nb"},"out":["a\r\nb"]},
+{"action":1,"values":{"in":"&lt;p&gt; &amp;amp; &quot;&apos;"},"out":["<p> &amp; \"'"]},
+{"action":1,"values":{"in":"&eacute;&eacute&copyright;&notit;&notin;&notin &AMP&ampx"},"out":["éé©right;¬it;∉¬in &&x"]},
+{"action":1,"values":{"in":"&#x1F4A1;&#128161;&#65;&#x41&#65x"},"out":["💡💡AAAx"]},
+{"action":1,"values":{"in":"&#0;&#128;&#129;&#159;&#xD800;&#x110000;&#99999999999999999999;&#xffff;"},"out":["�€Ÿ���￿"]},
+{"action":1,"values":{"in":"&#;&#x;&#xg;&;& &unknown;&unknown &a"},"out":["&#;&#x;&#xg;&;& &unknown;&unknown &a"]},
+{"action":1,"values":{"in":"&NotEqualTilde;&fjlig;&ThickSpace;&nvlt;&acE;&bne;&caps;"},"out":["≂̸fj  <⃒∾̳=⃥∩︀"]},
+{"action":1,"values":{"in":"&CounterClockwiseContourIntegral;&Afr;&zopf;&zwnj;&frac12&frac12;5&sup1x"},"out":["∳𝔄𝕫‌½½5¹x"]},
+{"action":1,"values":{"in":"&gt&lt;&GT;&LTx&"},"out":["><><x&"]},
+{"action":1,"values":{"in":"é &eacute; 💡"},"out":["é é 💡"]},
+{"action":1,"values":{"in":"&&amp;&&"},"out":["&&&&"]},
+{"action":1,"values":{"in":"&amp"},"out":["&"]},
+{"action":1,"values":{"in":"&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;"},"out":["&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;"]},
+{"action":1,"values":{"in":"&nbsp;&shy;&lrm;"},"out":[" ­‎"]},
+{"action":1,"values":{"in":"&#X41;&#x000000000041;"},"out":["AA"]}
+]}

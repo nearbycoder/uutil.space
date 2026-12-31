@@ -1,0 +1,26 @@
+namespace net.url_codec
+
+pub fn spec() -> kit.Spec {
+    let area = net.form.area("in", net.form.Names { label: "Text or encoded URL" }, "https://uutil.space/tools?q=hello world&tab=all", 10)
+    area.optional = true
+    kit.Spec {
+        fields: [move area],
+        actions: [kit.Action { label: "Encode" }, kit.Action { label: "Decode", ghost: true }],
+    }
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("in")
+    if i.action == 0 { return kit.text(net.url.encoded(input, net.url.COMPONENT)) }
+    // `decodeURIComponent` refuses what the lenient decoder would leave alone.
+    for n in 0..input.len() {
+        if input.byte(n) != '%' { continue }
+        if n + 2 >= input.len() || net.url.unhex(input.byte(n + 1)) > 15 || net.url.unhex(input.byte(n + 2)) > 15 {
+            fail net.js.err("Every % must start a two-digit hexadecimal code such as %20.")
+        }
+    }
+    let bytes = net.url.decode(input, false)
+    kit.text(std.text.from_utf8_slice(bytes.view_of()) catch {
+        _ => { fail net.js.err("The percent codes do not form valid UTF-8 text.") }
+    })
+}

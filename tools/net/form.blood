@@ -1,0 +1,62 @@
+/// Short constructors for the form fields these tools share.
+namespace net.form
+
+/// What a field is called. `title` is the visible name when `label` is not meant for reading.
+pub struct Names { label: str, title: str = "" }
+
+/// A text area of `rows` lines.
+@inline(never)
+pub fn area(key: str, names: Names, value: str, rows: u32 = 12) -> kit.Field {
+    kit.Field {
+        key: key.clone(), label: names.label.clone(), title: names.title.clone(), value: value.clone(), placeholder: names.label.clone(),
+        kind: .Area { rows }, optional: false,
+    }
+}
+
+/// One line of input text.
+@inline(never)
+pub fn line(key: str, names: Names, value: str, placeholder: str) -> kit.Field {
+    kit.Field {
+        key: key.clone(), label: names.label.clone(), title: names.title.clone(), value: value.clone(),
+        placeholder: placeholder.clone(), kind: .Line,
+    }
+}
+
+/// One line saved as a setting. Labels that say "(optional)" may stay empty.
+@inline(never)
+pub fn setting(key: str, label: str, value: str) -> kit.Field {
+    kit.Field {
+        key: key.clone(), label: label.clone(), value: value.clone(), kind: .Line,
+        optional: label.ends_with("(optional)"), setting: true,
+    }
+}
+
+/// A closed choice. `options` are separated by `|`; the first one is the default.
+@inline(never)
+pub fn pick(key: str, label: str, options: str) -> kit.Field {
+    let all = net.js.split(options, '|')
+    kit.Field {
+        key: key.clone(), label: label.clone(), value: all[0].clone(), kind: kit.choices(all), optional: false,
+        setting: true,
+    }
+}
+
+/// A checkbox that starts checked.
+@inline(never)
+pub fn check(key: str, label: str) -> kit.Field {
+    kit.Field { key: key.clone(), label: label.clone(), value: "true", kind: .Check, setting: true }
+}
+
+/// The form of a generated tool: one `Run tool` button and a 200,000 character limit.
+@inline(never)
+pub fn local(move fields: Vec<kit.Field>, filename: str) -> kit.Spec {
+    kit.Spec {
+        fields: move fields, actions: [kit.Action { label: "Run tool" }], filename: filename.clone(), limit: 200_000,
+    }
+}
+
+/// A form with one button.
+@inline(never)
+pub fn single(move fields: Vec<kit.Field>, action: str, filename: str = "output.txt") -> kit.Spec {
+    kit.Spec { fields: move fields, actions: [kit.Action { label: action.clone() }], filename: filename.clone() }
+}
