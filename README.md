@@ -110,7 +110,7 @@ Tools stack their input and result panels on narrow screens. The floating dock k
 
 ## Privacy and limits
 
-Tool inputs and file transformations are processed locally in the browser. Saved items are browser-local, without account sync or encryption. Clearing browser data can remove them, so export important presets and snippets. The production site also loads a page analytics script.
+Tool inputs and file transformations are processed locally in the browser. Saved items are browser-local, without account sync or encryption. Clearing browser data can remove them, so export important presets and snippets. The production site also loads two page analytics scripts.
 
 - **Presets and scratchpads:** up to 50 of each, 100 KB per saved field, within a 2 MB workspace. **Scratchpads** hold named snippets you can reuse, export, or send to a tool.
 - **History:** off by default. Opting in retains action inputs and settings locally, including any secrets, for 1, 7, or 30 days, up to 50 entries. Turning it off deletes history. **Recent** tracks opened tools without storing their inputs.
