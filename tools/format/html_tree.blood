@@ -1,0 +1,336 @@
+/// HTML parsing: elements, text and comments with the whitespace facts the printer needs.
+namespace format.html
+
+@derive(Copy, Eq)
+enum K { Root, Element, Text, Comment, Doctype }
+
+/// How an element is laid out. `Table` covers everything table-like but cells.
+@derive(Copy, Eq)
+enum Show { Inline, Block, Table, Cell, Box, None }
+
+/// Byte ranges: the name, and the value without its quotes (`va` is 0 when there is none).
+@derive(Copy)
+struct Attr { a: u64, b: u64, va: u64 = 0, vb: u64 = 0 }
+
+/// `a..b` is the source range, `open` the end of the start tag, `close` the start of the end tag (0 when missing).
+/// `lead`/`tail`: whitespace before/after. `ls`/`ts`: whether whitespace there would show.
+struct Node {
+    k: K, a: u64, b: u64
+    up: u32 = 0, prev: u32 = 0, next: u32 = 0, first: u32 = 0, last: u32 = 0
+    open: u64 = 0, close: u64 = 0
+    name: str = "", attrs: Vec<Attr> = []
+    text: str = ""
+    show: Show = .Inline
+    svg: bool = false, void: bool = false, raw: bool = false, pre: bool = false
+    lead: bool = false, tail: bool = false, ls: bool = false, ts: bool = false, hollow: bool = false
+    depth: u32 = 0
+}
+
+/// Node 0 is the root, so 0 also stands for "no node".
+struct Tree { s: str, n: Vec<Node>, d: format.doc.Docs, i: u64 = 0 }
+
+priv const VOID: str = "area base br col embed hr img input link meta param source track wbr"
+priv const BLOCKS: str = "html body address blockquote center dialog div figure figcaption footer form header hr legend listing main p plaintext pre search xmp article aside h1 h2 h3 h4 h5 h6 hgroup nav section dir dd dl dt menu ol ul li fieldset details summary option optgroup source track param script"
+priv const TABLES: str = "table caption colgroup col thead tbody tfoot tr"
+priv const BOXES: str = "input button marquee select meter progress object video audio"
+priv const HIDDEN: str = "area base basefont datalist head link meta noembed noframes rp style title"
+priv const INLINE: str = "a abbr acronym applet b bdi bdo bgsound big br canvas cite code content data del dfn em embed font frame frameset i iframe image img ins kbd label map mark math nobr noscript output picture q rb rt rtc ruby s samp slot small span strike strong sub sup svg template textarea time tt u var wbr"
+
+priv fn closed_by(open: str, child: str) -> bool {
+    let set = match open.clone() {
+        "p" => "address article aside blockquote div dl fieldset footer form h1 h2 h3 h4 h5 h6 header hgroup hr main nav ol p pre section table ul",
+        "thead" | "tbody" => "tbody tfoot",
+        "tfoot" => "tbody",
+        "tr" => "tr tbody tfoot",
+        "td" | "th" => "td th tr tbody tfoot",
+        "li" => "li",
+        "dt" | "dd" => "dt dd",
+        "rb" | "rt" | "rp" => "rb rt rtc rp",
+        "rtc" => "rb rtc rp",
+        "optgroup" => "optgroup",
+        "option" => "option optgroup",
+        _ => return false,
+    }
+    format.chars.listed(set, child)
+}
+
+/// Elements that the end tag of their parent may close.
+priv const LOOSE: str = "p tbody tfoot tr td th li dd rb rt rtc rp optgroup option dt thead"
+
+priv fn show_of(name: str) -> Show {
+    if format.chars.listed(BLOCKS, name) { return .Block }
+    if format.chars.listed(TABLES, name) { return .Table }
+    if name == "td" || name == "th" { return .Cell }
+    if format.chars.listed(BOXES, name) { return .Box }
+    if format.chars.listed(HIDDEN, name) { return .None }
+    .Inline
+}
+
+fn Tree.oops(t: Tree, i: u64, what: str) -> kit.Fail { .Msg("$what at ${kit.position(t.s, std.num.min(i, t.s.len()))}.") }
+
+fn Tree.add(mut t: Tree, up: u32, move n: Node) -> u32 {
+    let id = t.n.len().to_u32()
+    n.up = up
+    n.prev = t.n[up].last
+    n.depth = t.n[up].depth + 1
+    if n.prev != 0 { t.n[n.prev].next = id } else { t.n[up].first = id }
+    t.n[up].last = id
+    t.n.push(move n)
+    id
+}
+
+/// Adds `s[a..b]` as text, joined to a text node just before it.
+fn Tree.put(mut t: Tree, up: u32, a: u64, b: u64) {
+    let from = a
+    if t.n[up].last == 0 && up != 0 && format.chars.listed("pre textarea listing", t.n[up].name) && format.chars.at(t.s, a) == '\n' { from += 1 }
+    if from >= b { return }
+    let last = t.n[up].last
+    let piece = format.chars.cut(t.s, from, b)
+    if last != 0 && t.n[last].k == .Text {
+        t.n[last].b = b
+        kit.put(mut t.n[last].text, piece)
+        return
+    }
+    let _id = t.add(up, Node { k: .Text, a: from, b, text: move piece })
+}
+
+fn space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+/// Reads the attributes after `t.i`. Leaves `t.i` at `>` or `/>`.
+fn Tree.attributes(mut t: Tree) -> Vec<Attr> fails { kit.Fail } {
+    let out: Vec<Attr> = []
+    let from = t.i
+    loop {
+        while space(format.chars.at(t.s, t.i)) { t.i += 1 }
+        if t.i >= t.s.len() || t.s.byte(t.i) == '<' { fail t.oops(from, "This tag has no >") }
+        let c = t.s.byte(t.i)
+        if c == '>' { return move out }
+        if c == '/' {
+            if format.chars.at(t.s, t.i + 1) == '>' { return move out }
+            t.i += 1
+            continue
+        }
+        let x = Attr { a: t.i, b: t.i }
+        while t.i < t.s.len() && !space(t.s.byte(t.i)) && t.s.byte(t.i) != '>' && t.s.byte(t.i) != '/' && (t.s.byte(t.i) != '=' || t.i == x.a) { t.i += 1 }
+        x.b = t.i
+        let p = t.i
+        while space(format.chars.at(t.s, p)) { p += 1 }
+        if format.chars.at(t.s, p) == '=' {
+            p += 1
+            while space(format.chars.at(t.s, p)) { p += 1 }
+            let q = format.chars.at(t.s, p)
+            if q == '"' || q == '\'' {
+                x.va = p + 1
+                x.vb = format.chars.find(t.s, if q == '"' { "\"" } else { "'" }, p + 1)
+                if x.vb >= t.s.len() { fail t.oops(p, "This attribute value has no closing quote") }
+                t.i = x.vb + 1
+            } else {
+                x.va = p
+                while p < t.s.len() && !space(t.s.byte(p)) && t.s.byte(p) != '>' { p += 1 }
+                x.vb = p
+                t.i = p
+            }
+        }
+        out.push(x)
+    }
+}
+
+/// `<name ...>`: opens an element and returns the new innermost one.
+fn Tree.open_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
+    let from = t.i
+    t.i += 1
+    while t.i < t.s.len() && !space(t.s.byte(t.i)) && t.s.byte(t.i) != '>' && t.s.byte(t.i) != '/' && t.s.byte(t.i) != '<' { t.i += 1 }
+    let name = format.chars.cut(t.s, from + 1, t.i)
+    let low = std.text.ascii_lower_str(name)
+    let svg = low == "svg" || low == "math" || (t.n[up].svg && !format.chars.listed("foreignobject", std.text.ascii_lower_str(t.n[up].name)))
+    let known = format.chars.listed(BLOCKS, low) || format.chars.listed(TABLES, low) || format.chars.listed(BOXES, low) || format.chars.listed(HIDDEN, low) || format.chars.listed(INLINE, low) || low == "td" || low == "th"
+    if known && (!svg || low == "svg" || low == "math") { name = low.clone() }
+    let attrs = t.attributes()?
+    let slash = t.s.byte(t.i) == '/'
+    t.i += if slash { 2 } else { 1 }
+    let parent = up
+    while parent != 0 && closed_by(t.n[parent].name, name) { parent = t.n[parent].up }
+    if t.n[parent].depth > 180 { fail t.oops(from, "The elements are nested too deeply") }
+    let void = format.chars.listed(VOID, name) && !svg
+    let show: Show = if svg && low != "svg" && low != "math" { .Block } else if low == "svg" { .Box } else { show_of(name) }
+    if low == "math" || (svg && !in_svg(t, parent) && low != "svg") { show = .Inline }
+    let raw = name == "script" || name == "style"
+    let pre = !svg && format.chars.listed("pre textarea listing plaintext xmp", name)
+    let id = t.add(parent, Node { k: .Element, a: from, b: t.i, open: t.i, name: move name, attrs: move attrs, show, svg, void: void || slash, raw, pre })
+    if void || slash {
+        t.n[id].close = from
+        return parent
+    }
+    if !raw && !(format.chars.listed("title textarea", t.n[id].name) && !svg) { return id }
+    let end = "</${std.text.ascii_lower_str(t.n[id].name)}"
+    let e = format.chars.find_fold(t.s, end, t.i)
+    t.put(id, t.i, e)
+    if e >= t.s.len() { return parent }
+    t.i = format.chars.find(t.s, ">", e)
+    if t.i >= t.s.len() { fail t.oops(e, "This tag has no >") }
+    t.i += 1
+    t.n[id].close = e
+    t.n[id].b = t.i
+    parent
+}
+
+/// Whether the closest foreign element around `i` is `svg` rather than `math`.
+priv fn in_svg(t: Tree, i: u32) -> bool {
+    let k = i
+    while k != 0 {
+        if t.n[k].name == "svg" { return true }
+        if t.n[k].name == "math" { return false }
+        k = t.n[k].up
+    }
+    false
+}
+
+/// `</name>`: closes the matching element and returns its parent.
+fn Tree.close_tag(mut t: Tree, up: u32) -> u32 fails { kit.Fail } {
+    let from = t.i
+    let e = format.chars.find(t.s, ">", from)
+    if e >= t.s.len() { fail t.oops(from, "This tag has no >") }
+    let (a, b) = format.chars.trim(t.s, from + 2, e)
+    let name = format.chars.cut(t.s, a, b)
+    let low = std.text.ascii_lower_str(name)
+    t.i = e + 1
+    let k = up
+    while k != 0 {
+        if t.n[k].name == name || std.text.ascii_lower_str(t.n[k].name) == low {
+            t.n[k].close = from
+            t.n[k].b = e + 1
+            return t.n[k].up
+        }
+        if !format.chars.listed(LOOSE, t.n[k].name) { break }
+        k = t.n[k].up
+    }
+    fail t.oops(from, "Unexpected closing tag </$name>")
+}
+
+fn parse(move s: str) -> Tree fails { kit.Fail } {
+    let t = Tree { n: [Node { k: .Root, a: 0, b: s.len() }], d: format.doc.Docs.over(s.clone()), s: move s }
+    let up: u32 = 0
+    let text: u64 = 0
+    while t.i < t.s.len() {
+        let c = t.s.byte(t.i)
+        let n = format.chars.at(t.s, t.i + 1)
+        if c == '{' && n == '{' {
+            // Template expressions may hold comparisons that look like tags.
+            let e = format.chars.find(t.s, "}}", t.i)
+            let lt = format.chars.find(t.s, "<", t.i)
+            t.i = if e < lt || (e < t.s.len() && !std.text.is_ascii_alpha(format.chars.at(t.s, lt + 1)) && format.chars.at(t.s, lt + 1) != '/' && format.chars.at(t.s, lt + 1) != '!') { e + 2 } else { t.i + 2 }
+            continue
+        }
+        if c != '<' || !(std.text.is_ascii_alpha(n) || n == '/' || n == '!' || n == '?') || (n == '/' && !std.text.is_ascii_alpha(format.chars.at(t.s, t.i + 2))) {
+            t.i += 1
+            continue
+        }
+        t.put(up, text, t.i)
+        let from = t.i
+        if n == '/' { up = t.close_tag(up)? } else if n == '!' || n == '?' {
+            let comment = format.chars.starts(t.s, from, "<!--")
+            let data = format.chars.starts(t.s, from, "<![CDATA[")
+            let end = if comment { "-->" } else if data { "]]>" } else { ">" }
+            let e = format.chars.find(t.s, end, if comment { from + 4 } else { from })
+            if e >= t.s.len() { fail t.oops(from, if comment { "This comment is not closed" } else { "This tag has no >" }) }
+            t.i = e + end.len()
+            if data { t.put(up, from, t.i) } else { let _id = t.add(up, Node { k: if comment { .Comment } else { .Doctype }, a: from, b: t.i, void: true }) }
+        } else { up = t.open_tag(up)? }
+        text = t.i
+    }
+    t.put(up, text, t.s.len())
+    t.n[0].b = t.s.len()
+    move t
+}
+
+fn Tree.unlink(mut t: Tree, i: u32) {
+    let (up, prev, next) = (t.n[i].up, t.n[i].prev, t.n[i].next)
+    if prev != 0 { t.n[prev].next = next } else { t.n[up].first = next }
+    if next != 0 { t.n[next].prev = prev } else { t.n[up].last = prev }
+}
+
+fn blocky(s: Show) -> bool { s == .Block || s == .Table || s == .Cell }
+
+/// Works out where whitespace is and where it matters.
+fn Tree.measure(mut t: Tree) {
+    for id in 0..t.n.len().to_u32() {
+        if t.n[id].k != .Root && t.n[id].k != .Element { continue }
+        let keep = t.n[id].raw || t.n[id].pre
+        let first = t.n[id].first
+        if first != 0 && !t.n[id].pre && t.n[first].next == 0 && t.n[first].k == .Text && format.chars.trimmed(t.n[first].text).is_empty() {
+            t.n[id].hollow = true
+            t.n[id].first = 0
+            t.n[id].last = 0
+            continue
+        }
+        let k = first
+        while k != 0 && !keep {
+            let next = t.n[k].next
+            if t.n[k].k == .Text {
+                let prev = t.n[k].prev
+                let x = t.n[k].text.clone()
+                let a: u64 = 0
+                while a < x.len() && space(x.byte(a)) { a += 1 }
+                let b = x.len()
+                while b > a && space(x.byte(b - 1)) { b -= 1 }
+                if a > 0 && prev != 0 { t.n[prev].tail = true }
+                if a == b {
+                    if next != 0 { t.n[next].lead = true }
+                    t.unlink(k)
+                } else {
+                    if b < x.len() {
+                        t.n[k].tail = true
+                        if next != 0 { t.n[next].lead = true }
+                    }
+                    t.n[k].lead = a > 0
+                    t.n[k].a += a
+                    t.n[k].b -= x.len() - b
+                    t.n[k].text = format.chars.cut(x, a, b)
+                }
+            }
+            k = next
+        }
+        k = t.n[id].first
+        let show = t.n[id].show
+        let edge = t.n[id].k == .Root || t.n[id].raw || blocky(show) || show == .Box
+        while k != 0 {
+            let (prev, next) = (t.n[k].prev, t.n[k].next)
+            let lead = show != .None && (t.n[id].pre || (if prev == 0 { !edge && !t.n[k].pre } else { !blocky(t.n[prev].show) }))
+            let tail = show != .None && (t.n[id].pre || (if next == 0 { !edge && !t.n[k].pre } else { !blocky(t.n[next].show) }))
+            if prev == 0 && format.chars.listed("pre textarea listing", t.n[id].name) { lead = false }
+            t.n[k].ls = lead
+            t.n[k].ts = tail
+            k = next
+        }
+        k = t.n[id].first
+        while k != 0 {
+            let (prev, next) = (t.n[k].prev, t.n[k].next)
+            if prev != 0 && !t.n[prev].ts { t.n[k].ls = false }
+            if next != 0 && !t.n[next].ls { t.n[k].ts = false }
+            k = next
+        }
+    }
+    t.merge()
+}
+
+/// Folds `a<b>c</b>d` into one word when nothing in it can break.
+fn Tree.merge(mut t: Tree) {
+    for id in 1..t.n.len().to_u32() {
+        let e = t.n[id].first
+        let (prev, next) = (t.n[id].prev, t.n[id].next)
+        if t.n[id].k != .Element || !t.n[id].attrs.is_empty() || e == 0 || t.n[e].next != 0 || t.n[e].k != .Text || t.n[e].lead || t.n[e].tail || prev == 0 || next == 0 { continue }
+        if !t.n[id].ls || t.n[id].lead || !t.n[id].ts || t.n[id].tail || t.n[prev].k != .Text || t.n[next].k != .Text { continue }
+        let blank = false
+        for c in std.bytes.of_str(t.n[e].text) { if space(c) { blank = true } }
+        if blank { continue }
+        let all = "<${t.n[id].name}>${t.n[e].text}</${t.n[id].name}>${t.n[next].text}"
+        kit.put(mut t.n[prev].text, all)
+        t.n[prev].b = t.n[next].b
+        t.n[prev].ts = t.n[next].ts
+        t.n[prev].tail = t.n[next].tail
+        t.unlink(id)
+        t.unlink(next)
+        t.n[next].k = .Doctype
+        // The next element may now follow the merged text.
+    }
+}

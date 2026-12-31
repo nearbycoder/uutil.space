@@ -1,5 +1,502 @@
+/// HTML in the style of Prettier: whitespace that shows is never added or removed.
 namespace format.html
 
-pub fn spec() -> kit.Spec { format.chars.spec("x", "x", "", "x") }
+pub fn spec() -> kit.Spec { format.chars.spec("<section>...</section>", "HTML", "<div><h1>Hello</h1><p>World</p></div>", "formatted.html") }
 
-pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } { kit.text(i.get("in")) }
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let src = i.get("in")
+    if i.action == 1 { return kit.text(format.markup.minify(src, false)) }
+    let out = beautify(src)?
+    // A line break moved by the first pass can count as one the author made, so settle first.
+    for _pass in 0..3 {
+        let next = beautify(out)?
+        if next == out { break }
+        out = move next
+    }
+    kit.text(move out)
+}
+
+priv fn newlines(s: str, a: u64, b: u64) -> u64 {
+    let n: u64 = 0
+    for k in a..b { if s.byte(k) == '\n' { n += 1 } }
+    n
+}
+
+/// Text and comments, which can hug what follows them.
+fn Tree.plain(t: Tree, i: u32) -> bool { t.n[i].k == .Text || t.n[i].k == .Comment }
+
+fn Tree.deepest(t: Tree, i: u32) -> u32 {
+    let k = i
+    while t.n[k].last != 0 { k = t.n[k].last }
+    k
+}
+
+/// The four ways a tag can lend one of its brackets to a neighbour, so that no whitespace appears between them.
+fn Tree.borrows_prev(t: Tree, i: u32) -> bool {
+    let p = t.n[i].prev
+    p != 0 && t.n[p].k != .Doctype && !t.plain(p) && t.n[i].ls && !t.n[i].lead
+}
+
+fn Tree.lends_close(t: Tree, i: u32) -> bool {
+    let l = t.n[i].last
+    l != 0 && t.n[l].ts && !t.n[l].tail && !t.plain(t.deepest(l)) && !t.n[i].pre
+}
+
+fn Tree.takes_parent_end(t: Tree, i: u32) -> bool { t.n[i].next == 0 && !t.n[i].tail && t.n[i].ts && t.plain(t.deepest(i)) }
+
+fn Tree.takes_next_start(t: Tree, i: u32) -> bool {
+    let n = t.n[i].next
+    n != 0 && !t.plain(n) && t.plain(i) && t.n[i].ts && !t.n[i].tail
+}
+
+fn Tree.takes_parent_start(t: Tree, i: u32) -> bool { t.n[i].prev == 0 && t.n[i].ls && !t.n[i].lead }
+
+fn Tree.start_mark(t: Tree, i: u32) -> str {
+    let n = t.n[i]
+    if n.k == .Element { "<${n.name}" } else if n.k == .Doctype { format.chars.cut(t.s, n.a, std.num.min(n.a + 9, n.b)) } else { "" }
+}
+
+fn Tree.end_name(t: Tree, i: u32) -> str { if t.n[i].close == 0 && (t.ignored(i) || t.verbatim(t.n[i].up)) { "" } else { "</${t.n[i].name}" } }
+
+fn Tree.end_mark(t: Tree, i: u32) -> str {
+    let n = t.n[i]
+    if n.close == 0 && !n.void && (t.ignored(i) || t.verbatim(n.up)) { "" } else if n.k == .Element && n.void { "/>" } else { ">" }
+}
+
+/// Whether the node follows `<!-- prettier-ignore -->`.
+fn Tree.ignored(t: Tree, i: u32) -> bool {
+    let p = t.n[i].prev
+    p != 0 && t.n[p].k == .Comment && format.chars.trimmed(format.chars.cut(t.s, t.n[p].a + 4, t.n[p].b - 3)) == "prettier-ignore"
+}
+
+/// Preformatted elements with elements inside are copied.
+fn Tree.verbatim(t: Tree, i: u32) -> bool {
+    if !t.n[i].pre { return false }
+    let k = t.n[i].first
+    while k != 0 {
+        if t.n[k].k != .Text { return true }
+        k = t.n[k].next
+    }
+    false
+}
+
+fn Tree.before(t: Tree, i: u32) -> str {
+    if t.takes_parent_start(i) { if t.n[i].up == 0 { "" } else { ">" } } else if t.borrows_prev(i) { t.end_mark(t.n[i].prev) } else { "" }
+}
+
+fn Tree.after(t: Tree, i: u32) -> str {
+    if t.takes_parent_end(i) { t.end_name(t.n[i].up) } else if t.takes_next_start(i) { t.start_mark(t.n[i].next) } else { "" }
+}
+
+/// Everything of the end tag that no neighbour prints.
+fn Tree.ending(t: Tree, i: u32) -> str {
+    let n = t.n[i]
+    let out = ""
+    if !n.void {
+        if !(n.last != 0 && t.takes_parent_end(n.last)) {
+            if t.lends_close(i) { out.push(t.end_mark(n.last)) }
+            out.push(t.end_name(i))
+        }
+    }
+    let lent = if n.next != 0 { t.borrows_prev(n.next) } else { t.lends_close(n.up) }
+    if !lent {
+        out.push(t.end_mark(i))
+        out.push(t.after(i))
+    }
+    out
+}
+
+/// Whether a line break in the source sits right before or after the node.
+fn Tree.broken_before(t: Tree, i: u32) -> bool {
+    let n = t.n[i]
+    n.lead && (if n.prev != 0 { newlines(t.s, t.n[n.prev].b, n.a) > 0 } else { n.up == 0 || newlines(t.s, t.n[n.up].open, n.a) > 0 })
+}
+
+fn Tree.broken_after(t: Tree, i: u32) -> bool {
+    let n = t.n[i]
+    n.tail && (if n.next != 0 { newlines(t.s, n.b, t.n[n.next].a) > 0 } else { n.up == 0 || (t.n[n.up].close > 0 && newlines(t.s, n.b, t.n[n.up].close) > 0) })
+}
+
+fn Tree.own_line(t: Tree, i: u32) -> bool { t.n[i].k == .Comment || t.n[i].k == .Doctype || t.n[i].name == "script" || t.n[i].name == "select" || (t.broken_before(i) && t.broken_after(i)) }
+
+fn Tree.force_line(t: Tree, i: u32) -> bool {
+    let p = t.n[i].prev
+    t.own_line(i) || (p != 0 && (t.own_line(p) || t.n[p].name == "br"))
+}
+
+fn Tree.blank_after(t: Tree, i: u32) -> bool {
+    let n = t.n[i].next
+    n != 0 && newlines(t.s, t.n[i].b, t.n[n].a) > 1
+}
+
+/// What separates `p` from `i`, its next sibling.
+fn Tree.between(t: Tree, p: u32, i: u32) -> u32 {
+    let force = t.force_line(i)
+    if t.plain(p) && t.plain(i) {
+        if !t.n[p].ts { return if force { format.doc.HARD } else { format.doc.SOFT } }
+        return if !t.n[p].tail { format.doc.NIL } else if force { format.doc.HARD } else { format.doc.LINE }
+    }
+    if t.takes_next_start(p) && (t.ignored(i) || t.n[i].first != 0 || t.n[i].void || !t.n[i].attrs.is_empty()) { return format.doc.NIL }
+    if t.n[p].k == .Element && t.n[p].void && t.borrows_prev(i) { return format.doc.NIL }
+    if t.n[i].k == .Comment && t.n[i].ls && !t.n[i].lead { return format.doc.SOFT }
+    let l = t.n[p].last
+    if !t.n[i].ls || force || (t.borrows_prev(i) && l != 0 && t.takes_parent_end(l) && t.n[l].last != 0 && t.takes_parent_end(t.n[l].last)) { return format.doc.HARD }
+    if t.n[i].lead { format.doc.LINE } else { format.doc.SOFT }
+}
+
+fn Tree.one_per_line(t: Tree, i: u32) -> bool { t.n[i].k == .Element && t.n[i].first != 0 && (t.n[i].show == .Table || format.chars.listed("html head ul ol select", t.n[i].name)) }
+
+fn Tree.kids(mut t: Tree, up: u32) -> u32 {
+    let out: Vec<u32> = []
+    let k = t.n[up].first
+    let whole = t.one_per_line(up)
+    let id = format.doc.NIL
+    while k != 0 {
+        let (p, n) = (t.n[k].prev, t.n[k].next)
+        let x = t.node(k)
+        let gap = if p == 0 { format.doc.NIL } else { t.between(p, k) }
+        let blank = p != 0 && t.blank_after(p)
+        if whole || t.plain(k) {
+            if gap != format.doc.NIL && (whole || t.plain(p)) {
+                out.push(if blank { format.doc.HARD } else { gap })
+                if blank { out.push(format.doc.HARD) }
+            }
+            out.push(x)
+            k = n
+            continue
+        }
+        let lead = format.doc.NIL
+        if gap != format.doc.NIL {
+            if blank {
+                out.push(format.doc.HARD)
+                out.push(format.doc.HARD)
+            } else if gap == format.doc.HARD { out.push(gap) } else if t.plain(p) { lead = gap } else { lead = t.d.if_break(format.doc.NIL, format.doc.SOFT, id) }
+        }
+        let next = if n == 0 { format.doc.NIL } else { t.between(k, n) }
+        let tail = format.doc.NIL
+        let after = format.doc.NIL
+        if next != format.doc.NIL {
+            if t.blank_after(k) { if t.plain(n) { after = t.d.cat([format.doc.HARD, format.doc.HARD]) } } else if next == format.doc.HARD { if t.plain(n) { after = next } } else { tail = next }
+        }
+        let y = t.d.cat([x, tail])
+        id = t.d.group(y)
+        let z = t.d.cat([lead, id])
+        out.push(t.d.group(z))
+        out.push(after)
+        k = n
+    }
+    if whole { out.push(format.doc.BREAK) }
+    t.d.cat(out)
+}
+
+/// Pool text with its newlines kept as they are.
+fn Tree.lift(mut t: Tree, a: u64, b: u64) -> u32 { t.d.lines(a.to_u32(), b.to_u32(), format.doc.LITERAL) }
+
+fn Tree.copy_text(mut t: Tree, s: str, nl: u32) -> u32 {
+    let a = t.d.pool.len().to_u32()
+    kit.put(mut t.d.pool, s)
+    let b = t.d.pool.len().to_u32()
+    t.d.lines(a, b, nl)
+}
+
+/// The lines of a script or style sheet without their shared indentation.
+priv fn dedent(s: str) -> str {
+    let b = s.len()
+    while b > 0 && space(s.byte(b - 1)) { b -= 1 }
+    let a: u64 = 0
+    while a < b && space(s.byte(a)) && s.byte(a) != '\n' { a += 1 }
+    a = if a < b && s.byte(a) == '\n' { a + 1 } else { 0 }
+    let min = b
+    let k = a
+    while k < b {
+        let e = std.num.min(format.chars.find(s, "\n", k), b)
+        let c = k
+        while c < e && (s.byte(c) == ' ' || s.byte(c) == '\t') { c += 1 }
+        if c < e && c - k < min { min = c - k }
+        k = e + 1
+    }
+    let out = ""
+    k = a
+    while k < b {
+        let e = std.num.min(format.chars.find(s, "\n", k), b)
+        if k > a { out.push("\n") }
+        out.push(format.chars.cut(s, k + std.num.min(min, e - k), e))
+        k = e + 1
+    }
+    out
+}
+
+fn Tree.node(mut t: Tree, i: u32) -> u32 {
+    let before = t.before(i)
+    let after = t.after(i)
+    let (a, b, k) = (t.n[i].a, t.n[i].b, t.n[i].k)
+    if t.ignored(i) {
+        let p = t.n[i].prev
+        let from = a + if t.takes_next_start(p) { t.start_mark(i).len() } else { 0 }
+        let end = t.d.text(before)
+        let n = t.n[i].next
+        let cut = if n != 0 && t.borrows_prev(n) { t.end_mark(i).len() } else { 0 }
+        let last = t.deepest(i)
+        let x = t.lift(from, std.num.max(b, t.n[last].b) - cut)
+        let y = t.d.text(after)
+        return t.d.cat([end, x, y])
+    }
+    if k == .Element { return t.element(i) }
+    if k == .Doctype {
+        let out = if format.chars.starts_fold(t.s, a, "<!doctype") {
+            let words = format.chars.cut(t.s, a, a + 9)
+            let from = a + 9
+            while from < b - 1 {
+                let e = from
+                while e < b - 1 && !space(t.s.byte(e)) { e += 1 }
+                if e > from {
+                    let w = format.chars.cut(t.s, from, e)
+                    words.push(" ")
+                    words.push(if words.len() == 10 && std.text.ascii_lower_str(w) == "html" { "html" } else { w })
+                }
+                from = e + 1
+            }
+            words
+        } else { format.chars.cut(t.s, a, b - 1) }
+        out.push(t.ending(i))
+        return t.d.text(out)
+    }
+    let head = t.d.text(before)
+    let tail = t.d.text(after)
+    if k == .Comment {
+        let x = t.lift(a, b)
+        return t.d.cat([head, x, tail])
+    }
+    let up = t.n[i].up
+    let text = t.n[i].text.clone()
+    if t.n[up].pre {
+        let x = t.copy_text(text, format.doc.LITERAL)
+        return t.d.cat([head, x, tail])
+    }
+    if t.n[up].raw {
+        let x = t.copy_text(dedent(text), format.doc.HARD)
+        return t.d.cat([head, x, tail])
+    }
+    let words: Vec<u32> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let e = from
+        while e < text.len() && !space(text.byte(e)) { e += 1 }
+        let word = format.chars.cut(text, from, e)
+        if words.is_empty() { word = "$before$word" } else { words.push(format.doc.LINE) }
+        from = e
+        while from < text.len() && space(text.byte(from)) { from += 1 }
+        if from >= text.len() { word.push(after) }
+        words.push(t.d.text(word))
+    }
+    t.d.fill(words)
+}
+
+/// `value` with one kind of quote around it, whichever needs fewer escapes.
+priv fn quote(value: str) -> str {
+    let v = value.replace("&apos;", "'").replace("&quot;", "\"")
+    let double: u64 = 0
+    let single: u64 = 0
+    for c in std.bytes.of_str(v) {
+        if c == '"' { double += 1 }
+        if c == '\'' { single += 1 }
+    }
+    if double > single { "'${v.replace("'", "&apos;")}'" } else { "\"${v.replace("\"", "&quot;")}\"" }
+}
+
+/// `srcset` candidates on lines of their own with aligned widths, or `NIL` when it is malformed.
+fn Tree.sources(mut t: Tree, v: str) -> u32 {
+    let urls: Vec<str> = []
+    let sizes: Vec<str> = []
+    let unit: u8 = 0
+    let k: u64 = 0
+    loop {
+        while k < v.len() && (space(v.byte(k)) || v.byte(k) == ',') { k += 1 }
+        if k >= v.len() { break }
+        let e = k
+        while e < v.len() && !space(v.byte(e)) { e += 1 }
+        let url = format.chars.cut(v, k, e)
+        let size = ""
+        k = e
+        if url.ends_with(",") { while url.ends_with(",") { url = format.chars.cut(url, 0, url.len() - 1) } } else {
+            e = format.chars.find(v, ",", k)
+            size = format.chars.trimmed(format.chars.cut(v, k, e))
+            k = e
+        }
+        if !size.is_empty() {
+            let u = size.byte(size.len() - 1)
+            size = format.chars.cut(size, 0, size.len() - 1)
+            if (unit != 0 && u != unit) || !(u == 'w' || u == 'x' || u == 'h') || !(kit.to_num(size) is .Some(_)) { return format.doc.NIL }
+            for c in std.bytes.of_str(size) { if !std.text.is_ascii_digit(c) && c != '.' { return format.doc.NIL } }
+            unit = u
+        }
+        urls.push(move url)
+        sizes.push(move size)
+    }
+    let wide: u64 = 0
+    let deep: u64 = 0
+    for i in 0..urls.len() {
+        wide = std.num.max(wide, urls[i].len())
+        deep = std.num.max(deep, format.chars.find(sizes[i], ".", 0))
+    }
+    let out: Vec<u32> = []
+    for i in 0..urls.len() {
+        if i > 0 {
+            out.push(t.d.text(","))
+            out.push(format.doc.LINE)
+        }
+        out.push(t.d.text(urls[i].replace("\"", "&quot;")))
+        if sizes[i].is_empty() { continue }
+        let pad = " ".repeat(wide - urls[i].len() + 1 + deep - format.chars.find(sizes[i], ".", 0))
+        let x = t.d.text(pad)
+        out.push(t.d.if_break(x, format.doc.SPACE, format.doc.NIL))
+        let size = "${sizes[i]} "
+        out.push(t.d.text(format.chars.cut(size, 0, size.len() - 1)))
+        out.push(t.d.text(if unit == 'w' { "w" } else if unit == 'x' { "x" } else { "h" }))
+    }
+    let x = t.d.cat(out)
+    t.hang(x)
+}
+
+/// `x` on lines of its own inside quotes when it does not fit.
+fn Tree.hang(mut t: Tree, x: u32) -> u32 {
+    let mark = t.d.text("\"")
+    let y = t.d.cat([format.doc.SOFT, x])
+    let z = t.d.indent(y)
+    let w = t.d.cat([mark, z, format.doc.SOFT, mark])
+    t.d.group(w)
+}
+
+fn Tree.attribute(mut t: Tree, i: u32, x: Attr) -> u32 {
+    let name = format.chars.cut(t.s, x.a, x.b)
+    let low = std.text.ascii_lower_str(name)
+    let upper = true
+    for c in std.bytes.of_str(name) { if c >= 'a' && c <= 'z' { upper = false } }
+    if upper && !t.n[i].svg { name = low.clone() }
+    if x.va == 0 { return t.d.text(name) }
+    let value = format.chars.cut(t.s, x.va, x.vb)
+    let head = t.d.text("$name=")
+    let braces = value.contains("{{")
+    if name == "class" && !braces {
+        let words = format.chars.words(value).replace("&quot;", "\"").replace("&apos;", "'").replace("\"", "&quot;")
+        if !words.is_empty() { return t.d.text("$name=\"$words\"") }
+    }
+    if name == "srcset" && !braces && (t.n[i].name == "img" || t.n[i].name == "source") {
+        let y = t.sources(value)
+        if y != format.doc.NIL { return t.d.cat([head, y]) }
+    }
+    if name == "allow" && !braces && t.n[i].name == "iframe" {
+        let out: Vec<u32> = []
+        for p in value.split(";") {
+            let q = format.chars.trimmed(p)
+            if q.is_empty() { continue }
+            if !out.is_empty() {
+                out.push(t.d.text(";"))
+                out.push(format.doc.LINE)
+            }
+            out.push(t.d.text(format.chars.words(q).replace("\"", "&quot;")))
+        }
+        if !out.is_empty() {
+            let semi = t.d.text(";")
+            out.push(t.d.if_break(semi, format.doc.NIL, format.doc.NIL))
+            let y = t.d.cat(out)
+            let z = t.hang(y)
+            return t.d.cat([head, z])
+        }
+    }
+    let y = t.copy_text(quote(value), format.doc.LITERAL)
+    t.d.cat([head, y])
+}
+
+/// `<name attributes>` without what neighbours print.
+fn Tree.opening(mut t: Tree, i: u32) -> u32 {
+    let p = t.n[i].prev
+    let lent = p != 0 && t.takes_next_start(p)
+    let head = if lent { "" } else { "${t.before(i)}${t.start_mark(i)}" }
+    let first = t.n[i].first
+    let gives = first != 0 && t.takes_parent_start(first)
+    let end = if t.n[i].void || gives { "" } else { ">" }
+    let attrs = t.n[i].attrs.clone()
+    if attrs.is_empty() {
+        head.push(if t.n[i].void { " " } else { end })
+        return t.d.text(head)
+    }
+    let src = t.n[i].name == "script" && attrs.len() == 1 && format.chars.cut(t.s, attrs[0].a, attrs[0].b) == "src" && first == 0
+    let out: Vec<u32> = []
+    for k in 0..attrs.len() {
+        out.push(if src { format.doc.SPACE } else { format.doc.LINE })
+        out.push(t.attribute(i, attrs[k]))
+    }
+    let all = t.d.cat(out)
+    let deep = t.d.indent(all)
+    let close = if gives || src || (t.n[i].void && t.lends_close(t.n[i].up)) { if t.n[i].void { format.doc.SPACE } else { format.doc.NIL } } else if t.n[i].void { format.doc.LINE } else { format.doc.SOFT }
+    let x = t.d.text(head)
+    let y = t.d.text(end)
+    t.d.cat([x, deep, close, y])
+}
+
+/// Whether the element is always spread over several lines.
+fn Tree.spread(t: Tree, i: u32) -> bool {
+    if t.one_per_line(i) { return true }
+    let f = t.n[i].first
+    if format.chars.listed("body script style", t.n[i].name) { return true }
+    let k = f
+    while k != 0 {
+        let c = t.n[k].first
+        while c != 0 {
+            if t.n[c].k != .Text { return true }
+            c = t.n[c].next
+        }
+        k = t.n[k].next
+    }
+    t.n[f].next == 0 && t.n[f].k != .Text && t.broken_before(f) && (!t.n[f].ts || t.broken_after(f))
+}
+
+fn Tree.element(mut t: Tree, i: u32) -> u32 {
+    let tag = t.opening(i)
+    let start = t.d.group(tag)
+    let ending = t.ending(i)
+    let end = t.d.text(ending)
+    let (first, last) = (t.n[i].first, t.n[i].last)
+    if t.verbatim(i) {
+        let a = t.n[i].open - if t.takes_parent_start(first) { 1 } else { 0 }
+        let b = if t.n[i].close == 0 { a } else { t.n[i].close + if t.takes_parent_end(last) { t.n[i].name.len() + 2 } else { 0 } }
+        let x = t.lift(a, b)
+        return t.d.cat([start, x, end])
+    }
+    if first == 0 {
+        let show = t.n[i].show
+        let gap = t.n[i].hollow && !t.n[i].raw && !blocky(show) && show != .Box
+        let x = t.d.cat([start, if gap { format.doc.LINE } else { format.doc.NIL }, end])
+        return t.d.group(x)
+    }
+    let kids = t.kids(i)
+    let f = t.n[first].lead && t.n[first].ls
+    let head = if f { format.doc.LINE } else if t.n[first].k == .Text && t.n[i].pre { t.d.root(format.doc.SOFT) } else { format.doc.SOFT }
+    let n = t.n[i].next
+    let lent = if n != 0 { t.borrows_prev(n) } else { t.lends_close(t.n[i].up) }
+    let shown = t.n[last].tail && t.n[last].ts
+    let tail = format.doc.SOFT
+    if lent { tail = if shown { format.doc.SPACE } else { format.doc.NIL } } else if t.n[i].pre && t.takes_parent_end(last) { tail = format.doc.NIL } else if shown { tail = format.doc.LINE } else if t.n[last].k == .Comment || (t.n[last].k == .Text && t.n[i].pre) {
+        let v = if t.n[last].k == .Text { t.n[last].text.clone() } else { format.chars.cut(t.s, t.n[last].a, t.n[last].b - 3) }
+        let k = v.len()
+        while k > 0 && (v.byte(k - 1) == ' ' || v.byte(k - 1) == '\t') { k -= 1 }
+        if k > 0 && v.byte(k - 1) == '\n' && v.len() - k == 2 * (t.n[i].depth.to_u64() - 1) { tail = format.doc.NIL }
+    }
+    let inner = t.d.cat([head, kids])
+    let deep = t.d.indent(inner)
+    let brk = if t.spread(i) { format.doc.BREAK } else { format.doc.NIL }
+    let x = t.d.cat([start, brk, deep, tail, end])
+    t.d.group(x)
+}
+
+priv fn beautify(src: str) -> str fails { kit.Fail } {
+    let bom = format.chars.starts(src, 0, "\u{feff}")
+    let t = parse(format.chars.unix(if bom { format.chars.cut(src, 3, src.len()) } else { src }))?
+    t.measure()
+    let x = t.kids(0)
+    let g = t.d.group(x)
+    let mark = t.d.text(if bom { "\u{feff}" } else { "" })
+    let root = t.d.cat([mark, g, if x == format.doc.NIL { format.doc.NIL } else { format.doc.HARD }])
+    t.d.print(root, 80)
+}

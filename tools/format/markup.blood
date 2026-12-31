@@ -106,6 +106,11 @@ pub fn minify(s: str, erb: bool) -> str {
             put_tag(mut out, s, p, e, erb)
             if boxed { edge = !close } else if !hidden { edge = block }
             p = e
+            if !close && name == "title" {
+                e = format.chars.find_fold(s, "</title", p)
+                kit.put(mut out, format.chars.words(format.chars.cut(s, p, e)))
+                p = e
+            }
             if !close && format.chars.listed(RAW, name) {
                 e = format.chars.find_fold(s, "</$name", p)
                 kit.put(mut out, s[p..e])

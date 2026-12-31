@@ -76,6 +76,21 @@ pub fn find_fold(s: str, needle: str, i: u64) -> u64 {
     s.len()
 }
 
+/// The words of `s` with single spaces between them.
+pub fn words(s: str) -> str {
+    let out = ""
+    let k = skip(s, 0)
+    while k < s.len() {
+        let e = k
+        while e < s.len() && blank(s, e) != 1 { e += 1 }
+        if !out.is_empty() { out.push(" ") }
+        kit.put(mut out, cut(s, k, e))
+        k = e
+        while blank(s, k) == 1 { k += 1 }
+    }
+    out
+}
+
 /// Whether the space-separated word list `words` holds `w`.
 @inline(never)
 pub fn listed(words: str, w: str) -> bool {
