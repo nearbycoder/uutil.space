@@ -185,7 +185,7 @@ priv fn Js.special(mut p: Js, c: u32, enc: u32, prev: u32, next: u32, place: Pla
     let start = p.before(c)
     let after = p.at(p.after(x.b))
     let line = !x.block
-    let lone = line || (!p.nl(x.a, x.b) && place != .Within)
+    let lone = line || !p.nl(x.a, x.b)
     let list = e.to - e.from
     if after == ')' && p.at(start - 1) == '(' && list == 0 && (func(e) || e.k == .Call || e.k == .New || e.k == .Import) && next != e.x {
         p.hang(enc, c, .Loose)

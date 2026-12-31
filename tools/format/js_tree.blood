@@ -311,7 +311,8 @@ fn Js.add(mut p: Js, n: Node) -> u32 {
     let h: u32 = 0
     for c in p.kids(n) {
         p.n[c].up = id
-        h = std.num.max(h, p.n[c].height)
+        let flat = c == n.x && binary(n.k) && binary(p.n[c].k) && flattens(n.op, p.n[c].op)
+        h = std.num.max(h, p.n[c].height - (if flat { 1 } else { 0 }))
     }
     p.n[0].up = 0
     let end = std.num.max(p.last(), n.a)
