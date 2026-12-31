@@ -5,5 +5,5 @@ Package {
     entry: "gen.main"
     caps: [.Fs, .Stdio]
     test_caps: []
-    deps: []
+    deps: [Dep { name: "kit" }]
 }

@@ -1,0 +1,6 @@
+/// Names, categories and descriptions of every tool. Edit tools.json, then run gen.
+Package {
+    name: "catalog"
+    src: "."
+    caps: []
+}

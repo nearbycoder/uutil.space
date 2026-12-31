@@ -1,0 +1,177 @@
+/// Builds dist/: one prerendered page per tool, the index, and hashed, precompressed assets.
+namespace site
+
+pub struct Tool { pub id: str, pub name: str, pub category: str, pub summary: str }
+
+/// Shown on the index, in this order.
+priv const GROUPS: [(str, str); 8] = [
+    ("Core", "the ones people open every day."),
+    ("Productivity", "planning, shopping, budgets and lists."),
+    ("Formatting", "make code and text readable."),
+    ("Conversion", "one format in, another one out."),
+    ("Parsing", "take things apart and look inside."),
+    ("Encoding", "bytes, text and everything between."),
+    ("Generators", "ids, passwords, styles and sample data."),
+    ("Security", "hashes, tokens and certificates."),
+]
+
+pub fn tools() -> Vec<Tool> {
+    let out: Vec<Tool> = []
+    for line in catalog.TABLE.lines() {
+        let c = [x.clone() for x in line.split("\t")]
+        if c.len() == 4 { out.push(Tool { id: c[0].clone(), name: c[1].clone(), category: c[2].clone(), summary: c[3].clone() }) }
+    }
+    out
+}
+
+/// Drops indentation, blank lines and comments that start a line. Our CSS and JavaScript keep one
+/// statement per line and no multi-line strings, so this is safe and needs no parser.
+priv fn compact(src: str) -> str {
+    let out = ""
+    let inside = false
+    for line in src.lines() {
+        let t = line.trim()
+        if inside {
+            if t.ends_with("*/") { inside = false }
+            continue
+        }
+        if t.starts_with("/*") {
+            inside = !t.ends_with("*/")
+            continue
+        }
+        if t.is_empty() || t.starts_with("//") { continue }
+        out.push(t)
+        out.push("\n")
+    }
+    out
+}
+
+/// Text that goes into HTML.
+priv fn e(s: str) -> str {
+    let h = ""
+    kit.esc(mut h, s)
+    h
+}
+
+/// Replaces each `{{name}}` that has a slot and keeps the others for a later call.
+priv fn fill(template: str, slots: [(str, str)]) -> str {
+    let out = ""
+    let from: u64 = 0
+    while from < template.len() {
+        let open = std.text.find_from(template, "{{", from) catch { _ => template.len() }
+        out.push(template[from..open])
+        if open == template.len() { break }
+        let close = std.text.find_from(template, "}}", open) catch { _ => template.len() - 2 }
+        let name = template[open + 2..close]
+        let known = false
+        for s in slots { if s.0 == name { out.push(s.1); known = true } }
+        if !known { out.push(template[open..close + 2]) }
+        from = close + 2
+    }
+    out
+}
+
+priv fn index_main(all: [Tool]) -> str {
+    let h = "<section id=yours class=band hidden><div class=rail><h2>Yours</h2><p>favorites and recent tools. kept in this browser only.</p></div><ul class=bin></ul></section>"
+    for g in GROUPS {
+        let n: u64 = 0
+        for t in all { if t.category == g.0 { n += 1 } }
+        h.push("<section class=band id=${std.text.lower(g.0)}><div class=rail><h2>${g.0}</h2><p><b class=stamp>$n</b> ${g.1}</p></div><ul class=bin>")
+        for t in all {
+            if t.category == g.0 { h.push("<li><a href=\"/tools/${t.id}\">${e(t.name)}</a>${e(t.summary)}") }
+        }
+        h.push("</ul></section>")
+    }
+    h
+}
+
+priv fn hero(count: u64) -> str {
+    let h = "<h1 class=lead>$count <b class=stamp>instant</b> tools for text, data and numbers.<br>they run <b class=stamp>on your device</b>. what you paste <b class=stamp>never leaves it</b>.<br>no account. works <b class=stamp>offline</b>.</h1><p>not sure which one you need? paste the text and let it guess.</p><div class=tabs><button type=button data-do=open data-view=find aria-current=true>Find</button><button type=button data-do=open data-view=paste>Paste</button><button type=button data-do=open data-view=batch>Batch</button></div><button type=button class=find data-do=open data-view=find><span>find a tool, like <b>json</b>, <b>jwt</b> or <b>time zone</b></span><kbd>ctrl k</kbd></button><nav class=jump aria-label=Categories>"
+    for g in GROUPS { h.push("<a href=\"#${std.text.lower(g.0)}\">${std.text.lower(g.0)}</a>") }
+    h.push("</nav>")
+    h
+}
+
+/// Up to six neighbours in the same category, starting after the tool itself.
+priv fn related(all: [Tool], at: u64) -> str {
+    let h = ""
+    let found: u64 = 0
+    for step in 1..all.len() {
+        let t = all[(at + step) % all.len()]
+        if t.category != all[at].category { continue }
+        h.push("<a href=\"/tools/${t.id}\">${e(t.name)}</a>")
+        found += 1
+        if found == 6 { break }
+    }
+    h
+}
+
+priv fn tool_main(all: [Tool], at: u64, spec: kit.Spec, src: str) -> str {
+    let t = all[at]
+    let more = catalog.more(t.id)
+    let h = "<div class=\"band tool\"><div class=rail><h1>${e(t.name)}</h1><p>${e(t.summary)}</p><p><a class=stamp href=\"/#${std.text.lower(t.category)}\">${t.category}</a></p><div class=do><button type=button data-do=star aria-pressed=false>favorite</button><button type=button data-do=open data-view=presets>presets</button><button type=button data-do=open data-view=share>share</button><button type=button data-do=open data-view=history>history</button></div><nav class=related aria-label=\"Related tools\"><h3>More ${t.category}</h3>${related(all, at)}</nav></div><div><div${if more.wide { " class=nowrap" } else { "" }} data-bw-island=tool data-bw-boot=manual data-bw-src=\"$src\"><form data-tool=\"${t.id}\""
+    if spec.live { h.push(" data-live=1") }
+    if !more.example.is_empty() { attr(mut h, "data-example", more.example) }
+    h.push("><i hidden> <input type=hidden name=_t value=\"${t.id}\"></i><div class=controls>${controls(spec)}</div><div class=result aria-live=polite>${ui.empty_state()}</div></form></div>")
+    if !more.help.is_empty() { h.push("<div class=help><h3>Notes</h3><p>${e(more.help)}</p></div>") }
+    h.push("</div></div>")
+    h
+}
+
+priv fn page(base: str, route: str, title: str, about: str, class: str, hero: str, main: str, preload: str) -> str {
+    fill(base, [
+        ("title", e(title)), ("description", e(about)), ("route", route.clone()), ("class", class.clone()),
+        ("hero", hero.clone()), ("main", main.clone()), ("preload", preload.clone()),
+    ])
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let s = web.build.Site.new("dist")
+    s.origin = "https://uutil.space"
+    s.public_dir = "web/public"
+    s.clean = true
+    s.emit_cf_headers = false
+    let text = s.add_asset("text.woff2", "web/fonts/text.woff2")?
+    let head = s.add_asset("head.woff2", "web/fonts/head.woff2")?
+    let stamp = s.add_asset("stamp.woff2", "web/fonts/stamp.woff2")?
+    let css = compact(std.sys.Fs.read_text("web/style.css")?)
+    css = std.text.replace(css, "/fonts/text.woff2", text)
+    css = std.text.replace(css, "/fonts/head.woff2", head)
+    css = std.text.replace(css, "/fonts/stamp.woff2", stamp)
+    let app = s.add_asset_bytes("app.js", std.bytes.Bytes.into_vec(std.text.into_bytes(compact(std.sys.Fs.read_text("web/app.js")?))))
+    let offline = s.add_asset_bytes("offline.js", std.bytes.Bytes.into_vec(std.text.into_bytes(compact(std.sys.Fs.read_text("web/offline.js")?))))
+    let shell = s.add_asset("shell.wasm", "target/wasm/shell.wasm")?
+    let template = std.sys.Fs.read_text("web/page.html")?
+    let all = tools()
+    let opts = web.build.PageOptions { runtime: .Some(.SlotsPure) }
+
+    let wasm: Vec<(str, str)> = []
+    for t in all {
+        let b = registry.bundle(t.id)
+        let seen = b.is_empty()
+        for w in wasm { if w.0 == b { seen = true } }
+        if seen { continue }
+        let url = s.add_asset("$b.wasm", "target/wasm/$b.wasm")?
+        wasm.push((move b, move url))
+    }
+
+    let base = fill(template, [
+        ("css", move css), ("font-text", move text), ("font-head", move head), ("font-stamp", move stamp),
+        ("app", move app), ("offline", move offline), ("shell", move shell),
+    ])
+    s.add_html("/", page(base, "/", "uutil.space | Everyday & Developer Tools", "${all.len()} fast tools for text, data and numbers. Everything runs on your device, works offline and needs no account.", "home", hero(all.len()), index_main(all), ""), opts)
+    s.add_html("/404.html", page(base, "/404.html", "Not found | uutil.space", "This page does not exist.", "lost", "", "<div class=band><div class=rail><h1>Not found</h1></div><div><p>there is no page here. the tool may have moved.</p><p><a class=link href=\"/\">see all ${all.len()} tools</a></p></div></div>", ""), web.build.PageOptions { in_sitemap: false, runtime: .Some(.SlotsPure) })
+    let missing: u64 = 0
+    for n in 0..all.len() {
+        let t = all[n]
+        let .Some(spec) = registry.spec(t.id) else { missing += 1; continue }
+        let b = registry.bundle(t.id)
+        let src = ""
+        for w in wasm { if w.0 == b { src = w.1.clone() } }
+        let route = "/tools/${t.id}"
+        s.add_html(route, page(base, route, "${t.name} | uutil.space", t.summary, "at-tool", "", tool_main(all, n, spec, src), "<link rel=preload href=\"$src\" as=fetch crossorigin>\n"), opts)
+    }
+    let rep = s.build()?
+    for w in rep.warnings { std.sys.Stdio.eprintln(w) }
+    std.sys.Stdio.write_out("${all.len()} tools, $missing without a Blood port\n")?
+}

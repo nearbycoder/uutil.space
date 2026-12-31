@@ -5,6 +5,9 @@ Workspace {
         "ui",
         "gen",
         "golden",
+        "catalog",
+        "registry",
+        "site",
         "tools/core",
         "wasm/core",
     ]

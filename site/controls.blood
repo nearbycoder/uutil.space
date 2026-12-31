@@ -1,0 +1,131 @@
+/// Turns a tool's `Spec` into form controls. `data-label` and `data-kind` identify a field in saved items.
+namespace site
+
+priv fn attr(mut h: str, name: str, val: str) {
+    h.push(" $name=\"")
+    kit.esc(mut h, val)
+    h.push("\"")
+}
+
+priv fn is_wide(k: kit.Kind) -> bool {
+    match k { .Area { .. } | .File { .. } => true, _ => false }
+}
+
+/// Attributes every control shares.
+priv fn common(mut h: str, f: kit.Field) {
+    attr(mut h, "id", "f-${f.key}")
+    attr(mut h, "name", f.key)
+    if !(f.kind is .File { .. }) {
+        attr(mut h, "data-label", f.label)
+        attr(mut h, "data-kind", if f.setting { "setting" } else { "input" })
+    }
+    if !f.placeholder.is_empty() { attr(mut h, "placeholder", f.placeholder) }
+    if !f.help.is_empty() { attr(mut h, "aria-describedby", "h-${f.key}") }
+    if !f.optional { h.push(" aria-required=true") }
+}
+
+priv fn line(mut h: str, f: kit.Field, extra: str) {
+    h.push("<input $extra")
+    common(mut h, f)
+    attr(mut h, "value", f.value)
+    h.push(" autocomplete=off autocapitalize=off spellcheck=false>")
+}
+
+priv fn control(mut h: str, f: kit.Field) {
+    match f.kind {
+        .Area { rows } => {
+            h.push("<textarea rows=$rows")
+            common(mut h, f)
+            h.push(" data-count=\"c-${f.key}\" autocomplete=off autocapitalize=off spellcheck=false>\n")
+            kit.esc(mut h, f.value)
+            h.push("</textarea>")
+        },
+        .Line => line(mut h, f, "type=text"),
+        .Number => line(mut h, f, "type=text inputmode=decimal"),
+        .Secret => line(mut h, f, "type=password"),
+        .DateTime => line(mut h, f, "type=datetime-local step=1"),
+        .Date => line(mut h, f, "type=date"),
+        .Color => {
+            h.push("<div class=color><input type=color data-mirror=\"${f.key}\"")
+            attr(mut h, "aria-label", "${f.label} picker")
+            attr(mut h, "value", if f.value.len() == 7 { f.value } else { "#000000" })
+            h.push(">")
+            line(mut h, f, "type=text")
+            h.push("</div>")
+        },
+        .Range { min, max, step } => line(mut h, f, "type=range min=$min max=$max step=$step"),
+        .Select(opts) => {
+            h.push("<select")
+            common(mut h, f)
+            h.push(">")
+            for o in opts {
+                h.push("<option")
+                attr(mut h, "value", o.0)
+                if o.0 == f.value { h.push(" selected") }
+                h.push(">")
+                kit.esc(mut h, o.1)
+                h.push("</option>")
+            }
+            h.push("</select>")
+        },
+        .Check => {
+            h.push("<input type=checkbox value=true")
+            common(mut h, f)
+            if f.value == "true" { h.push(" checked") }
+            h.push(">")
+        },
+        .File { accept, read } => {
+            h.push("<div class=file><input type=hidden name=\"${f.key}\"><input type=file id=\"f-${f.key}\"")
+            attr(mut h, "accept", accept)
+            attr(mut h, "data-for", f.key)
+            attr(mut h, "data-read", read)
+            if read == "texts" { h.push(" multiple") }
+            h.push("></div>")
+        },
+    }
+}
+
+priv fn field(mut h: str, f: kit.Field) {
+    let name = if f.title.is_empty() { f.label.clone() } else { f.title.clone() }
+    if f.kind is .Check {
+        h.push("<label class=check>")
+        control(mut h, f)
+        kit.esc(mut h, name)
+        h.push("</label>")
+        return
+    }
+    h.push("<div class=field><label for=\"f-${f.key}\">")
+    kit.esc(mut h, name)
+    if f.kind is .Area { .. } { h.push("<output id=\"c-${f.key}\"></output>") }
+    if f.kind is .Range { .. } { h.push("<output id=\"c-${f.key}\">${f.value}</output>") }
+    h.push("</label>")
+    control(mut h, f)
+    if !f.help.is_empty() {
+        h.push("<small id=\"h-${f.key}\">")
+        kit.esc(mut h, f.help)
+        h.push("</small>")
+    }
+    h.push("</div>")
+}
+
+/// All controls and buttons. Short fields next to each other share a row.
+pub fn controls(spec: kit.Spec) -> str {
+    let h = ""
+    let open = false
+    for f in spec.fields {
+        let wide = is_wide(f.kind)
+        if wide && open { h.push("</div>"); open = false }
+        if !wide && !open { h.push("<div class=row>"); open = true }
+        field(mut h, f)
+    }
+    if open { h.push("</div>") }
+    h.push("<div class=acts>")
+    for n in 0..spec.actions.len() {
+        let a = spec.actions[n]
+        h.push("<button name=_a value=$n class=${if a.ghost { "ghost" } else { "stamp" }}>")
+        kit.esc(mut h, a.label)
+        h.push("</button>")
+    }
+    h.push("<span></span><button type=button data-do=example>example</button><button type=button data-do=clear>clear</button></div>")
+    h
+}
