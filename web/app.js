@@ -210,7 +210,8 @@ const effects = {
 			if (JSON.stringify(entry).length < 4e5) store({ ...s, history: [entry, ...list(s.history)].slice(0, 50) });
 			else toast("This input is too large to keep in history.");
 		}
-		if (innerWidth < 900) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
+		const top = form.lastChild.getBoundingClientRect().top;
+		if (top > innerHeight - 180 || top < 0) form.lastChild.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 	},
 	async need(form, button, what) {
 		if (!answers.has(what)) answers.set(what, (await extra()).answer(what));

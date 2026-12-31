@@ -76,7 +76,7 @@ priv fn buttons(source: str, issues: Vec<Issue>) -> str {
     }
     wanted.value(.Some(0))
     let all = kit.js_len(source)
-    let out = ""
+    let out = "<div class=issues>"
     for s in shown {
         let x = issues[s.0]
         let (from, to) = wanted.spans[s.1]
@@ -89,6 +89,7 @@ priv fn buttons(source: str, issues: Vec<Issue>) -> str {
         kit.put(mut out, "<small>Select field in document</small></button>")
     }
     if seen.len() > SHOWN { kit.put(mut out, "<p>The first $SHOWN errors are listed here; the output below has all of them.</p>") }
+    kit.put(mut out, "</div>")
     out
 }
 
