@@ -25,16 +25,26 @@ jobs:
     # The same build Coolify runs, started and asked for a few pages.
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The version in Coolify's deployment log.
+      RAILPACK: 0.43.0
+      RAILPACK_SUM: 248a8f60f36854aabed6124113631078a802de3461660855fc4de9c26065c1fb
     steps:
       - uses: actions/checkout@v4
-      - run: curl -fsSL https://github.com/railwayapp/nixpacks/releases/download/v1.41.0/nixpacks-v1.41.0-x86_64-unknown-linux-musl.tar.gz | tar xz -C "$RUNNER_TEMP"
       - run: |
-          # Coolify's own steps: it stops when no language is detected, then builds from the plan.
-          test -n "$($RUNNER_TEMP/nixpacks detect .)"
-          $RUNNER_TEMP/nixpacks plan . -f json > "$RUNNER_TEMP/plan.json"
-          $RUNNER_TEMP/nixpacks build . -c "$RUNNER_TEMP/plan.json" --no-error-without-start --name uutil
+          curl -fsSLO https://github.com/railwayapp/railpack/releases/download/v$RAILPACK/railpack-v$RAILPACK-x86_64-unknown-linux-musl.tar.gz
+          echo "$RAILPACK_SUM  railpack-v$RAILPACK-x86_64-unknown-linux-musl.tar.gz" | sha256sum -c -
+          tar xzf railpack-v$RAILPACK-*.tar.gz -C "$RUNNER_TEMP" railpack && unlink railpack-v$RAILPACK-x86_64-unknown-linux-musl.tar.gz
+      - uses: docker/setup-buildx-action@v3
+      - run: |
+          # Coolify's own steps, with the start command and packages it passes.
+          "$RUNNER_TEMP/railpack" prepare --start-cmd 'node .output/server/index.mjs' --env 'RAILPACK_DEPLOY_APT_PACKAGES=... curl wget' --plan-out "$RUNNER_TEMP/plan.json" .
+          RAILPACK_DEPLOY_APT_PACKAGES='... curl wget' docker buildx build --build-arg BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v$RAILPACK --secret id=RAILPACK_DEPLOY_APT_PACKAGES,env=RAILPACK_DEPLOY_APT_PACKAGES -f "$RUNNER_TEMP/plan.json" --progress plain --load -t uutil .
       - run: docker image ls uutil
-      - run: docker run -d --name uutil -e PORT=3000 -p 3000:3000 uutil && sleep 2 && docker logs uutil
+      - run: docker run -d --name uutil -e PORT=8080 -p 3000:8080 uutil && sleep 2 && docker logs uutil
+      - run: |
+          # Coolify's health check runs in the container, with Node.
+          docker exec uutil node -e 'fetch("http://127.0.0.1:8080/").then(r => process.exit(r.ok ? 0 : 1))'
       - run: |
           for path in / /tools/json-format-validate /sw.js; do
             curl -fsS --compressed -o /dev/null -w "$path %{http_code} %{size_download} bytes\n" "http://127.0.0.1:3000$path"

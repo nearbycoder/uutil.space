@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "buildAptPackages": ["...", "clang", "lld", "brotli"],
+  "steps": {
+    "build": {
+      "inputs": [{ "step": "packages:apt:build" }, { "local": true, "include": ["."] }],
+      "commands": [
+        { "cmd": "scripts/install-blood.sh", "customName": "install Blood" },
+        {
+          "cmd": "sh -c 'PATH=$HOME/.blood/bin:$PATH BLOOD_CPU=generic scripts/build.sh'",
+          "customName": "build the site"
+        }
+      ]
+    }
+  },
+  "deploy": {
+    "startCommand": "target/uutil-server",
+    "inputs": [
+      { "step": "build", "include": ["dist", "target/uutil-server"] },
+      { "image": "node:24-trixie-slim", "include": ["/usr/local/bin/node"] }
+    ]
+  }
+}
