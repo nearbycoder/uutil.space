@@ -1,0 +1,53 @@
+namespace net.url_parser
+
+pub fn spec() -> kit.Spec {
+    let area = net.form.area("in", net.form.Names { label: "https://example.com/a?b=1", title: "URL" }, "https://uutil.space/tools?name=json&active=true#main", 10)
+    area.optional = true
+    net.form.single([move area], "Parse URL", "url.json")
+}
+
+/// `/^[a-z][a-z\d+.-]*:/i` on the untrimmed input.
+priv fn has_scheme(s: str) -> bool {
+    if s.is_empty() || !std.text.is_ascii_alpha(s.byte(0)) { return false }
+    let end = net.js.find(s, ':', 0)
+    for n in 1..end {
+        let c = s.byte(n)
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return false }
+    }
+    end < s.len()
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("in")
+    let full = if has_scheme(input) { move input } else { "https://$input" }
+    let u = net.url.parse(full, .None, i.env)?
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("href", u.href())
+    r.text("protocol", "${u.scheme}:")
+    r.text("origin", u.origin(i.env)?)
+    r.text("host", u.host_port())
+    r.text("hostname", u.host_name())
+    r.text("port", u.port)
+    r.text("username", u.user)
+    r.flag("passwordPresent", !u.pass.is_empty())
+    r.text("pathname", u.path)
+    r.text("search", net.url.marked("?", u.query))
+    r.text("hash", net.url.marked("#", u.fragment))
+
+    let query = net.report.Record.new()
+    for p in net.params.of(u) {
+        let (at, _seen) = query.slot(p.0)
+        // An empty value counts as missing, so the next one replaces it.
+        if query.items[at].1.len() == 1 && query.items[at].1[0].is_empty() { query.items[at].1.clear() }
+        query.items[at].1.push(p.1.clone())
+    }
+    r.open("query", false)
+    for at in query.order() {
+        if query.items[at].1.len() == 1 { r.text(query.items[at].0, query.items[at].1[0]) }
+        else { r.list(query.items[at].0, query.items[at].1) }
+    }
+    r.close()
+    r.close()
+    kit.text(r.out.clone())
+}

@@ -1,0 +1,195 @@
+/// The WHATWG host parser: IPv4 in every notation, IPv6, opaque hosts and domain names.
+namespace net.host
+
+/// Asks the page for the ASCII form of `domain`. One request may carry many names, one per line,
+/// and the answer has one line for each, empty when the name is not allowed.
+priv fn lookup(domain: str, env: kit.Env) -> str fails { kit.Fail } {
+    for h in env.have {
+        if !net.js.has_at(h.0, 0, "hosts:") { continue }
+        let names: view str = h.0[6..]
+        let a: u64 = 0
+        let b: u64 = 0
+        while a <= names.len() {
+            let ae = net.js.find(names, '\n', a)
+            let be = net.js.find(h.1, '\n', b)
+            if names[a..ae] == domain {
+                // The page answers "!" for a question it does not know.
+                if h.1 == "!" { fail net.js.err("This browser could not check the host name $domain.") }
+                return h.1[b..be].clone()
+            }
+            a = ae + 1
+            b = if be < h.1.len() { be + 1 } else { be }
+        }
+    }
+    fail .Need("hosts:$domain")
+}
+
+/// Parses one host. `special` is true for `http`, `https`, `ws`, `wss`, `ftp` and `file`.
+pub fn parse(raw: str, special: bool, env: kit.Env) -> str fails { kit.Fail } {
+    if raw.byte(0) == '[' {
+        if !raw.ends_with("]") { fail net.url.invalid() }
+        return ipv6(raw[1..raw.len() - 1])?
+    }
+    let name = if special { std.text.from_utf8_lossy(net.url.decode(raw, false).view_of()) } else { raw.clone() }
+    let wide = name.is_empty()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == 0 || net.js.has_byte(" #/:<>?@[\\]^|", c) || (special && (c < 32 || c == '%' || c == 127)) {
+            fail net.url.invalid()
+        }
+        if c > 127 { wide = true }
+    }
+    if !special { return net.url.encoded(name, net.url.C0) }
+    let low = net.js.ascii_lower(name)
+    if wide || net.js.has_at(low, 0, "xn--") || net.js.has(low, ".xn--") {
+        let known = lookup(name, env)?
+        if known.is_empty() { fail net.url.invalid() }
+        return known
+    }
+    ipv4(move low)?
+}
+
+/// An IPv4 number in decimal, octal (`0…`) or hexadecimal (`0x…`). Large values stop at 2^40.
+priv fn number(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let radix: u64 = 10
+    let from: u64 = 0
+    if net.js.has_at(s, 0, "0x") { radix = 16; from = 2 }
+    else if s.len() > 1 && s.byte(0) == '0' { radix = 8; from = 1 }
+    let n: u64 = 0
+    for i in from..s.len() {
+        let d = net.url.unhex(s.byte(i)).to_u64()
+        if d >= radix { return .None }
+        n = n * radix + d
+        if n > 1099511627776 { n = 1099511627776 }
+    }
+    .Some(n)
+}
+
+/// Returns `name` unless its last label is a number, which makes the whole name an IPv4 address.
+priv fn ipv4(move name: str) -> str fails { kit.Fail } {
+    let parts = net.js.split(name, '.')
+    if parts.len() > 1 && parts[parts.len() - 1].is_empty() { parts.truncate(parts.len() - 1) }
+    let last: view str = parts[parts.len() - 1]
+    if !net.js.all_digits(last) && number(last).is_none() { return name }
+    let left = parts.len()
+    if left > 4 { fail net.url.invalid() }
+    let total: u64 = 0
+    for p in parts {
+        let .Some(n) = number(p) else { fail net.url.invalid() }
+        left -= 1
+        if left > 0 {
+            if n > 255 { fail net.url.invalid() }
+            total = total * 256 + n
+        } else {
+            let room: u64 = 32 - 8 * (parts.len() - 1)
+            if n >> room > 0 { fail net.url.invalid() }
+            total = (total << room) + n
+        }
+    }
+    dotted(total)
+}
+
+/// `a.b.c.d`
+pub fn dotted(n: u64) -> str {
+    let out = ""
+    for i in 0..4 {
+        if i > 0 { kit.put(mut out, ".") }
+        std.text.push_u64(mut out, (n >> (24 - 8 * i)) & 255)
+    }
+    out
+}
+
+priv fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+priv fn ipv6(s: str) -> str fails { kit.Fail } {
+    let p = Vec.filled<u64>(8, 0)
+    let n: u64 = 0
+    let gap: u64 = 9
+    let i: u64 = 0
+    if at(s, 0) == ':' {
+        if at(s, 1) != ':' { fail net.url.invalid() }
+        i = 2
+        n = 1
+        gap = 1
+    }
+    while i < s.len() {
+        if n == 8 { fail net.url.invalid() }
+        if s.byte(i) == ':' {
+            if gap < 9 { fail net.url.invalid() }
+            i += 1
+            n += 1
+            gap = n
+            continue
+        }
+        let from = i
+        let v: u64 = 0
+        while i < s.len() && i < from + 4 && net.url.unhex(s.byte(i)) < 16 {
+            v = v * 16 + net.url.unhex(s.byte(i)).to_u64()
+            i += 1
+        }
+        if at(s, i) == '.' && i > from && n < 7 {
+            let quad = quad(s[from..])?
+            p[n] = quad >> 16
+            p[n + 1] = quad & 65535
+            n += 2
+            break
+        }
+        if i < s.len() {
+            if s.byte(i) != ':' || i + 1 == s.len() { fail net.url.invalid() }
+            i += 1
+        }
+        p[n] = v
+        n += 1
+    }
+    if gap < 9 {
+        let from = n
+        let to: u64 = 8
+        while from > gap {
+            from -= 1
+            to -= 1
+            p.swap(from, to)
+        }
+    } else if n != 8 {
+        fail net.url.invalid()
+    }
+    compress(p)
+}
+
+/// The dotted tail of an IPv6 address: exactly four decimal bytes without leading zeros.
+priv fn quad(s: str) -> u64 fails { kit.Fail } {
+    let parts = net.js.split(s, '.')
+    let total: u64 = 0
+    for p in parts {
+        if !net.js.all_digits(p) || (p.len() > 1 && p.byte(0) == '0') || net.js.digits(p) > 255 { fail net.url.invalid() }
+        if total >> 24 > 0 { fail net.url.invalid() }
+        total = total * 256 + net.js.digits(p)
+    }
+    if parts.len() != 4 { fail net.url.invalid() }
+    total
+}
+
+/// Writes the pieces with the first longest run of zeros shortened to `::`.
+priv fn compress(p: Vec<u64>) -> str {
+    let best: u64 = 8
+    let size: u64 = 1
+    for i in 0..8 {
+        let j: u64 = i
+        while j < 8 && p[j] == 0 { j += 1 }
+        if j > i && j - i > size { best = i; size = j - i }
+    }
+    let out = "["
+    let i: u64 = 0
+    while i < 8 {
+        if i == best {
+            kit.put(mut out, if i == 0 { "::" } else { ":" })
+            i += size
+            continue
+        }
+        std.text.push_hex_u64(mut out, p[i], 1)
+        i += 1
+        if i < 8 { kit.put(mut out, ":") }
+    }
+    kit.put(mut out, "]")
+    out
+}

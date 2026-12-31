@@ -1,0 +1,34 @@
+namespace net.utm
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("url", net.form.Names { label: "Destination URL" }, "https://example.com/docs?ref=guide#quickstart"),
+            net.form.setting("source", "Campaign source", "newsletter"),
+            net.form.setting("medium", "Campaign medium", "email"),
+            net.form.setting("campaign", "Campaign name", "autumn-launch"),
+            net.form.setting("term", "Campaign term (optional)", ""),
+            net.form.setting("content", "Campaign content (optional)", "primary-cta"),
+            net.form.pick("existing", "Existing campaign parameters", "Replace|Preserve existing"),
+        ],
+        "campaign-url.txt",
+    )
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let u = net.url.parse(net.js.trim(i.get("url")), .None, i.env)?
+    if !u.is_web() || u.has_login() { fail net.js.err("Use an HTTP(S) URL without embedded credentials.") }
+    let keep = i.get("existing") == "Preserve existing"
+    let list = net.params.of(u)
+    let touched = false
+    for key in ["source", "medium", "campaign", "term", "content"] {
+        let name = "utm_$key"
+        if keep && list.any({ p => p.0 == name }) { continue }
+        list = [(p.0.clone(), p.1.clone()) for p in list if p.0 != name]
+        let value = net.js.trim(i.get(key))
+        if !value.is_empty() { list.push((name, value.to_owned())) }
+        touched = true
+    }
+    if touched { net.params.store(mut u, list) }
+    kit.text(u.href())
+}

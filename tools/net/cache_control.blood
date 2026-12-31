@@ -1,0 +1,232 @@
+namespace net.cache_control
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("input", net.form.Names { label: "Cache-Control header" }, "public, max-age=60, s-maxage=300, must-revalidate"),
+            net.form.pick("context", "Header context", "Response|Request"),
+            net.form.setting("age", "Current age in seconds (response estimate)", "20"),
+        ],
+        "cache-control.json",
+    )
+}
+
+priv const NUMERIC: u8 = 1
+/// Takes no argument.
+priv const BARE: u8 = 2
+/// Takes an optional list of field names.
+priv const FIELDS: u8 = 4
+priv const RESPONSE: u8 = 8
+priv const REQUEST: u8 = 16
+
+/// What a directive means, and its rules.
+priv fn meaning(name: str) -> (str, u8) {
+    match name {
+        "max-age" => ("Maximum acceptable age or response freshness lifetime.", NUMERIC),
+        "s-maxage" => ("Shared-cache freshness lifetime; overrides max-age there.", NUMERIC | RESPONSE),
+        "no-cache" => ("Requires validation before reuse; storage is not inherently forbidden.", FIELDS),
+        "no-store" => ("Prohibits storage, subject to must-understand semantics.", BARE),
+        "private" => ("Restricts shared-cache storage; optional field-name qualification.", FIELDS | RESPONSE),
+        "public" => ("Explicitly permits cache storage subject to other requirements.", BARE | RESPONSE),
+        "must-revalidate" => ("Requires successful validation when stale.", BARE | RESPONSE),
+        "proxy-revalidate" => ("Requires shared-cache validation when stale.", BARE | RESPONSE),
+        "no-transform" => ("Disallows intermediary transformations.", BARE),
+        "only-if-cached" => ("Requests a stored response instead of origin retrieval.", BARE | REQUEST),
+        "min-fresh" => ("Requests this much remaining freshness.", NUMERIC | REQUEST),
+        "max-stale" => ("Allows stale responses within the specified tolerance.", NUMERIC | REQUEST),
+        "must-understand" => ("Limits storage to caches understanding status-code requirements.", BARE | RESPONSE),
+        _ => ("Extension: consult its specification; no behavior inferred.", 0),
+    }
+}
+
+/// Splits on commas outside quotes.
+priv fn split(input: str) -> Vec<str> fails { kit.Fail } {
+    let chunks: Vec<str> = []
+    let quoted = false
+    let from: u64 = 0
+    let i: u64 = 0
+    let empty = false
+    while i <= input.len() {
+        let c = if i < input.len() { input.byte(i) } else { ',' }
+        if i == input.len() && quoted { fail net.js.err("Unterminated quoted directive value.") }
+        if quoted && c == '\\' {
+            i += 2
+            if i > input.len() { fail net.js.err("Unterminated quoted directive value.") }
+            continue
+        }
+        if c == '"' { quoted = !quoted }
+        if c == ',' && !quoted {
+            let part = net.js.trim(input[from..i]).to_owned()
+            if part.is_empty() { empty = true }
+            chunks.push(move part)
+            from = i + 1
+        }
+        i += 1
+    }
+    if empty || chunks.len() > 100 { fail net.js.err("Use 1–100 nonempty directives.") }
+    chunks
+}
+
+/// The text of a quoted value, or `.None` when anything follows the closing quote.
+priv fn unquote(raw: str) -> Option<str> {
+    let out = ""
+    let from: u64 = 1
+    let i: u64 = 1
+    while i < raw.len() {
+        let c = raw.byte(i)
+        if c == '"' {
+            if i + 1 < raw.len() { return .None }
+            kit.put(mut out, raw[from..i])
+            return .Some(move out)
+        }
+        if c == '\\' {
+            // JavaScript's `.` does not match these two separators.
+            if net.js.has_at(raw, i + 1, "\u{2028}") || net.js.has_at(raw, i + 1, "\u{2029}") { return .None }
+            kit.put(mut out, raw[from..i])
+            from = i + 1
+            i += 1
+        }
+        i += 1
+    }
+    .None
+}
+
+priv struct Directive { name: str, value: Option<str>, valid: bool }
+
+/// The number of a directive that appears once and is valid.
+priv fn seconds(all: [Directive], name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let count: u64 = 0
+    for d in all {
+        if d.name != name { continue }
+        count += 1
+        if d.valid && d.value is .Some(v) { found = .Some(net.js.digits(v)) }
+    }
+    if count == 1 { found } else { .None }
+}
+
+priv fn has(all: [Directive], name: str) -> bool { all.any({ d => d.name == name }) }
+
+@inline(never)
+priv fn budget(mut r: net.report.Report, key: str, n: Option<u64>) {
+    if n is .Some(v) { r.num(key, v) } else { r.raw(key, "null") }
+}
+
+priv fn left(n: Option<u64>, age: u64) -> Option<u64> {
+    if n is .Some(v) { .Some(if v > age { v - age } else { 0 }) } else { .None }
+}
+
+/// Reads one directive and adds what is wrong with it to `warnings`.
+priv fn read(chunk: str, request: bool, mut warnings: Vec<str>) -> Directive fails { kit.Fail } {
+    let eq = net.js.find(chunk, '=', 0)
+    let name = net.js.ascii_lower(net.js.trim(chunk[0..eq]))
+    if !net.js.is_token(name) { fail net.js.err("Invalid directive name.") }
+    let value: Option<str> = .None
+    let quoted = false
+    if eq < chunk.len() {
+        let raw = net.js.trim(chunk[eq + 1..])
+        quoted = net.js.has_at(raw, 0, "\"")
+        if quoted {
+            let .Some(v) = unquote(raw) else { fail net.js.err("Invalid quoted value.") }
+            value = .Some(move v)
+        } else {
+            if !net.js.is_token(raw) { fail net.js.err("Invalid directive argument.") }
+            value = .Some(raw.to_owned())
+        }
+    }
+    let (_text, rules) = meaning(name)
+    let valid = true
+    if rules & NUMERIC > 0 {
+        let ok = if value is .Some(v) { net.js.all_digits(v) && net.js.digits(v) <= 9007199254740991 } else { name == "max-stale" }
+        if !ok {
+            net.js.add(mut warnings, "$name: requires nonnegative integer seconds.")
+            valid = false
+        }
+        if quoted { net.js.add(mut warnings, "$name: send seconds without quotes.") }
+    }
+    if value is .Some(v) {
+        if rules & BARE > 0 {
+            net.js.add(mut warnings, "$name: unexpected argument.")
+            valid = false
+        }
+        if rules & FIELDS > 0 {
+            let ok = !request
+            for f in net.js.split(v, ',') { if !net.js.is_token(net.js.trim(f)) { ok = false } }
+            if !ok {
+                net.js.add(mut warnings, "$name: invalid field-name qualification.")
+                valid = false
+            }
+        }
+    }
+    if request && rules & RESPONSE > 0 { net.js.add(mut warnings, "$name: response directive in a request.") }
+    if !request && rules & REQUEST > 0 { net.js.add(mut warnings, "$name: request directive in a response.") }
+    Directive { name: move name, value: move value, valid }
+}
+
+priv fn strip_name(s: str) -> view str {
+    let name: str = "cache-control"
+    if s.len() > name.len() && s.is_char_boundary(name.len()) && net.js.same(s[0..name.len()], name) {
+        let at = net.js.skip_space(s, name.len())
+        if at < s.len() && s.byte(at) == ':' { return net.js.trim(s[at + 1..]) }
+    }
+    net.js.trim(s)
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let source = i.get("input")
+    let input = strip_name(source)
+    if net.js.has_control(input, false) { fail net.js.err("Use a single header line without control characters.") }
+    let request = i.get("context") == "Request"
+    let warnings: Vec<str> = []
+    let all: Vec<Directive> = []
+    for chunk in split(input)? { all.push(read(chunk, request, mut warnings)?) }
+    for n in 0..all.len() {
+        let same: u64 = 0
+        let first = true
+        for m in 0..all.len() {
+            if all[m].name != all[n].name { continue }
+            if m < n { first = false }
+            same += 1
+        }
+        if first && same > 1 {
+            net.js.add(mut warnings, "${all[n].name}: duplicate directive; freshness is not inferred from duplicates.")
+        }
+    }
+    let own = seconds(all, "max-age")
+    let shared = if has(all, "s-maxage") { seconds(all, "s-maxage") } else { own }
+    if has(all, "public") && has(all, "private") { net.js.add(mut warnings, "public and private conflict; review policy.") }
+    if has(all, "no-store") && (has(all, "max-age") || has(all, "s-maxage")) {
+        net.js.add(mut warnings, "Freshness does not override no-store.")
+    }
+    let age = net.js.whole(i.get("age")) ?? 9007199254740992
+    if age > 9007199254740991 { fail net.js.err("Enter a whole number between 0 and 9007199254740991.") }
+
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("context", i.get("context"))
+    r.open("directives", true)
+    for d in all {
+        r.open("", false)
+        r.text("name", d.name)
+        if d.value is .Some(v) { r.text("value", v) } else { r.raw("value", "null") }
+        r.flag("valid", d.valid)
+        r.text("explanation", meaning(d.name).0)
+        r.close()
+    }
+    r.close()
+    r.list("warnings", warnings)
+    if request {
+        r.raw("freshness", "null")
+    } else {
+        r.open("freshness", false)
+        budget(mut r, "privateSeconds", own)
+        budget(mut r, "sharedSeconds", shared)
+        r.num("age", age)
+        budget(mut r, "privateRemainingSeconds", left(own, age))
+        budget(mut r, "sharedRemainingSeconds", left(shared, age))
+        r.text("note", "Freshness budget only, not permission to store or reuse.")
+        r.close()
+    }
+    r.close()
+    r.done()?
+}

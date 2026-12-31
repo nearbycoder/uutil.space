@@ -1,0 +1,137 @@
+namespace net.url_list
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("input", net.form.Names { label: "URLs (one per line)" }, "https://example.com/docs?page=1#intro\nhttps://example.com/docs?page=1#more\nhttps://api.example.com/v1\nnot a URL"),
+            net.form.setting("base", "Base URL for relative paths (optional)", ""),
+            net.form.pick("fragment", "Duplicate comparison", "Ignore fragments|Include fragments"),
+        ],
+        "url-audit.json",
+    )
+}
+
+/// Parses an address and explains why it cannot be listed.
+priv fn read(text: str, base: Option<net.url.Url>, env: kit.Env) -> net.url.Url fails { kit.Fail } {
+    let u = net.url.parse(text, base, env) catch {
+        kit.Fail.Msg(_) => { fail net.js.err("Invalid URL.") },
+        kit.Fail.Need(n) => { fail .Need(n) },
+    }
+    if !u.is_web() { fail net.js.err("Only HTTP(S) URLs are supported.") }
+    if u.has_login() { fail net.js.err("Credential-bearing URLs are not supported.") }
+    u
+}
+
+/// Distinct texts in first-seen order.
+priv struct Groups {
+    names: Vec<str> = []
+    lines: Vec<Vec<u64>> = []
+    index: Map<str, u64> = Map.new()
+}
+
+priv fn Groups.add(mut g: Groups, move name: str, line: u64) {
+    if g.index.lookup(name) is .Some(at) { g.lines[at].push(line); return }
+    g.index.insert(name.clone(), g.names.len())
+    g.names.push(move name)
+    g.lines.push([line])
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let base: Option<net.url.Url> = .None
+    let from = i.get("base")
+    if !net.js.trim(from).is_empty() {
+        base = .Some(read(net.js.trim(from), .None, i.env) catch {
+            kit.Fail.Msg(_) => { fail net.js.err("Base must be an absolute HTTP(S) URL without credentials.") },
+            kit.Fail.Need(n) => { fail .Need(n) },
+        })
+    }
+    let input = i.get("input")
+    let hosts = Groups {}
+    let groups = Groups {}
+    let bad: Vec<(u64, str)> = []
+    let wanted: Vec<str> = []
+    let good = net.report.Report.nested()
+    let total: u64 = 0
+    let valid: u64 = 0
+    let line: u64 = 0
+    for raw in net.js.lines(input) {
+        line += 1
+        let text = net.js.trim(raw)
+        if text.is_empty() { continue }
+        total += 1
+        if total > 2000 { fail net.js.err("Use at most 2,000 URLs.") }
+        let parsed: Result<net.url.Url, kit.Fail> = try { read(text, base, i.env)? }
+        match move parsed {
+            .Err(.Msg(m)) => bad.push((line, m.clone())),
+            .Err(.Need(n)) => { if !wanted.contains(n) { wanted.push(n.clone()) } },
+            .Ok(u) => {
+                valid += 1
+                good.open("", false)
+                good.num("line", line)
+                good.text("url", u.href())
+                good.text("origin", net.url.site(u))
+                good.text("path", u.path)
+                good.open("queryKeys", true)
+                let keys = net.report.Record.new()
+                for p in net.params.of(u) {
+                    let (_at, seen) = keys.slot(p.0)
+                    if !seen { good.text("", p.0) }
+                }
+                good.close()
+                good.close()
+                if good.out.len() > 6_000_000 { fail net.report.too_long() }
+                hosts.add(u.host_port(), line)
+                if i.get("fragment") == "Ignore fragments" { u.fragment = .None }
+                groups.add(u.href(), line)
+            },
+        }
+    }
+    if !wanted.is_empty() {
+        // Ask for every unknown host at once: "hosts:a", "hosts:b" become "hosts:a\nb".
+        let all = "hosts:"
+        for n in 0..wanted.len() {
+            if n > 0 { kit.put(mut all, "\n") }
+            kit.put(mut all, wanted[n][6..])
+        }
+        fail .Need(all)
+    }
+
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.num("total", total)
+    r.num("validCount", valid)
+    r.num("invalidCount", bad.len())
+    r.num("uniqueUrls", groups.names.len())
+    r.open("hosts", true)
+    for n in 0..hosts.names.len() {
+        r.open("", false)
+        r.text("host", hosts.names[n])
+        r.num("count", hosts.lines[n].len())
+        r.close()
+    }
+    r.close()
+    r.open("duplicateGroups", true)
+    for n in 0..groups.names.len() {
+        if groups.lines[n].len() < 2 { continue }
+        r.open("", false)
+        r.text("url", groups.names[n])
+        r.open("lines", true)
+        for at in groups.lines[n] { r.num("", at) }
+        r.close()
+        r.close()
+    }
+    r.close()
+    r.open("invalid", true)
+    for b in bad {
+        r.open("", false)
+        r.num("line", b.0)
+        r.text("reason", b.1)
+        r.close()
+    }
+    r.close()
+    r.open("valid", true)
+    r.splice(good)
+    r.close()
+    r.close()
+    r.done()?
+}

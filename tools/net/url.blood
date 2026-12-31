@@ -1,0 +1,380 @@
+/// The WHATWG URL parser and serializer, without Unicode tables: a host that needs IDNA is
+/// answered by the page, whose own `URL` class has them (`hosts:` in `net.host`).
+namespace net.url
+
+pub struct Url {
+    pub scheme: str
+    pub user: str = ""
+    pub pass: str = ""
+    pub host: Option<str> = .None
+    /// Decimal digits, or `""` for none or the scheme's default.
+    pub port: str = ""
+    pub path: str = ""
+    pub opaque: bool = false
+    pub query: Option<str> = .None
+    pub fragment: Option<str> = .None
+}
+
+pub fn invalid() -> kit.Fail { .Msg("Enter a valid URL, such as https://example.com/path.") }
+
+/// Percent-encode sets.
+pub const C0: u8 = 0
+pub const FRAGMENT: u8 = 1
+pub const QUERY: u8 = 2
+pub const SPECIAL_QUERY: u8 = 3
+pub const PATH: u8 = 4
+pub const USERINFO: u8 = 5
+/// `encodeURIComponent`
+pub const COMPONENT: u8 = 6
+/// `URLSearchParams`
+pub const FORM: u8 = 7
+
+priv fn members(set: u8) -> str {
+    match set {
+        0 => "",
+        1 => r##" "<>`"##,
+        2 => r##" "#<>"##,
+        3 => r##" "#<>'"##,
+        4 => r##" "#<>?^`{}"##,
+        5 => r##" "#<>?^`{}/:;=@[\]|"##,
+        6 => r##" "#$%&+,/:;<=>?@[\]^`{|}"##,
+        _ => r##" !"#$%&'()+,/:;<=>?@[\]^`{|}~"##,
+    }
+}
+
+priv fn hex_digit(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + (n - 10) } }
+
+/// Appends `s`, percent-encoding the bytes of `set`. `FORM` writes a space as `+`.
+@inline(never)
+pub fn encode(mut out: std.bytes.Bytes, s: str, set: u8) {
+    let extra = members(set)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_alnum(c) || (c > 31 && c < 127 && !net.js.has_byte(extra, c)) {
+            out.push_byte(c)
+        } else if c == ' ' && set == FORM {
+            out.push_byte('+')
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_digit(c / 16))
+            out.push_byte(hex_digit(c % 16))
+        }
+    }
+}
+
+@inline(never)
+pub fn encoded(s: str, set: u8) -> str {
+    let b = std.bytes.Bytes.new()
+    encode(mut b, s, set)
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// The value of a hexadecimal digit, or 255.
+pub fn unhex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    let l = c | 32
+    if l >= 'a' && l <= 'f' { l - 'a' + 10 } else { 255 }
+}
+
+/// Undoes percent-encoding; malformed sequences stay as they are. `plus` turns `+` into a space.
+@inline(never)
+pub fn decode(s: str, plus: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() && unhex(s.byte(i + 1)) < 16 && unhex(s.byte(i + 2)) < 16 {
+            c = unhex(s.byte(i + 1)) * 16 + unhex(s.byte(i + 2))
+            i += 2
+        } else if plus && c == '+' {
+            c = ' '
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out
+}
+
+/// The default port of a special scheme, `"-"` for `file`, `""` for any other scheme.
+priv fn default_port(scheme: str) -> str {
+    match scheme {
+        "http" | "ws" => "80",
+        "https" | "wss" => "443",
+        "ftp" => "21",
+        "file" => "-",
+        _ => "",
+    }
+}
+
+pub fn Url.is_web(u: Url) -> bool { u.scheme == "http" || u.scheme == "https" }
+
+/// `scheme:` or `None`, and where the rest starts.
+priv fn scheme_end(s: str) -> u64 {
+    if s.is_empty() || !std.text.is_ascii_alpha(s.byte(0)) { return 0 }
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if c == ':' { return i }
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return 0 }
+    }
+    0
+}
+
+/// Trims control characters and spaces, and drops tabs and line breaks.
+priv fn clean(src: str) -> str {
+    let a: u64 = 0
+    let b = src.len()
+    while a < b && src.byte(a) <= 32 { a += 1 }
+    while b > a && src.byte(b - 1) <= 32 { b -= 1 }
+    let out = std.bytes.Bytes.new()
+    for i in a..b {
+        let c = src.byte(i)
+        if c != '\t' && c != '\n' && c != '\r' { out.push_byte(c) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn is_drive(s: str) -> bool {
+    s.len() == 2 && std.text.is_ascii_alpha(s.byte(0)) && (s.byte(1) == ':' || s.byte(1) == '|')
+}
+
+/// 1 for `.`, 2 for `..` (each dot may be `%2e`), otherwise 0.
+priv fn dots(s: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '.' { i += 1 }
+        else if i + 2 < s.len() && s.byte(i) == '%' && s.byte(i + 1) == '2' && (s.byte(i + 2) | 32) == 'e' { i += 3 }
+        else { return 0 }
+        n += 1
+        if n > 2 { return 0 }
+    }
+    n
+}
+
+/// Drops the last path segment, but never a leading Windows drive.
+priv fn shorten(mut path: std.bytes.Bytes, file: bool) {
+    let p = path.view_of()
+    let n = p.len()
+    if file && n == 3 && std.text.is_ascii_alpha(p[1]) && p[2] == ':' { return }
+    while n > 0 {
+        n -= 1
+        if p[n] == '/' { break }
+    }
+    path.truncate(n)
+}
+
+/// Appends the segments of `rest` (its leading slash already removed) to `path`.
+priv fn walk(mut path: std.bytes.Bytes, rest: str, special: bool, file: bool) {
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= rest.len() {
+        let last = i == rest.len()
+        if !last && rest.byte(i) != '/' && !(special && rest.byte(i) == '\\') { i += 1; continue }
+        let seg: view str = rest[from..i]
+        let d = dots(seg)
+        if d == 2 { shorten(mut path, file) }
+        if d == 0 || last { path.push_byte('/') }
+        if d == 0 {
+            if file && path.len() == 1 && is_drive(seg) {
+                path.push_byte(seg.byte(0))
+                path.push_byte(':')
+            } else {
+                encode(mut path, seg, PATH)
+            }
+        }
+        i += 1
+        from = i
+    }
+}
+
+priv fn slash(s: str, i: u64, special: bool) -> bool {
+    i < s.len() && (s.byte(i) == '/' || (special && s.byte(i) == '\\'))
+}
+
+/// Reads `user:pass@host:port` up to the path and answers where the path starts.
+priv fn authority(mut u: Url, rest: str, special: bool, env: kit.Env) -> u64 fails { kit.Fail } {
+    let end: u64 = 0
+    let at = rest.len()
+    while end < rest.len() && !slash(rest, end, special) {
+        if rest.byte(end) == '@' { at = end }
+        end += 1
+    }
+    let from: u64 = 0
+    if at < end {
+        let info: view str = rest[0..at]
+        let colon = net.js.find(info, ':', 0)
+        u.user = encoded(info[0..colon], USERINFO)
+        if colon < info.len() { u.pass = encoded(info[colon + 1..], USERINFO) }
+        from = at + 1
+        if from == end { fail invalid() }
+    }
+    let stop = from
+    let inside = false
+    while stop < end && (inside || rest.byte(stop) != ':') {
+        if rest.byte(stop) == '[' { inside = true }
+        if rest.byte(stop) == ']' { inside = false }
+        stop += 1
+    }
+    let name: str = rest[from..stop]
+    if name.is_empty() {
+        if special || stop < end { fail invalid() }
+        u.host = .Some("")
+        return end
+    }
+    let h: str = net.host.parse(name, special, env)?
+    u.host = .Some(move h)
+    if stop + 1 < end {
+        let text: view str = rest[stop + 1..end]
+        if !net.js.all_digits(text) { fail invalid() }
+        let port = net.js.digits(text)
+        if port > 65535 { fail invalid() }
+        let shown = "$port"
+        if shown != default_port(u.scheme) { u.port = move shown }
+    }
+    end
+}
+
+/// `new URL(src, base)`. `base` must be an `http` or `https` URL.
+pub fn parse(src: str, base: Option<Url>, env: kit.Env) -> Url fails { kit.Fail } {
+    let all = clean(src)
+    let colon = scheme_end(all)
+    let start = if colon > 0 { colon + 1 } else { 0 }
+    let hash = net.js.find(all, '#', start)
+    let mark = net.js.find(all, '?', start)
+    if mark > hash { mark = hash }
+    let rest: view str = all[start..mark]
+    let u = Url { scheme: net.js.ascii_lower(all[0..colon]) }
+    let relative = false
+    if base is .Some(b) {
+        relative = colon == 0 || (u.scheme == b.scheme && !net.js.has_at(rest, 0, "//"))
+    } else if colon == 0 {
+        fail invalid()
+    }
+    if relative && base is .Some(b) { u.scheme = b.scheme.clone() }
+    let port = default_port(u.scheme)
+    let special = !port.is_empty()
+    let file = port == "-"
+    if mark < hash { u.query = .Some(encoded(all[mark + 1..hash], if special { SPECIAL_QUERY } else { QUERY })) }
+    if hash < all.len() { u.fragment = .Some(encoded(all[hash + 1..], FRAGMENT)) }
+
+    let path = std.bytes.Bytes.new()
+    // Where the path begins in `rest`, once any authority is read.
+    let from: u64 = 0
+    if relative && !(slash(rest, 0, true) && slash(rest, 1, true)) {
+        if base is .Some(b) {
+            u.user = b.user.clone()
+            u.pass = b.pass.clone()
+            u.host = b.host.clone()
+            u.port = b.port.clone()
+            if !slash(rest, 0, true) {
+                path.push_str(b.path)
+                if rest.is_empty() {
+                    if u.query.is_none() { u.query = b.query.clone() }
+                    u.path = b.path.clone()
+                    return u
+                }
+                shorten(mut path, false)
+            } else {
+                from = 1
+            }
+        }
+    } else if file {
+        u.host = .Some("")
+        if slash(rest, 0, true) { from = 1 }
+        if from == 1 && slash(rest, 1, true) {
+            let end: u64 = 2
+            while end < rest.len() && !slash(rest, end, true) { end += 1 }
+            let name: str = rest[2..end]
+            from = 2
+            if !is_drive(name) {
+                if !name.is_empty() {
+                    let h = net.host.parse(name, true, env)?
+                    if h != "localhost" { u.host = .Some(move h) }
+                }
+                from = if end < rest.len() { end + 1 } else { end }
+            }
+        }
+    } else if special {
+        let skip: u64 = 0
+        while slash(rest, skip, true) { skip += 1 }
+        from = skip + authority(mut u, rest[skip..], true, env)?
+        if from < rest.len() { from += 1 }
+    } else if net.js.has_at(rest, 0, "//") {
+        from = 2 + authority(mut u, rest[2..], false, env)?
+        if from == rest.len() { return u }
+        from += 1
+    } else if net.js.has_at(rest, 0, "/") {
+        from = 1
+    } else {
+        u.opaque = true
+        u.path = encoded(rest, C0)
+        if u.path.ends_with(" ") && all.len() > mark {
+            u.path = "${u.path[0..u.path.len() - 1]}%20"
+        }
+        return u
+    }
+    walk(mut path, rest[from..], special, file)
+    u.path = std.text.from_utf8_lossy(path.view_of())
+    u
+}
+
+/// `url.host`: the host name with a port that is not the default.
+pub fn Url.host_port(u: Url) -> str {
+    let out = u.host_name()
+    if !u.port.is_empty() {
+        kit.put(mut out, ":")
+        kit.put(mut out, u.port)
+    }
+    out
+}
+
+pub fn Url.host_name(u: Url) -> str { if u.host is .Some(h) { h.clone() } else { "" } }
+
+pub fn Url.has_login(u: Url) -> bool { !u.user.is_empty() || !u.pass.is_empty() }
+
+/// `url.href`
+pub fn Url.href(u: Url) -> str {
+    let out = u.scheme.clone()
+    kit.put(mut out, ":")
+    if u.host.is_some() {
+        kit.put(mut out, "//")
+        if u.has_login() {
+            kit.put(mut out, u.user)
+            if !u.pass.is_empty() {
+                kit.put(mut out, ":")
+                kit.put(mut out, u.pass)
+            }
+            kit.put(mut out, "@")
+        }
+        kit.put(mut out, u.host_port())
+    } else if !u.opaque && net.js.has_at(u.path, 0, "//") {
+        kit.put(mut out, "/.")
+    }
+    kit.put(mut out, u.path)
+    if u.query is .Some(q) {
+        kit.put(mut out, "?")
+        kit.put(mut out, q)
+    }
+    if u.fragment is .Some(f) {
+        kit.put(mut out, "#")
+        kit.put(mut out, f)
+    }
+    out
+}
+
+/// `url.origin`
+pub fn Url.origin(u: Url, env: kit.Env) -> str fails { kit.Fail } {
+    if u.scheme == "blob" {
+        let inner = parse(u.path, .None, env) catch { kit.Fail.Msg(_) => return "null", kit.Fail.Need(n) => fail .Need(n) }
+        return if inner.is_web() { site(inner) } else { "null" }
+    }
+    if default_port(u.scheme).len() < 2 { "null" } else { site(u) }
+}
+
+/// `scheme://host:port`
+pub fn site(u: Url) -> str { "${u.scheme}://${u.host_port()}" }
+
+/// `url.search` or `url.hash`: empty unless there is something after the mark.
+pub fn marked(mark: str, part: Option<str>) -> str {
+    if part is .Some(p) && !p.is_empty() { "$mark$p" } else { "" }
+}

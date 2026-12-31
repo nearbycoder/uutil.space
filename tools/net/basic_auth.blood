@@ -1,0 +1,142 @@
+namespace net.basic_auth
+
+pub fn spec() -> kit.Spec {
+    net.form.local(
+        [
+            net.form.area("input", net.form.Names { label: "Credentials JSON or Basic header" }, "{\"username\":\"alex\",\"password\":\"demo\"}"),
+            net.form.pick("mode", "Operation", "Encode|Decode"),
+            net.form.pick("charset", "Character encoding", "UTF-8|Latin-1"),
+            net.form.pick("password", "Decoded password", "Mask|Reveal"),
+        ],
+        "basic-auth.json",
+    )
+}
+
+priv const ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+priv fn to_base64(b: [u8]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < b.len() {
+        let n = b[i].to_u64() << 16
+        if i + 1 < b.len() { n = n | (b[i + 1].to_u64() << 8) }
+        if i + 2 < b.len() { n = n | b[i + 2].to_u64() }
+        for k in 0..4 {
+            let at = (n >> (18 - 6 * k)) & 63
+            if i + k > b.len() { kit.put(mut out, "=") } else { out.push_byte(ALPHABET.byte(at) & 127) }
+        }
+        i += 3
+    }
+    out
+}
+
+/// Decodes padded base64; `.None` for other characters or a wrong length.
+priv fn from_base64(s: str) -> Option<Vec<u8>> {
+    if s.is_empty() || s.len() % 4 != 0 { return .None }
+    let end = s.len()
+    if s.ends_with("==") { end -= 2 } else if s.ends_with("=") { end -= 1 }
+    let out: Vec<u8> = []
+    let hold: u64 = 0
+    for i in 0..end {
+        let at = net.js.find(ALPHABET, s.byte(i), 0)
+        if at == 64 { return .None }
+        hold = (hold << 6 | at) & 16777215
+        if i % 4 > 0 { out.push((hold >> (6 - 2 * (i % 4))).to_u8()) }
+    }
+    .Some(move out)
+}
+
+/// True when the JSON source escapes half of a surrogate pair, which the parser shows as U+FFFD.
+priv fn lone_surrogate(src: str) -> bool {
+    let i: u64 = 0
+    let high = false
+    while i < src.len() {
+        let unit: u64 = 0
+        let size: u64 = 1
+        if src.byte(i) == '\\' {
+            size = 2
+            if i + 5 < src.len() && src.byte(i + 1) == 'u' {
+                size = 6
+                for k in 2..6 { unit = unit * 16 + net.url.unhex(src.byte(i + k)).to_u64() }
+            }
+        }
+        let low = unit >= 0xDC00 && unit < 0xE000
+        if low != high { return true }
+        high = unit >= 0xD800 && unit < 0xDC00
+        i += size
+    }
+    high
+}
+
+priv fn field(v: kit.Json, key: str) -> Option<str> {
+    if v is .Obj(o) && o.find(key) is .Some(at) && o.items[at].1 is .Str(s) { return .Some(s.clone()) }
+    .None
+}
+
+priv fn encode(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let source = i.get("input")
+    let data = kit.strict_json(source)?
+    let .Some(user) = field(data, "username") else { fail net.js.err("Provide username and password strings in a JSON object.") }
+    let .Some(pass) = field(data, "password") else { fail net.js.err("Provide username and password strings in a JSON object.") }
+    if net.js.has(user, ":") { fail net.js.err("The username cannot contain a colon.") }
+    let raw = "$user:$pass"
+    if net.js.has(raw, "\u{fffd}") && lone_surrogate(source) {
+        fail net.js.err("Credentials contain an invalid Unicode surrogate.")
+    }
+    let latin = i.get("charset") == "Latin-1"
+    let bytes: Vec<u8> = []
+    let n: u64 = 0
+    while n < raw.len() {
+        let c = raw.byte(n)
+        n += 1
+        if latin && c > 127 {
+            if c > 0xC3 { fail net.js.err("Latin-1 only supports characters U+0000 through U+00FF.") }
+            c = (c & 3) * 64 + (raw.byte(n) & 63)
+            n += 1
+        }
+        bytes.push(c)
+    }
+    if net.js.has_control(raw, false) { fail net.js.err("Credentials cannot contain control characters.") }
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("header", "Basic ${to_base64(bytes)}")
+    r.text("charset", i.get("charset"))
+    r.close()
+    r.done()?
+}
+
+priv fn decode(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let source = i.get("input")
+    let input = net.js.trim(source)
+    let at: u64 = 5
+    while at < input.len() && input.byte(at) == ' ' { at += 1 }
+    let named = at > 5 && at < input.len() && net.js.same(input[0..std.text.floor_char_boundary(input, 5)], "basic")
+    if !named { fail net.js.err("Provide a padded Base64 Basic authorization header.") }
+    let code: view str = input[at..]
+    let .Some(bytes) = from_base64(code) else { fail net.js.err("Provide a padded Base64 Basic authorization header.") }
+    if to_base64(bytes) != code { fail net.js.err("Non-canonical Base64 padding bits.") }
+    let raw = ""
+    if i.get("charset") == "UTF-8" {
+        raw = std.text.from_utf8_slice(bytes) catch {
+            _ => { fail net.js.err("The decoded credentials are not valid UTF-8. Try Latin-1.") }
+        }
+    } else {
+        for b in bytes { std.text.push_scalar(mut raw, b.to_u32()) }
+    }
+    let colon = net.js.find(raw, ':', 0)
+    if colon == raw.len() { fail net.js.err("Decoded credentials must contain a username:password separator.") }
+    if net.js.has_control(raw, false) { fail net.js.err("Credentials cannot contain control characters.") }
+    let pass: str = raw[colon + 1..]
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("username", raw[0..colon])
+    r.text("password", if i.get("password") == "Reveal" { pass } else { "[redacted]" })
+    r.text("charset", i.get("charset"))
+    r.num("passwordCharacters", std.text.char_count(pass))
+    r.close()
+    r.done()?
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    if i.get("mode") == "Encode" { encode(i)? } else { decode(i)? }
+}

@@ -1,0 +1,115 @@
+/// Runs every tool and action on inputs meant to break it. `run` may refuse them, but must return:
+/// a trap here would kill the page's WASM instance.
+namespace net
+
+priv const IDS: [str; 17] = [
+    "url-encode-decode", "url-parser", "url-canonicalizer", "url-list-inspector", "utm-link-builder", "http-request-inspector",
+    "http-basic-auth", "cache-control-inspector", "set-cookie-inspector", "http-status-lookup", "mime-type-lookup",
+    "security-headers-auditor", "ipv4-cidr-calculator", "mac-address-inspector", "semver-compare", "curl-to-code", "html-entity",
+]
+
+priv fn times(s: str, n: u64) -> str {
+    let out = ""
+    for _i in 0..n { kit.put(mut out, s) }
+    out
+}
+
+/// Runs once, and again with useless and with plausible answers when the tool asks the page something.
+priv fn attempt(id: str, action: u64, values: Vec<(str, str)>) -> u64 {
+    let input = kit.Input { id: id.clone(), action, values: values.clone() }
+    let first: Result<kit.Out, kit.Fail> = net.run(input)
+    if first is .Err(.Need(what)) {
+        for answer in ["", "x", "!", "a\nb\n"] {
+            input.env.have = [(what.clone(), answer.clone())]
+            let _again = net.run(input)
+        }
+    }
+    1
+}
+
+/// Tries `text` in each field alone and in all fields at once, for every action of the tool.
+priv fn try_all(id: str, text: str) -> u64 {
+    let .Some(spec) = net.spec(id) else { return 0 }
+    let count: u64 = 0
+    let actions = std.num.max(spec.actions.len(), 1)
+    for action in 0..actions {
+        for at in 0..spec.fields.len() + 1 {
+            let values: Vec<(str, str)> = []
+            for n in 0..spec.fields.len() {
+                let f = spec.fields[n]
+                let hit = n == at || (at == spec.fields.len() && !(f.kind is .Select(_)))
+                values.push((f.key.clone(), if hit { text.clone() } else { f.value.clone() }))
+            }
+            count += attempt(id, action, values)
+        }
+        // Tools with a mode reach their other half only when the choices change too.
+        for f in spec.fields {
+            if f.kind is .Select(options) {
+                for o in options {
+                    let values: Vec<(str, str)> = [(f.key.clone(), o.0.clone())]
+                    for g in spec.fields {
+                        if g.key != f.key { values.push((g.key.clone(), if g.setting { g.value.clone() } else { text.clone() })) }
+                    }
+                    count += attempt(id, action, values)
+                }
+            }
+        }
+    }
+    count
+}
+
+priv fn seeds() -> Vec<str> {
+    [
+        "", " ", "a", "é", "💡", "\u{fffd}", "\u{2028}", "\u{a0}", "0", "-", "-1", "=", ":", ";", ",", "/", "%", "&", "&#", "&#x", "\\", "\"", "'", "[", "]", "{", "@", "?", "#", ".", "..", "+",
+        "\0", "\u{1}\u{1f}\u{7f}\u{80}", "\r\n", "\r", "\n\n\n", "\t", "%é", "%4é", "%C3", "a%", "é%4", "\\é", "\"\\é", "\"\\", "\"\\\"", "=é", "é=", ":é", "é:", "é;é", "é,é", "v", "vé", "0é", "0x", "0xé", "é.é.é", "...", "1.é", "1e", "1e-", "e", "+é",
+        "99999999999999999999999999", "-99999999999999999999999999", "1e999", "0x1ffffffffffffffffffffffff", "18446744073709551615", "9223372036854775808",
+        "http/é", "HTTP/1.", "HTTP/1 é", "HTTP/1.1 20é", "HTTP/1.1é", "Set-Cookie:", "set-cookié", "Cache-Control", "cache-contrôl:", "Cache-Control :", "Basic", "Basic ", "Basié =", "Basic ====", "Basic A===", "curl", "curl -X", "curl -H :", "curl -é", "cûrl", "curl \\", "curl \\é", "curl -Hé:é a://",
+        "a://", "a:", "a:/", "a://[", "a://]", "a://[é]", "http://[:", "http://[::", "http://[:::]", "http://[1:2:3:4:5:6:7:8:9]", "http://[::1.2.3.4.5]", "http://[1:2:3:4:5:6:7:1.2.3.4]", "http://[::1.]", "http://1.2.3.4.5", "http://0x.0x.0x.0x", "http://4294967296", "http://a:", "http://a:99999999999999999999999", "http://@", "http://:@", "file:", "file://é/C|", "file:///C|", "file:C|/..", "blob:", "blob:blob:http://a", "blob:http://é", "http://é", "http://é.é/é?é#é", "http://xn--", "http://%", "http://%é", "http://a%C3", "http://a/%2e%2e/%2E", "http://a/?&&=&%&%é=%",
+        "GET / HTTP/1.1", "GET / HTTP/1.1\n", "GET é HTTP/1.1", "GET http://é HTTP/1.0", "GET httpé://a HTTP/1.0", "CONNECT : HTTP/1.0", "CONNECT é:1 HTTP/1.0", "CONNECT [:1 HTTP/1.0", "CONNECT []:1 HTTP/1.0", "CONNECT ]:1 HTTP/1.0", "GET / HTTP/1.1\nHost: é", "GET / HTTP/1.1\nHost: [", "GET / HTTP/1.1\nHost: a:b", "GET / HTTP/1.1\né: x", "OPTIONS * HTTP/1.1\nContent-Length: -1", "  ",
+        "{\"username\":\"é\",\"password\":\"\\ud800\"}", "{\"username\":\"\",\"password\":\"\\udc00\\\\u\"}", "{\"username\":\"\u{fffd}\",\"password\":\"\\u\"}", "{\"username\":{},\"password\":[]}",
+        "a=\"", "a=\"\"", "a=1;=;é;=é;;", "a=1; Expires=", "a=1; Expires=é", "a=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT", "a=1; Expires=Wed, 09 Jué 2027 10:18:14 GM", "a=1; Max-Age=-", "a=1; Max-Age=", "a=1; SameSite",
+        "&;", "&é;", "&a", "&am", "&amp", "&#1114112;", "&#xD800", "&#99999999999999999999999;", "&CounterClockwiseContourIntegralé;", "1.0.0-", "1.0.0+", "1.0.0-é", "1.0.0-0", "v1.0.0-+", "1.2.3.4/é", "1.2.3.4/-", "/", "1.2.3.4/33", "1.2.3.4/0e",
+    ]
+}
+
+test "every tool returns on small hostile inputs" {
+    let count: u64 = 0
+    for text in seeds() { for id in IDS { count += try_all(id, text) } }
+    assert count > 10_000
+}
+
+test "every tool returns on cut and altered examples" {
+    let count: u64 = 0
+    for id in IDS {
+        let .Some(spec) = net.spec(id) else { continue }
+        let text: view str = spec.fields[0].value
+        for at in 0..text.len() + 1 {
+            count += try_all(id, text[0..at])
+            count += try_all(id, text[at..])
+            for piece in ["é", "\0", "\"", "%", "\\", ":", "=", "/", "@", "\n", "[", "]"] {
+                count += try_all(id, "${text[0..at]}$piece${text[at..]}")
+            }
+        }
+    }
+    assert count > 10_000
+}
+
+test "every tool returns on large hostile inputs" {
+    let large: Vec<str> = [
+        times("[", 5_000), times("{\"a\":", 5_000), "http://${times("[", 5_000)}", times("(", 5_000), times("a", 200_000), times("é", 60_000), times("💡", 40_000), times("\r\n", 60_000), times("&", 100_000), times("&amp", 40_000), times("&#x41;", 30_000),
+        "http://a/${times("../", 60_000)}", "http://a/${times("a/", 60_000)}${times("../", 40_000)}", "http://a/?${times("1&", 60_000)}", "http://a/?${times("a=1&", 40_000)}", "http://${times("1.", 60_000)}", "http://${times("a", 200_000)}", "http://a:${times("9", 100_000)}", "http://[${times(":", 5_000)}", "http://${times("@", 100_000)}a",
+        times("a=1;", 40_000), times("a,", 60_000), times("a=1\n", 90), times("http://a\n", 1_999), times("http://é\n", 1_999), times("x\n", 2_001), "curl ${times("-H a:b ", 20_000)}http://a", "curl ${times("'", 60_000)}", "curl ${times("\\", 60_000)}",
+        "GET / HTTP/1.0\n${times("a: b\n", 199)}", "1.0.0-${times("9", 100_000)}", "${times("9", 100_000)}.0.0", "1.0.0-${times("a.", 60_000)}a", "1.2.3.4/${times("0", 100_000)}", "1.2.3.4/1${times("0", 100_000)}", "1.2.3.4/1e${times("9", 100_000)}", times("%41", 60_000), times("%", 100_000), "a=1; ${times("x;", 60_000)}", times("content-type: x\n", 10_000),
+    ]
+    let count: u64 = 0
+    for text in large { for id in IDS { count += try_all(id, text) } }
+    assert count > 1_000
+}
+
+test "large answers are refused instead of built" {
+    let base = "http://a/${times("b", 90_000)}/"
+    let i = kit.Input { id: "url-list-inspector", values: [("base", move base), ("input", times("c\n", 2_000)), ("fragment", "Ignore fragments")] }
+    let r = net.run(i)
+    assert r is .Err(.Msg(_))
+    if r is .Err(.Msg(m)) { assert m == "Result exceeds 2 MB. Reduce the input or output size." }
+}

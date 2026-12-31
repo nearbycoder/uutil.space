@@ -6,6 +6,15 @@ Workspace {
         "gen",
         "golden",
         "tools/core",
+        "tools/net",
+        "wasm/auth",
         "wasm/core",
+        "wasm/curl",
+        "wasm/entity",
+        "wasm/http",
+        "wasm/lookup",
+        "wasm/net",
+        "wasm/netcalc",
+        "wasm/netlist",
     ]
 }

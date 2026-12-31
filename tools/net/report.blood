@@ -1,0 +1,131 @@
+/// Writes `JSON.stringify(value, null, 2)` directly, without building a tree first.
+namespace net.report
+
+pub struct Report {
+    pub out: str = ""
+    /// One bit per open container, lowest bit innermost: 1 for an array.
+    priv arrays: u64 = 0
+    priv depth: u64 = 0
+    priv first: bool = true
+}
+
+pub fn Report.new() -> Report { Report {} }
+
+/// Items for an array that sits directly inside the outermost object; see `splice`.
+pub fn Report.nested() -> Report { Report { arrays: 1, depth: 2 } }
+
+/// Adds the items of a `nested` report to the array that is open now.
+pub fn Report.splice(mut r: Report, items: Report) {
+    kit.put(mut r.out, items.out)
+    r.first = r.first && items.first
+}
+
+@inline(never)
+priv fn Report.line(mut r: Report) {
+    kit.put(mut r.out, "\n")
+    for _d in 0..r.depth { kit.put(mut r.out, "  ") }
+}
+
+/// Starts the next value. `key` is ignored inside an array.
+@inline(never)
+priv fn Report.next(mut r: Report, key: str) {
+    if r.depth == 0 { return }
+    if !r.first { kit.put(mut r.out, ",") }
+    r.first = false
+    r.line()
+    if r.arrays % 2 == 0 {
+        kit.push_json_str(mut r.out, key)
+        kit.put(mut r.out, ": ")
+    }
+}
+
+/// Opens `{` or `[`. Nesting stays far below the 64 levels `arrays` can hold.
+@inline(never)
+pub fn Report.open(mut r: Report, key: str, array: bool) {
+    r.next(key)
+    kit.put(mut r.out, if array { "[" } else { "{" })
+    r.arrays = (r.arrays << 1) | (if array { 1 } else { 0 })
+    r.depth += 1
+    r.first = true
+}
+
+@inline(never)
+pub fn Report.close(mut r: Report) {
+    r.depth -= 1
+    if !r.first { r.line() }
+    kit.put(mut r.out, if r.arrays % 2 == 1 { "]" } else { "}" })
+    r.arrays = r.arrays >> 1
+    r.first = false
+}
+
+/// A quoted string.
+@inline(never)
+pub fn Report.text(mut r: Report, key: str, value: str) {
+    r.next(key)
+    kit.push_json_str(mut r.out, value)
+}
+
+/// A number, `true`, `false` or `null`, already in JSON form.
+@inline(never)
+pub fn Report.raw(mut r: Report, key: str, value: str) {
+    r.next(key)
+    kit.put(mut r.out, value)
+}
+
+@inline(never)
+pub fn Report.num(mut r: Report, key: str, value: u64) {
+    r.next(key)
+    std.text.push_u64(mut r.out, value)
+}
+
+pub fn Report.flag(mut r: Report, key: str, value: bool) { r.raw(key, if value { "true" } else { "false" }) }
+
+pub fn Report.list(mut r: Report, key: str, items: [str]) {
+    r.open(key, true)
+    for s in items { r.text("", s) }
+    r.close()
+}
+
+pub fn too_long() -> kit.Fail { .Msg("Result exceeds 2 MB. Reduce the input or output size.") }
+
+/// The finished text, refused past the two million characters the original tools allowed.
+pub fn Report.done(move r: Report) -> kit.Out fails { kit.Fail } {
+    if kit.js_len(r.out) > 2_000_000 { fail too_long() }
+    kit.text(move r.out)
+}
+
+/// A string-keyed record in insertion order with fast lookups, for keys that come from the input.
+pub struct Record {
+    pub items: Vec<(str, Vec<str>)> = []
+    priv index: Map<str, u64> = Map.new()
+}
+
+pub fn Record.new() -> Record { Record {} }
+
+/// Position of `key`, added empty when missing, and whether it was already there.
+@inline(never)
+pub fn Record.slot(mut r: Record, key: str) -> (u64, bool) {
+    if r.index.lookup(key) is .Some(at) { return (at, true) }
+    let at = r.items.len()
+    r.index.insert(key.clone(), at)
+    r.items.push((key.clone(), []))
+    (at, false)
+}
+
+pub fn Record.find(r: Record, key: str) -> Option<u64> { r.index.lookup(key) }
+
+/// JavaScript's property order: integer-like keys by value, then the rest as inserted.
+pub fn Record.order(r: Record) -> Vec<u64> {
+    // Ten digits hold every integer-like key, so padded text sorts by value; other keys share one that sorts last.
+    let keys: Vec<str> = []
+    for p in r.items {
+        let key = "~"
+        if kit.array_index(p.0).is_some() {
+            key = ""
+            for _k in p.0.len()..10 { key.push_byte('0') }
+            kit.put(mut key, p.0)
+        }
+        keys.push(move key)
+    }
+    net.js.rank(keys)
+}

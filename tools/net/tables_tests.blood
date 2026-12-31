@@ -1,0 +1,90 @@
+/// Replays recorded results that are tables, gauges or notes rather than text.
+namespace net
+
+priv fn load(name: str) -> kit.Json needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("tests/tables/$name.json")?
+    kit.parse_json(text) ?? .Null
+}
+
+priv fn part(v: kit.Json, key: str) -> str {
+    if v is .Obj(o) && o.find(key) is .Some(at) {
+        return if o.items[at].1 is .Str(s) { s.clone() } else { kit.json_text(o.items[at].1, "") }
+    }
+    ""
+}
+
+priv fn rows_text(rows: Vec<Vec<str>>) -> str {
+    let out: Vec<kit.Json> = []
+    for row in rows { out.push(.Arr([kit.Json.Str(c.clone()) for c in row])) }
+    kit.json_text(.Arr(move out), "")
+}
+
+test "status and MIME searches match the recorded rows" {
+    provide { std.sys.Host } {
+        let doc = load("lookups")?
+        let seen: u64 = 0
+        if doc is .Arr(list) {
+            for c in list {
+                let i = kit.Input { id: part(c, "id"), values: [("q", part(c, "q"))] }
+                let out = match net.run(i) { .Ok(o) => o.clone(), .Err(_) => kit.Out {} }
+                let rows = ""
+                let note = ""
+                for b in out.blocks {
+                    if b is .Table { rows: r, .. } { rows = rows_text(r) }
+                    if b is .Note { text, .. } { note = text.clone() }
+                }
+                assert rows == (if part(c, "count") == "0" { "" } else { part(c, "rows") })
+                assert note.starts_with("${part(c, "count")} ")
+                seen += 1
+            }
+        }
+        assert seen == 26
+    }
+}
+
+test "header audits keep the recorded score" {
+    provide { std.sys.Host } {
+        let doc = load("audits")?
+        let seen: u64 = 0
+        if doc is .Arr(list) {
+            for c in list {
+                let i = kit.Input { id: "security-headers-auditor", values: [("in", part(c, "in"))] }
+                let out = match net.run(i) { .Ok(o) => o.clone(), .Err(_) => kit.Out {} }
+                let score = ""
+                let note = ""
+                for b in out.blocks {
+                    if b is .Meter { value, .. } { score = "$value" }
+                    if b is .Note { text, .. } { note = text.clone() }
+                }
+                assert score == part(c, "score")
+                assert note == "${part(c, "present")} of 6 protections present"
+                seen += 1
+            }
+        }
+        assert seen == 9
+    }
+}
+
+test "every named character reference decodes, with and without its semicolon" {
+    provide { std.sys.Host } {
+        let doc = load("entities")?
+        if doc is .Arr(list) {
+            for n in [0u64, 2] {
+                if list[n] is .Str(from) && list[n + 1] is .Str(want) {
+                    let i = kit.Input { id: "html-entity", action: 1, values: [("in", from.clone())] }
+                    let got = match net.run(i) { .Ok(o) => (if o.blocks[0] is .Text { text, .. } { text.clone() } else { "" }), .Err(_) => "" }
+                    assert got.len() > 5000 && got == want
+                }
+            }
+            assert list.len() == 4
+        } else {
+            assert false
+        }
+    }
+}
+
+test "comparison tools say the relation in words" {
+    let out = net.semver.run(kit.Input { id: "", values: [("a", "1.0.0"), ("b", "2.0.0")] })?
+    assert out.blocks[0] is .Note { .. }
+    if out.blocks[0] is .Note { text, .. } { assert text == "Version A is older" }
+}

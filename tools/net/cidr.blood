@@ -1,0 +1,51 @@
+namespace net.cidr
+
+pub fn spec() -> kit.Spec {
+    net.form.single(
+        [net.form.line("in", net.form.Names { label: "IPv4 CIDR network", title: "Address / Prefix" }, "192.168.10.42/24", "10.20.30.40/24")],
+        "Calculate Network",
+        "network.json",
+    )
+}
+
+priv fn address(s: str) -> u64 fails { kit.Fail } {
+    let parts = net.js.split(s, '.')
+    if parts.len() != 4 { fail net.js.err("IPv4 addresses must contain four octets.") }
+    let total: u64 = 0
+    for p in parts {
+        if p.len() > 3 || !net.js.all_digits(p) || net.js.digits(p) > 255 {
+            fail net.js.err("IPv4 octets must be decimal numbers from 0 to 255.")
+        }
+        total = total * 256 + net.js.digits(p)
+    }
+    total
+}
+
+pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
+    let input = i.get("in")
+    let parts = net.js.split(net.js.trim(input), '/')
+    if parts.len() != 2 || parts[0].is_empty() { fail net.js.err("Enter an IPv4 network in address/prefix format.") }
+    let prefix = net.js.whole(parts[1]) ?? 33
+    if prefix > 32 { fail net.js.err("CIDR prefix must be an integer from 0 to 32.") }
+    let ip = address(parts[0])?
+    let total: u64 = 1u64 << (32 - prefix)
+    let first = ip - ip % total
+    let last = first + total - 1
+    // /31 and /32 have no separate network and broadcast addresses.
+    let edge: u64 = if prefix >= 31 { 0 } else { 1 }
+
+    let r = net.report.Report.new()
+    r.open("", false)
+    r.text("address", net.host.dotted(ip))
+    r.num("prefix", prefix)
+    r.text("network", net.host.dotted(first))
+    r.text("broadcast", net.host.dotted(last))
+    r.text("netmask", net.host.dotted(4294967296 - total))
+    r.text("wildcardMask", net.host.dotted(total - 1))
+    r.text("firstUsable", net.host.dotted(first + edge))
+    r.text("lastUsable", net.host.dotted(last - edge))
+    r.num("totalAddresses", total)
+    r.num("usableAddresses", total - 2 * edge)
+    r.close()
+    r.done()?
+}
