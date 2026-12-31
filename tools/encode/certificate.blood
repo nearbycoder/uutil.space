@@ -65,7 +65,7 @@ priv const CURVES: str = " 1.2.840.10045.3.1.7= 1.3.132.0.10= 1.3.132.0.34= 1.3.
 
 /// The name listed for `id`, or `id` itself.
 priv fn name_in(table: str, id: str) -> str {
-    let at = table.find(" $id=") catch { std.NotFound => return id.clone() }
+    let .Some(at) = encode.codec.index(table, " $id=", 0) else { return id.clone() }
     let from = at + id.len() + 2
     let end = from
     while table.byte(end) != ' ' { end += 1 }
@@ -79,7 +79,7 @@ priv fn algorithm(d: [u8], seq: Item) -> str fails { kit.Fail } {
     if id == "1.2.840.10045.2.1" && first.end < seq.end {
         let curve = item(d, first.end, seq.end, 0)?
         let c = oid(d, curve)
-        if curve.tag == 6 && (CURVES.contains(" $c= ") || c.starts_with("1.3.36.3.3.2.8.1.1.")) { return "ECDSA" }
+        if curve.tag == 6 && (encode.codec.index(CURVES, " $c= ", 0).is_some() || c.starts_with("1.3.36.3.3.2.8.1.1.")) { return "ECDSA" }
     }
     let slh = "2.16.840.1.101.3.4.3."
     if id.starts_with(slh) {
@@ -196,7 +196,7 @@ priv fn time(d: [u8], it: Item) -> str fails { kit.Fail } {
 priv const BEGIN: str = "-----BEGIN CERTIFICATE-----"
 
 priv fn find_from(s: str, what: str, from: u64) -> u64 fails { kit.Fail } {
-    s.find_from(what, from) catch { std.NotFound => fail .Msg("Paste a valid PEM certificate block.") }
+    encode.codec.index(s, what, from) ?? fail .Msg("Paste a valid PEM certificate block.")
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {

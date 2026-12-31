@@ -13,3 +13,4 @@ random-string  random  crypto
 uuid-ulid  uuid  crypto
 jwt-debugger  jwt  crypto
 certificate-decoder  certificate  crypto
+qr-reader-generator  qr  qr

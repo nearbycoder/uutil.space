@@ -44,7 +44,8 @@ priv fn root(p: u64, power: u64) -> u64 {
     x[1] << 32 | x[0]
 }
 
-pub fn Hasher.new(name: str) -> Hasher {
+pub fn Hasher.new(name: str) -> Hasher fails { kit.Fail } {
+    if name != "MD5" && name != "SHA1" && name != "SHA256" && name != "SHA512" { fail .Msg("Choose a valid algorithm.") }
     let h = Hasher { name: name.clone(), state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476], k: [] }
     if name == "SHA1" { h.state.push(0xC3D2E1F0) }
     if name == "MD5" {
@@ -194,7 +195,7 @@ pub fn Random.new(env: kit.Env) -> Random fails { kit.Fail } {
     if env.seed.len() < 32 {
         fail .Msg("Secure random numbers are not available here, so nothing was generated. Reload the page and try again.")
     }
-    Random { h: Hasher.new("SHA512"), seed: env.seed.clone() }
+    Random { h: Hasher.new("SHA512")?, seed: env.seed.clone() }
 }
 
 pub fn Random.byte(mut r: Random) -> u8 {

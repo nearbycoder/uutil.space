@@ -1,0 +1,225 @@
+namespace encode
+
+/// Runs a tool with its defaults and some values replaced.
+priv fn call(id: str, action: u64, values: Vec<(str, str)>, seed: u8) -> Result<kit.Out, kit.Fail> {
+    let i = kit.Input { id: id.clone(), action }
+    let .Some(s) = spec(id) else { return .Err(.Msg("no such tool")) }
+    for f in s.fields {
+        let v = f.value.clone()
+        for p in values { if p.0 == f.key { v = p.1.clone() } }
+        i.values.push((f.key.clone(), move v))
+    }
+    i.env.now_ms = 1_735_689_600_000
+    if seed > 0 { i.env.seed = [seed ^ (n * 7).to_u8() for n in 0..32]; for n in 0..32 { i.env.seed.push(n.to_u8()) } }
+    run(i)
+}
+
+/// The first text of a result, or the failure's message.
+priv fn text_of(r: Result<kit.Out, kit.Fail>) -> str {
+    match r {
+        .Ok(o) => if o.blocks[0] is .Text { text, .. } { text.clone() } else { "" },
+        .Err(.Msg(m)) => m.clone(),
+        .Err(.Need(m)) => "need $m",
+    }
+}
+
+priv fn image_of(r: Result<kit.Out, kit.Fail>) -> str {
+    match r {
+        .Ok(o) => if o.blocks[0] is .Image { src, .. } { src.clone() } else { "" },
+        .Err(_) => "",
+    }
+}
+
+priv fn repeated(part: str, times: u64) -> str {
+    let out = ""
+    for _i in 0..times { kit.put(mut out, part) }
+    out
+}
+
+/// A fixed sequence of pseudo-random numbers for the tests.
+@derive(Copy)
+struct Dice { x: u64 }
+
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.x = d.x * 48271 % 2147483647
+    d.x % n
+}
+
+test "random strings have the length and alphabet asked for" {
+    let off: Vec<(str, str)> = [("upper", "false"), ("lower", "false"), ("num", "false"), ("sym", "true")]
+    for c in text_of(call("random-string", 0, off, 1)).chars() {
+        let one = ""
+        let u: u32 = c
+        std.text.push_scalar(mut one, u)
+        assert "!@#$%^&*()_+-={}[]<>?".contains(one)
+    }
+    assert text_of(call("random-string", 0, [], 1)).len() == 32
+    for p in [("1", 1u64), ("16384", 16384), ("", 1), ("0", 1), ("abc", 1), ("12.9", 12), (" 7px", 7)] {
+        assert text_of(call("random-string", 0, [("len", p.0.clone())], 1)).len() == p.1
+    }
+    for n in ["16385", "-4", "99999999999999999999999"] {
+        assert text_of(call("random-string", 0, [("len", n.clone())], 1)) == "Choose a length between 1 and 16,384."
+    }
+}
+
+test "random strings are unbiased and never repeat" {
+    // 62 does not divide 256: a modulo would favour the first eight characters by a quarter.
+    let counts: Vec<f64> = Vec.filled(128, 0.0)
+    let seen: std.Set<str> = std.Set.new()
+    let total: f64 = 0.0
+    for seed in 1..13 {
+        let s = text_of(call("random-string", 0, [("len", "16384")], seed.to_u8()))
+        for i in 0..s.len() { counts[s.byte(i).to_u64()] += 1.0; total += 1.0 }
+        assert seen.insert(move s)
+    }
+    let want = total / 62.0
+    let spread: f64 = 0.0
+    let used: u64 = 0
+    for c in counts { if c > 0.0 { used += 1; spread += (c - want) * (c - want) / want } }
+    assert used == 62
+    assert spread < 120.0
+}
+
+test "generators refuse to run without a secure seed" {
+    let want = "Secure random numbers are not available here, so nothing was generated. Reload the page and try again."
+    assert text_of(call("random-string", 0, [], 0)) == want
+    for action in 0..3 { assert text_of(call("uuid-ulid", action, [], 0)) == want }
+}
+
+test "identifiers have their version, variant and time" {
+    let seen: std.Set<str> = std.Set.new()
+    for seed in 1..60 {
+        for action in 0..3 {
+            let id = text_of(call("uuid-ulid", action, [], seed.to_u8()))
+            let info = text_of(call("uuid-ulid", 3, [("in", id.clone())], 0))
+            if action == 2 {
+                assert id.len() == 26
+                assert info.contains("\"unixMs\": 1735689600000")
+            } else {
+                assert id.len() == 36
+                assert "89ab".contains(id[19..20])
+                assert info.contains(if action == 1 { "\"version\": 7" } else { "\"version\": 4" })
+                if action == 1 { assert info.contains("2025-01-01T00:00:00.000Z") }
+            }
+            assert seen.insert(move id)
+        }
+    }
+}
+
+test "image previews and uploads" {
+    let pixel = "iVBORw0KGgo="
+    assert image_of(call("base64-image", 0, [("in", " iVBO\nRw0KGgo= ")], 0)) == "data:image/png;base64,$pixel"
+    assert image_of(call("base64-image", 0, [("in", "data:image/gif;base64,$pixel")], 0)) == "data:image/gif;base64,$pixel"
+    let up = call("base64-image", 0, [("file", "data:image/webp;base64,$pixel"), ("in", "old")], 0)
+    assert image_of(up) == "data:image/webp;base64,$pixel"
+    if up is .Ok(o) {
+        assert o.set.len() == 3
+        assert o.set[0].1.is_empty() && o.set[1].1 == "image/webp" && o.set[2].1 == pixel
+    }
+    assert text_of(call("base64-image", 0, [("file", "data:text/html;base64,$pixel")], 0)) == "Choose a recognized image file."
+    let big = "data:image/png;base64,${repeated("AAAA", 3_495_254)}"
+    assert text_of(call("base64-image", 0, [("file", move big)], 0)) == "Images must be 10 MB or smaller."
+}
+
+test "byte limits" {
+    let over = repeated("a", 100_001)
+    assert text_of(call("base64url-codec", 0, [("input", over.clone())], 0)) == "Limit data to 100,000 bytes."
+    assert text_of(call("base64url-codec", 0, [("input", repeated("é", 50_001))], 0)) == "Limit data to 100,000 bytes."
+    assert text_of(call("base64url-codec", 0, [("input", repeated("a", 100_000))], 0)).contains("\"bytes\": 100000")
+    assert text_of(call("byte-hexdump", 0, [("input", move over)], 0)) == "Limit input to 100,000 bytes."
+    assert text_of(call("byte-hexdump", 0, [("input", repeated("a", 100_000))], 0)).len() > 400_000
+}
+
+test "digests of long messages" {
+    let million = repeated("a", 1_000_000)
+    for p in [
+        ("MD5", "7707d6ae4e027c70eea2a935c2296f21"),
+        ("SHA1", "34aa973cd4c4daa4f61eeb2bdbad27316534016f"),
+        ("SHA256", "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"),
+    ] { assert text_of(call("hash-generator", 0, [("in", million.clone()), ("alg", p.0.clone())], 0)) == p.1 }
+}
+
+/// Every tool, with every action and every awkward input, must come back.
+test "hostile inputs return" {
+    let hostile: Vec<str> = [
+        "", "a", "é", "日", "😀", "{", "[", "(((", "}}]]", "\"", "\\", "-", "=", "====", "%", "%%%", "0x", "\\x", ".", "..", "...",
+        "-1", "99999999999999999999999999999999999999", "-99999999999999999999999999", "1e999", "NaN", "0.0000000001",
+        "\0", "\0\x01\x02\x1f\x7f", "\r\n", "\r\n\r\n\r\n", "\u{FEFF}", "\u{2028}", "data:", "data:image/png;base64,", "1 1 ", "1 1 AA==",
+        "0 0 ", "9999 9999 AAAA", "1 1 AAAA", "18446744073709551616 1 AA==", "-----BEGIN CERTIFICATE-----",
+        "-----BEGIN CERTIFICATE----------END CERTIFICATE-----", "-----BEGIN CERTIFICATE-----\n:\n-----END CERTIFICATE-----",
+        "e30.e30.", "bnVsbA.bnVsbA", repeated("[", 5000), repeated("{\"a\":", 5000), repeated("(", 5000), repeated("W1tb", 2000),
+        "e30.${repeated("W1tb", 2000)}", repeated("a", 200_000), repeated("日", 40_000), repeated("0", 7089), repeated("\n", 20_000), repeated("=", 9999),
+    ]
+    for s in specs() {
+        let actions = if s.1.actions.is_empty() { 1 } else { s.1.actions.len() }
+        for action in 0..actions + 1 {
+            for h in hostile {
+                let every: Vec<(str, str)> = []
+                for f in s.1.fields {
+                    every.push((f.key.clone(), h.clone()))
+                    let _one = call(s.0, action, [(f.key.clone(), h.clone())], 9)
+                }
+                let _all = call(s.0, action, every, 9)
+            }
+        }
+    }
+}
+
+priv fn specs() -> Vec<(str, kit.Spec)> {
+    let out: Vec<(str, kit.Spec)> = []
+    for id in [
+        "base64-string", "base64-image", "base64url-codec", "base32-codec", "hex-to-ascii", "ascii-to-hex", "byte-hexdump", "hash-generator",
+        "hmac-generator", "password-strength", "random-string", "uuid-ulid", "jwt-debugger", "certificate-decoder", "qr-reader-generator",
+    ] {
+        let .Some(s) = spec(id) else { assert false; continue }
+        out.push((id.clone(), s.clone()))
+    }
+    out
+}
+
+/// Values of one field in a tool's fixtures.
+priv fn recorded(file: str, key: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, kit.Fail } {
+    let out: Vec<str> = []
+    let text = std.sys.Fs.read_text("tests/golden/encode/$file.json")?
+    let doc = kit.parse_json(text)?
+    if doc is .Obj(o) && o.find("cases") is .Some(i) && o.items[i].1 is .Arr(cases) {
+        for c in cases {
+            if c is .Obj(m) && m.find("values") is .Some(j) && m.items[j].1 is .Obj(v) && v.find(key) is .Some(k) && v.items[k].1 is .Str(s) {
+                out.push(s.clone())
+            }
+        }
+    }
+    out
+}
+
+test "damaged certificates and pictures return" {
+    provide { std.sys.Host } {
+        let dice = Dice { x: 77 }
+        let back: u64 = 0
+        for pem in recorded("certificate-decoder", "in")? {
+            let from = encode.codec.index(pem, "-----BEGIN CERTIFICATE-----", 0) ?? continue
+            let end = encode.codec.index(pem, "-----END", from) ?? continue
+            let .Some(der) = encode.codec.atob(pem[from + 27..end]) else { continue }
+            if der.is_empty() { continue }
+            for _i in 0..40 {
+                let d = der.clone()
+                for _k in 0..1 + dice.roll(4) { d[dice.roll(d.len())] = dice.roll(256).to_u8() }
+                if dice.roll(4) == 0 { d.truncate(dice.roll(d.len())) }
+                let bad = "-----BEGIN CERTIFICATE-----\n${encode.codec.pack(d, encode.codec.B64, 6, 4)}\n-----END CERTIFICATE-----"
+                let _out = call("certificate-decoder", 0, [("in", move bad)], 0)
+                back += 1
+            }
+        }
+        for file in recorded("qr-reader-generator", "file")? {
+            let parts = encode.codec.split(file, ' ')
+            let .Some(luma) = encode.codec.atob(parts[2]) else { continue }
+            for _i in 0..6 {
+                let d = luma.clone()
+                for _k in 0..1 + dice.roll(d.len()) { d[dice.roll(d.len())] = dice.roll(256).to_u8() }
+                let _out = call("qr-reader-generator", 0, [("file", "${parts[0]} ${parts[1]} ${encode.codec.pack(d, encode.codec.B64, 6, 4)}")], 0)
+                back += 1
+            }
+        }
+        assert back > 3000
+    }
+}

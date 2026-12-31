@@ -47,7 +47,7 @@ priv fn block(label: str, move text: str) -> kit.Block { .Text { text: move text
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let token = encode.codec.trim(i.get("in"))
-    let parts = token.split(".")
+    let parts = encode.codec.split(token, '.')
     if parts.len() < 2 { fail .Msg("Token must include at least header and payload.") }
     let header = part(parts[0], "header")?
     let payload = part(parts[1], "payload")?

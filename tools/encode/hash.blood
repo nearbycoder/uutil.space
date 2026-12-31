@@ -11,6 +11,5 @@ pub fn spec() -> kit.Spec {
 }
 
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
-    let bytes = encode.codec.input_bytes(i.get("in"), "")?
-    kit.text(encode.codec.hex(encode.digest.Hasher.new(i.get("alg")).digest(bytes), "", 'a'))
+    kit.text(encode.codec.hex(encode.digest.Hasher.new(i.get("alg"))?.digest(i.get("in")), "", 'a'))
 }

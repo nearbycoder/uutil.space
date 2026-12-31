@@ -1,0 +1,472 @@
+/// Finds QR symbols in a grey picture: local threshold, finder patterns, alignment, perspective.
+namespace encode.qr_find
+
+priv struct Picture { w: u64, h: u64, dark: Vec<u8> }
+
+priv fn Picture.at(p: Picture, x: f64, y: f64) -> bool {
+    if x >= 0.0 && y >= 0.0 && x < p.w.to_f64() && y < p.h.to_f64() { p.dark[y.to_u64() * p.w + x.to_u64()] == 1 } else { false }
+}
+
+/// Darker than the local mean. Flat areas are light unless their neighbours say otherwise.
+priv fn threshold(luma: [u8], w: u64, h: u64) -> Picture {
+    let side: u64 = 8
+    let across = (w + side - 1) / side
+    let down = (h + side - 1) / side
+    let level: Vec<u32> = []
+    for ry in 0..down {
+        for rx in 0..across {
+            let sum: u32 = 0
+            let count: u32 = 0
+            let low: u32 = 255
+            let high: u32 = 0
+            for y in ry * side..least(h, ry * side + side) {
+                for x in rx * side..least(w, rx * side + side) {
+                    let v = luma[y * w + x].to_u32()
+                    sum += v
+                    count += 1
+                    if v < low { low = v }
+                    if v > high { high = v }
+                }
+            }
+            // Levels are kept in quarters.
+            let v = sum * 4 / count
+            if high - low <= 24 {
+                v = low * 2
+                if rx > 0 && ry > 0 {
+                    let near = (level[(ry - 1) * across + rx] + 2 * level[ry * across + rx - 1] + level[(ry - 1) * across + rx - 1]) / 4
+                    if low * 4 < near { v = near }
+                }
+            }
+            level.push(v)
+        }
+    }
+    let dark: Vec<u8> = Vec.filled(w * h, 0)
+    for ry in 0..down {
+        let y0 = window(ry, down)
+        for rx in 0..across {
+            let x0 = window(rx, across)
+            let sum: u32 = 0
+            let count: u32 = 0
+            for y in y0..least(down, y0 + 5) {
+                for x in x0..least(across, x0 + 5) { sum += level[y * across + x]; count += 1 }
+            }
+            for y in ry * side..least(h, ry * side + side) {
+                for x in rx * side..least(w, rx * side + side) {
+                    if luma[y * w + x].to_u32() * 4 * count <= sum { dark[y * w + x] = 1 }
+                }
+            }
+        }
+    }
+    Picture { w, h, dark: move dark }
+}
+
+priv fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// First of the five regions around `at` that lie inside `n`.
+priv fn window(at: u64, n: u64) -> u64 {
+    if at < 2 || n < 5 { 0 } else { least(at - 2, n - 5) }
+}
+
+/// Mean of each pixel and its neighbours, which removes speckles.
+priv fn soften(luma: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let sum: u32 = 0
+            let count: u32 = 0
+            for v in (if y > 0 { y - 1 } else { 0 })..least(h, y + 2) {
+                for u in (if x > 0 { x - 1 } else { 0 })..least(w, x + 2) { sum += luma[v * w + u].to_u32(); count += 1 }
+            }
+            out.push((sum / count).to_u8())
+        }
+    }
+    out
+}
+
+/// A finder pattern's centre and module size.
+@derive(Copy)
+priv struct Spot { x: f64, y: f64, module: f64, hits: f64 }
+
+@derive(Copy)
+priv struct Point { x: f64, y: f64 }
+
+priv fn far(a: Point, b: Point) -> f64 { ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt() }
+
+/// Whether five runs are near 1:1:3:1:1.
+priv fn finder_runs(runs: [u64; 5]) -> bool {
+    let sum: u64 = 0
+    for i in 0..5 { sum += runs[i] }
+    if sum < 7 { return false }
+    let m = sum.to_f64() / 7.0
+    for i in 0..5 {
+        let want = if i == 2 { m * 3.0 } else { m }
+        if runs[i] == 0 || (runs[i].to_f64() - want).abs() > want * 0.6 + 0.4 { return false }
+    }
+    true
+}
+
+/// Runs through the pixel at `(x, y)` in one direction and back: the middle's offset from that
+/// pixel and the module size, both in steps. `.None` unless they look like a finder pattern.
+priv fn cross(p: Picture, x: f64, y: f64, dx: f64, dy: f64, most: u64) -> Option<(f64, f64)> {
+    if !p.at(x, y) { return .None }
+    let runs: [u64; 5] = [0, 0, 1, 0, 0]
+    let shift = 0.0
+    for way in 0..2 {
+        let sign: f64 = if way == 0 { -1.0 } else { 1.0 }
+        let at: u64 = 2
+        let step = sign
+        for _i in 0..most {
+            let u = x + dx * step
+            let v = y + dy * step
+            if p.at(u, v) != (at % 2 == 0) {
+                if at == way * 4 { break }
+                if at == 2 { shift += (step - sign) / 2.0 }
+                at = if way == 0 { at - 1 } else { at + 1 }
+                if u < 0.0 || v < 0.0 || u >= p.w.to_f64() || v >= p.h.to_f64() { break }
+            }
+            runs[at] += 1
+            step += sign
+        }
+    }
+    if !finder_runs(runs) { return .None }
+    let sum: u64 = 0
+    for i in 0..5 { sum += runs[i] }
+    .Some((shift, sum.to_f64() / 7.0))
+}
+
+/// Everything that looks like a finder pattern, the most convincing first.
+priv fn spots(p: Picture) -> Vec<Spot> {
+    let found: Vec<Spot> = []
+    for y in 0..p.h {
+        let runs: [u64; 5] = [0, 0, 0, 0, 0]
+        let last = false
+        let run: u64 = 0
+        for x in 0..p.w + 1 {
+            let v = x < p.w && p.dark[y * p.w + x] == 1
+            if v == last { run += 1; continue }
+            for i in 0..4 { runs[i] = runs[i + 1] }
+            runs[4] = run
+            run = 1
+            last = v
+            if v || !finder_runs(runs) { continue }
+            let most = (runs[0] + runs[1] + runs[2] + runs[3] + runs[4]) * 2
+            let px = (x - runs[4] - runs[3]).to_f64() - runs[2].to_f64() / 2.0
+            let py = y.to_f64() + 0.5
+            let .Some(tall) = cross(p, px, py, 0.0, 1.0, most) else { continue }
+            py += tall.0
+            let .Some(wide) = cross(p, px, py, 1.0, 0.0, most) else { continue }
+            px = px.floor() + 0.5 + wide.0
+            if cross(p, px, py, 1.0, 1.0, most).is_none() && cross(p, px, py, 1.0, -1.0, most).is_none() { continue }
+            let module = (tall.1 + wide.1) / 2.0
+            let known = for i in 0..found.len() {
+                let s = found[i]
+                if (s.x - px).abs() < module * 1.5 && (s.y - py).abs() < module * 1.5 && (s.module - module).abs() < module * 0.6 + 1.0 {
+                    let n = s.hits + 1.0
+                    found[i] = Spot {
+                        x: (s.x * s.hits + px) / n, y: (s.y * s.hits + py) / n,
+                        module: (s.module * s.hits + module) / n, hits: n,
+                    }
+                    break true
+                }
+            } else { false }
+            if !known && found.len() < 4000 { found.push(Spot { x: px, y: py, module, hits: 1.0 }) }
+        }
+    }
+    let out: Vec<Spot> = []
+    while out.len() < 14 && !found.is_empty() {
+        let best: u64 = 0
+        for i in 1..found.len() { if found[i].hits / found[i].module > found[best].hits / found[best].module { best = i } }
+        out.push(found[best])
+        let end = found.len() - 1
+        found[best] = found[end]
+        found.truncate(end)
+    }
+    out
+}
+
+/// Maps module coordinates to pixels.
+@derive(Copy)
+priv struct Lens { k: [f64; 8] }
+
+priv fn Lens.map(l: Lens, u: f64, v: f64) -> Point {
+    let d = l.k[6] * u + l.k[7] * v + 1.0
+    Point { x: (l.k[0] * u + l.k[1] * v + l.k[2]) / d, y: (l.k[3] * u + l.k[4] * v + l.k[5]) / d }
+}
+
+/// The perspective that fits pairs of module and pixel positions best (least squares).
+priv fn fit(from: Vec<Point>, to: Vec<Point>) -> Lens {
+    let a: Vec<f64> = Vec.filled(72, 0.0)
+    for i in 0..from.len() {
+        let u = from[i].x
+        let v = from[i].y
+        for axis in 0..2 {
+            let t = if axis == 0 { to[i].x } else { to[i].y }
+            let row: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 - u * t, 0.0 - v * t, t]
+            row[axis * 3] = u
+            row[axis * 3 + 1] = v
+            row[axis * 3 + 2] = 1.0
+            for r in 0..8 { for c in 0..9 { a[r * 9 + c] += row[r] * row[c] } }
+        }
+    }
+    for i in 0..8 {
+        let best = i
+        for r in i + 1..8 { if a[r * 9 + i].abs() > a[best * 9 + i].abs() { best = r } }
+        for c in 0..9 {
+            let t = a[i * 9 + c]
+            a[i * 9 + c] = a[best * 9 + c]
+            a[best * 9 + c] = t
+        }
+        let pivot = a[i * 9 + i]
+        for c in 0..9 { a[i * 9 + c] = a[i * 9 + c] / pivot }
+        for r in 0..8 {
+            let factor = a[r * 9 + i]
+            if r != i { for c in 0..9 { a[r * 9 + c] -= factor * a[i * 9 + c] } }
+        }
+    }
+    let k: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..8 { k[i] = a[i * 9 + 8] }
+    Lens { k }
+}
+
+/// Looks for an alignment pattern within `reach` modules of `want`; pixels of its centre.
+priv fn pin(p: Picture, l: Lens, want: Point, reach: f64) -> Option<Point> {
+    let most: f64 = 20.0
+    let sum = Point { x: 0.0, y: 0.0 }
+    let count: f64 = 0.0
+    let first = sum
+    let du = 0.0 - reach
+    while du <= reach {
+        let dv = 0.0 - reach
+        while dv <= reach {
+            let score = 0.0 - (du * du + dv * dv) * 0.01
+            for i in 0..25 {
+                let x = (i % 5).to_f64() - 2.0
+                let y = (i / 5).to_f64() - 2.0
+                let q = l.map(want.x + du + x, want.y + dv + y)
+                if p.at(q.x, q.y) == (x.abs() == 2.0 || y.abs() == 2.0 || i == 12) { score += 1.0 }
+            }
+            let q = Point { x: want.x + du, y: want.y + dv }
+            if score > most + 0.5 { most = score; count = 0.0; sum = Point { x: 0.0, y: 0.0 }; first = q }
+            if score > most - 0.5 && far(first, q) < 1.0 {
+                sum = Point { x: sum.x + q.x, y: sum.y + q.y }
+                count += 1.0
+            }
+            dv += 0.25
+        }
+        du += 0.25
+    }
+    if count == 0.0 { .None } else { .Some(l.map(sum.x / count, sum.y / count)) }
+}
+
+/// Module size at `a` along the line to `b`, from one edge of the finder pattern to the other.
+priv fn module_at(p: Picture, a: Point, b: Point) -> f64 {
+    let whole = far(a, b)
+    let sum: f64 = 0.0
+    for way in 0..2 {
+        let changes: u64 = 0
+        let step = 0.0
+        while step < whole {
+            let t = if way == 0 { step / whole } else { 0.0 - step / whole }
+            if p.at(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) != (changes % 2 == 0) {
+                changes += 1
+                if changes == 3 { break }
+            }
+            step += 0.5
+        }
+        sum += step
+    }
+    sum / 7.0
+}
+
+priv fn sample(p: Picture, l: Lens, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..size {
+        for x in 0..size {
+            let votes: u64 = 0
+            for k in 0..5 {
+                let du = if k == 0 { 0.5 } else if k < 3 { 0.3 } else { 0.7 }
+                let dv = if k == 0 { 0.5 } else if k % 2 == 0 { 0.3 } else { 0.7 }
+                let q = l.map(x.to_f64() + du, y.to_f64() + dv)
+                if p.at(q.x, q.y) { votes += 1 }
+            }
+            out.push(if votes > 2 { 1 } else { 0 })
+        }
+    }
+    out
+}
+
+/// Share of the timing patterns that alternates as it should.
+priv fn timing(p: Picture, l: Lens, size: u64) -> f64 {
+    let good: f64 = 0.0
+    for i in 8..size - 8 {
+        let along = i.to_f64() + 0.5
+        let a = l.map(along, 6.5)
+        let b = l.map(6.5, along)
+        if p.at(a.x, a.y) == (i % 2 == 0) { good += 0.5 }
+        if p.at(b.x, b.y) == (i % 2 == 0) { good += 0.5 }
+    }
+    good / (size - 16).to_f64()
+}
+
+/// Reads the symbol, or its mirror image.
+priv fn read(p: Picture, l: Lens, size: u64) -> Option<Vec<encode.qr_read.Part>> {
+    let dark = sample(p, l, size)
+    for _way in 0..2 {
+        match try { encode.qr_read.symbol(dark, size)? } {
+            .Ok(parts) => return .Some(parts.clone()),
+            .Err(.Damaged) => {},
+        }
+        dark = [dark[i % size * size + i / size] for i in 0..size * size]
+    }
+    .None
+}
+
+/// Tries one corner and its two neighbours as the finder patterns of a symbol.
+priv fn attempt(p: Picture, corner: Point, right: Point, below: Point) -> Option<Vec<encode.qr_read.Part>> {
+    let near_right = module_at(p, corner, right)
+    let near_below = module_at(p, corner, below)
+    let at_right = module_at(p, right, corner)
+    let at_below = module_at(p, below, corner)
+    if near_right < 0.7 || near_below < 0.7 || at_right < 0.7 || at_below < 0.7 { return .None }
+    // Under perspective the geometric mean of the sizes at both ends gives the exact count.
+    let between = (far(corner, right) / (near_right * at_right).sqrt() + far(corner, below) / (near_below * at_below).sqrt()) / 2.0
+    let guess = ((between - 10.0) / 4.0 + 0.5).floor()
+    if !(guess > -3.0 && guess < 44.0) { return .None }
+    // The same sizes say how much further away the other corners are, and so where the last one is.
+    let wr = (near_right / at_right).sqrt()
+    let wb = (near_below / at_below).sqrt()
+    let tilted = Point {
+        x: (wr * right.x + wb * below.x - corner.x) / (wr + wb - 1.0),
+        y: (wr * right.y + wb * below.y - corner.y) / (wr + wb - 1.0),
+    }
+    let straight = Point { x: right.x + below.x - corner.x, y: right.y + below.y - corner.y }
+    for k in 0..7 {
+        let offset = ((k + 1) / 2).to_f64()
+        let v = if k % 2 == 1 { guess + offset } else { guess - offset }
+        if v < 1.0 || v > 40.0 { continue }
+        let version = v.to_u64()
+        let size = version * 4 + 17
+        let n = size.to_f64()
+        let from: Vec<Point> = [Point { x: 3.5, y: 3.5 }, Point { x: n - 3.5, y: 3.5 }, Point { x: 3.5, y: n - 3.5 }]
+        let to: Vec<Point> = [corner, right, below]
+        for way in 0..3 {
+            let lens = fit(with(from, Point { x: n - 3.5, y: n - 3.5 }), with(to, if way == 1 { tilted } else { straight }))
+            if k > 0 && timing(p, lens, size) < 0.7 { continue }
+            if version > 1 {
+                let last = Point { x: n - 6.5, y: n - 6.5 }
+                let .Some(q) = pin(p, lens, last, if way == 2 { 10.0 } else { 4.0 }) else { continue }
+                if read_pinned(p, with(from, last), with(to, q), version) is .Some(parts) { return .Some(parts.clone()) }
+            }
+            if read(p, lens, size) is .Some(parts) { return .Some(parts.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn with(points: [Point], extra: Point) -> Vec<Point> {
+    let out = points.to_vec()
+    out.push(extra)
+    out
+}
+
+/// Reads with four known points, then with every other alignment pattern those lead to.
+priv fn read_pinned(p: Picture, move from: Vec<Point>, move to: Vec<Point>, version: u64) -> Option<Vec<encode.qr_read.Part>> {
+    let size = version * 4 + 17
+    let lens = fit(from, to)
+    let first = read(p, lens, size)
+    if version < 7 || first.is_some() { return first }
+    let at = encode.qr_grid.centers(version)
+    for i in 0..at.len() {
+        for j in 0..at.len() {
+            if encode.qr_grid.on_finder(size, at[i], at[j]) || at[i] + at[j] == size * 2 - 14 { continue }
+            let c = Point { x: at[i].to_f64() + 0.5, y: at[j].to_f64() + 0.5 }
+            if pin(p, lens, c, 1.5) is .Some(seen) {
+                from.push(c)
+                to.push(seen)
+            }
+        }
+    }
+    read(p, fit(from, to), size)
+}
+
+/// Three finder patterns that could belong together; a smaller `odd` is a better match.
+@derive(Copy)
+priv struct Group { odd: f64, corner: Point, right: Point, below: Point }
+
+priv fn group(a: Spot, b: Spot, c: Spot) -> Group {
+    let pa = Point { x: a.x, y: a.y }
+    let pb = Point { x: b.x, y: b.y }
+    let pc = Point { x: c.x, y: c.y }
+    let ab = far(pa, pb)
+    let ac = far(pa, pc)
+    let bc = far(pb, pc)
+    // The corner faces the longest side.
+    if ab > bc && ab >= ac { return group_at(c, a, b, ac, bc, ab) }
+    if ac > bc && ac > ab { return group_at(b, a, c, ab, bc, ac) }
+    group_at(a, b, c, ab, ac, bc)
+}
+
+priv fn group_at(o: Spot, a: Spot, b: Spot, one: f64, two: f64, long: f64) -> Group {
+    let turn = (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+    let small = o.module
+    let large = o.module
+    for s in [a, b] {
+        if s.module < small { small = s.module }
+        if s.module > large { large = s.module }
+    }
+    let square = long * long
+    let odd = (one - two).abs() / long + (square - one * one - two * two).abs() / square + (large - small) / large
+    // A real pattern is crossed by some three rows for each module of its size, a chance one by few.
+    for s in [o, a, b] { if s.hits < s.module * 1.5 { odd += 0.3 } }
+    if one < small * 8.0 || two < small * 8.0 { odd = 9.0 }
+    let pa = Point { x: a.x, y: a.y }
+    let pb = Point { x: b.x, y: b.y }
+    let corner = Point { x: o.x, y: o.y }
+    if turn >= 0.0 { Group { odd, corner, right: pa, below: pb } } else { Group { odd, corner, right: pb, below: pa } }
+}
+
+priv fn scan(p: Picture) -> Option<Vec<encode.qr_read.Part>> {
+    let s = spots(p)
+    let groups: Vec<Group> = []
+    for a in 0..s.len() {
+        for b in a + 1..s.len() {
+            for c in b + 1..s.len() {
+                let g = group(s[a], s[b], s[c])
+                if g.odd < 1.2 { groups.push(g) }
+            }
+        }
+    }
+    for _try in 0..12 {
+        let best: u64 = 0
+        for i in 1..groups.len() { if groups[i].odd < groups[best].odd { best = i } }
+        if best >= groups.len() || groups[best].odd > 1.2 { break }
+        let g = groups[best]
+        if attempt(p, g.corner, g.right, g.below) is .Some(parts) { return .Some(parts.clone()) }
+        groups[best].odd = 9.0
+    }
+    .None
+}
+
+/// The message of a symbol in a picture of `w` by `h` grey bytes. Light symbols on dark work too.
+pub fn find(luma: [u8], w: u64, h: u64) -> Option<Vec<encode.qr_read.Part>> {
+    if w == 0 || h == 0 || luma.len() != w * h { return .None }
+    // As it is, then with speckles smoothed away, then with blurred edges sharpened.
+    let soft: Vec<u8> = []
+    for pass in 0..3 {
+        if pass == 1 { soft = soften(luma, w, h) }
+        for flip in [0u8, 255] {
+            let grey: Vec<u8> = Vec.with_capacity(w * h)
+            for i in 0..w * h {
+                let v = luma[i]
+                if pass == 1 { v = soft[i] }
+                if pass == 2 {
+                    let sharp = luma[i].to_i32() * 4 - soft[i].to_i32() * 3
+                    v = if sharp < 0 { 0 } else if sharp > 255 { 255 } else { sharp.to_u8() }
+                }
+                grey.push(v ^ flip)
+            }
+            if scan(threshold(grey, w, h)) is .Some(parts) { return .Some(parts.clone()) }
+        }
+    }
+    .None
+}

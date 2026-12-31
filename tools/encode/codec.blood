@@ -187,3 +187,28 @@ pub fn object(move out: str) -> kit.Out {
     kit.put(mut out, "\n}")
     kit.text(move out)
 }
+
+/// `text.split(mark)` for an ASCII mark. `str.split` would bring in a substring search engine.
+pub fn split(text: str, mark: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i == text.len() || text.byte(i) == mark {
+            out.push(text[from..i].clone())
+            from = i + 1
+        }
+    }
+    out
+}
+
+/// Offset of `part` in `text` at `from` or later. `str.find` would bring in its search engine.
+pub fn index(text: [u8], part: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + part.len() <= text.len() {
+        let k: u64 = 0
+        while k < part.len() && text[i + k] == part[k] { k += 1 }
+        if k == part.len() { return .Some(i) }
+        i += 1
+    }
+    .None
+}

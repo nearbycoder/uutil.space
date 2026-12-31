@@ -17,6 +17,7 @@ pub fn spec(id: str) -> Option<kit.Spec> {
         "uuid-ulid" => .Some(encode.uuid.spec()),
         "jwt-debugger" => .Some(encode.jwt.spec()),
         "certificate-decoder" => .Some(encode.certificate.spec()),
+        "qr-reader-generator" => .Some(encode.qr.spec()),
         _ => .None,
     }
 }
@@ -37,6 +38,7 @@ pub fn run(i: kit.Input) -> Result<kit.Out, kit.Fail> {
         "uuid-ulid" => try { encode.uuid.run(i)? },
         "jwt-debugger" => try { encode.jwt.run(i)? },
         "certificate-decoder" => try { encode.certificate.run(i)? },
+        "qr-reader-generator" => try { encode.qr.run(i)? },
         _ => .Err(.Msg("Unknown tool.")),
     }
 }

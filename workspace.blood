@@ -9,6 +9,7 @@ Workspace {
         "tools/encode",
         "wasm/core",
         "wasm/crypto",
+        "wasm/qr",
         "wasm/encode",
     ]
 }

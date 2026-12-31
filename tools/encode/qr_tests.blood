@@ -1,0 +1,91 @@
+namespace encode.qr
+
+/// Paints a symbol with a four-module margin, `px` pixels to a module.
+priv fn paint(g: encode.qr_grid.Grid, px: u64) -> (Vec<u8>, u64) {
+    let side = (g.size + 8) * px
+    let out: Vec<u8> = Vec.filled(side * side, 255)
+    for y in 0..g.size * px {
+        for x in 0..g.size * px {
+            if g.dark[y / px * g.size + x / px] == 1 { out[(y + 4 * px) * side + x + 4 * px] = 0 }
+        }
+    }
+    (move out, side)
+}
+
+/// Symbols the `qrcode` package made with its defaults, module by module.
+test "symbols match the original's" {
+    provide { std.sys.Host } {
+        let doc = kit.parse_json(std.sys.Fs.read_text("tests/golden/encode/qr/matrices.json")?)?
+        let seen: u64 = 0
+        if doc is .Arr(rows) {
+            for row in rows {
+                if row is .Arr(c) && c[0] is .Str(text) && c[1] is .Str(size) && c[2] is .Str(want) {
+                    let .Some(g) = encode.qr_write.symbol(text) else { assert false; continue }
+                    assert "${g.size}" == size
+                    let bits: Vec<u8> = Vec.filled((g.dark.len() + 7) / 8, 0)
+                    for i in 0..g.dark.len() { bits[i / 8] = bits[i / 8] | g.dark[i] << (7 - i % 8).to_u8() }
+                    assert encode.codec.pack(bits, encode.codec.B64, 6, 4) == want
+                    seen += 1
+                }
+            }
+        }
+        assert seen == 14
+    }
+}
+
+test "every version reads back" {
+    let text = ""
+    let versions: std.Set<u64> = std.Set.new()
+    while text.len() < 2331 {
+        let .Some(g) = encode.qr_write.symbol(text) else { assert false; return }
+        if versions.insert(g.size) && !text.is_empty() {
+            let (luma, side) = paint(g, 2)
+            let .Some(parts) = encode.qr_find.find(luma, side, side) else { assert false; return }
+            assert words(parts, kit.Env {})? == text
+        }
+        for _i in 0..7 { text.push_byte('a' + (text.len() * 7 % 26).to_u8()) }
+    }
+    assert versions.len() == 40
+}
+
+test "errors are corrected up to the limit" {
+    let f = encode.qr_grid.field()
+    let word: Vec<u8> = Vec.filled(44, 0)
+    for bad in 1..10 {
+        let w = word.clone()
+        for i in 0..bad { w[(i * 5 + bad) % 44] = (i * 31 + 1).to_u8() }
+        assert (try { encode.qr_read.correct(f, mut w, 18)? }).is_ok()
+        assert w == word
+    }
+    let w = word.clone()
+    for i in 0..10 { w[i * 4] = 200 }
+    assert !(try { encode.qr_read.correct(f, mut w, 18)? }).is_ok() || w != word
+}
+
+test "too much text is refused" {
+    for p in [("0", 5596u64), ("A", 3391), ("a", 2331)] {
+        let text = ""
+        for _i in 0..p.1 { kit.put(mut text, p.0) }
+        assert encode.qr_write.symbol(text).is_some()
+        kit.put(mut text, p.0)
+        assert encode.qr_write.symbol(text).is_none()
+    }
+}
+
+test "the picture is a safe SVG address" {
+    let i = kit.Input { id: "qr-reader-generator", values: [("in", "https://uutil.space"), ("file", "")] }
+    let out = run(i)?
+    assert out.set.is_empty()
+    if out.blocks[0] is .Image { src, alt, .. } {
+        assert src.starts_with("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='378' height='378' viewBox='0 0 27 27'")
+        assert src.ends_with("%3C/svg%3E")
+        assert alt == "QR Code"
+        for c in ["<", ">", "#", "\""] { assert !src.contains(c) }
+    } else {
+        assert false
+    }
+}
+
+test "bytes that are not UTF-8 read as Latin-1" {
+    assert words([encode.qr_read.Part { charset: 0, bytes: [0x63, 0xE9] }], kit.Env {})? == "cé"
+}

@@ -21,7 +21,7 @@ pub fn spec() -> kit.Spec {
 pub fn run(i: kit.Input) -> kit.Out fails { kit.Fail } {
     let key = i.get("key")
     if key.is_empty() { fail .Msg("A secret key is required.") }
-    let mac = encode.digest.Hasher.new(i.get("alg")).hmac(key, i.get("in"))
+    let mac = encode.digest.Hasher.new(i.get("alg"))?.hmac(key, i.get("in"))
     let out = ""
     encode.codec.text_member(mut out, "hex", encode.codec.hex(mac, "", 'a'))
     encode.codec.text_member(mut out, "base64", encode.codec.pack(mac, encode.codec.B64, 6, 4))
