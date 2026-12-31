@@ -174,7 +174,7 @@ priv fn presets(i: kit.Input, s: Store) -> str {
 @inline(never)
 priv fn history(s: Store) -> str {
     let h = ""
-    note(mut h, "Off by default. When it is on, what you type into a tool is saved in this browser each time you run it, secrets included. Results are not saved. Turning it off deletes every entry.")
+    note(mut h, "Off by default. When it is on, what you type into a tool is saved in this browser each time you run it, private text included. Password and key fields and results are not saved. Turning it off deletes every entry.")
     kit.put(mut h, "<div class=acts>")
     button(mut h, if s.keeps { "ghost" } else { "stamp" }, if s.keeps { "off" } else { "on" }, if s.keeps { "Turn off and delete" } else { "Turn history on" })
     for d in [1u64, 7, 30] {

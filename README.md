@@ -2,6 +2,8 @@
 
 **172 small, fast tools for text, data and numbers.** Format JSON, work with CSV, inspect text, build a grocery list, plan your week. Everything runs on your device.
 
+[![UUTIL. 172 instant tools for text, data and numbers. They run on your device. What you paste never leaves it.](web/public/card.png)](https://uutil.space)
+
 [Open the app](https://uutil.space) · [Walkthroughs](#walkthroughs) · [How it is built](#how-it-is-built) · [Development](#development) · [Privacy and limits](#privacy-and-limits)
 
 ![The home page: what the site does, a search box, and the tools grouped by category](docs/images/home.png)
@@ -100,7 +102,7 @@ Links keep their content in the part after `#`, which browsers do not send to th
 Tool inputs and file transformations are processed locally in the browser. Saved items are browser-local, without account sync or encryption. Clearing browser data can remove them, so export important presets and snippets. The production site also loads two page analytics scripts.
 
 - **Presets and snippets:** up to 50 of each, 100 KB per saved field, within a 2 MB workspace.
-- **History:** off by default. Opting in retains action inputs and settings locally, including any secrets, for 1, 7, or 30 days, up to 50 entries. Turning it off deletes history. **Recent** tracks opened tools without storing their inputs.
+- **History:** off by default. Opting in retains action inputs and settings locally for 1, 7, or 30 days, up to 50 entries. Password and key fields are never saved, but a secret typed into any other field is. Turning it off deletes history. **Recent** tracks opened tools without storing their inputs.
 - **Batch files:** up to 10 UTF-8 files, each up to 1 MB. Each file is processed independently.
 - **Sharing:** presets and recipes exclude inputs unless you opt in. Recipe links contain readable data, so review them before sharing.
 - **Offline storage:** preparation excludes user inputs and query-bearing page responses. Browser storage can be evicted. Updates wait for an explicit reload or for old tabs to close.
@@ -140,7 +142,15 @@ blood lint
 blood test
 ```
 
-`blood test` replays results recorded from the earlier TypeScript version of every tool (`tests/golden/`).
+`blood test` replays results recorded from the earlier TypeScript version of every tool (`tests/golden/`). The scripts in `tests/browser/` replay them through the real pages, and check saved items, files, batch and offline mode in Chromium. They need a running site and Node:
+
+```bash
+npm install --prefix tests/browser --no-save playwright-core@1.66.1
+node tests/browser/node_modules/playwright-core/cli.js install chromium-headless-shell
+node tests/browser/golden.mjs http://127.0.0.1:3000
+```
+
+CI runs all of this against the same container image that is deployed.
 
 ### Project structure
 
@@ -153,7 +163,8 @@ blood test
 | `shell/` | Search, smart paste, presets, history, snippets and sharing |
 | `site/` | Builds every page into `dist/` |
 | `server/` | Serves `dist/` |
-| `web/` | Page template, CSS, page script, service worker, fonts and icons |
+| `batch/` | The batch page |
+| `web/` | Page template, CSS, page script, service worker, fonts, icons and social cards |
 | `gen/`, `registry/`, `wasm/` | The generator and its output. Run `blood run gen.main` after adding a tool |
 
-To add a tool, follow [docs/porting.md](docs/porting.md).
+To add a tool, follow [docs/porting.md](docs/porting.md). Then run `node scripts/cards/cards.mjs tool-id` to draw the picture its shared links show; this needs Chrome and ImageMagick.
