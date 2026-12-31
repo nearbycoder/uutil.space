@@ -36,7 +36,7 @@ priv fn hostile() -> Vec<str> {
 /// A page that answers every question, with a zone that has a gap, a repeat and a strange offset.
 priv fn page(need: str) -> str {
     if need.starts_with("date:") { return "12/31/2026, é" }
-    if need.starts_with("prop:") { return if need.ends_with("L") { "65 91 97 123 1040 1104 119808 120832" } else { "!" } }
+    if need.starts_with("prop:") { return if need.ends_with("L") { "65,91,97,123,1040,1104,119808,120832" } else { "" } }
     if need.contains("Nowhere") || need.contains("é") { return "!" }
     "-62135596800000 -20876 LMT;1773558000000 -18000 CDT;1793516400000 -21600 CST;1804399200000 53100 X"
 }

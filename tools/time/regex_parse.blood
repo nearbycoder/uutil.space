@@ -433,10 +433,10 @@ pub fn Compiler.set_escape(mut p: Compiler, flags: u32, inside: bool) -> Option<
         while p.look(0) < 128 && p.look(0) != '}' { std.text.push_scalar(mut need, p.take()) }
         if !p.eat('}') { fail time.stop(wrong) }
         let answer = p.env.ask(need)?
-        if answer.starts_with("!") { fail time.stop(wrong) }
+        if answer.is_empty() || answer.starts_with("!") { fail time.stop(wrong) }
         let at: u64 = 0
         while at < answer.len() {
-            let end = kit.until(answer, at, ' ')
+            let end = kit.until(answer, at, ',')
             set.push(time.whole(answer, at, time.digits(answer, at)).to_u32())
             at = end + 1
         }
