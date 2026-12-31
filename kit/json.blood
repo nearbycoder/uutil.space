@@ -17,8 +17,9 @@ pub enum Json {
 /// An ordered object. Lookups scan small objects and use an index for large ones.
 pub struct JsonObj {
     pub items: Vec<(str, Json)> = []
-    // Boxed: kept inline, a map would quadruple the size of every `Json`.
-    priv index: Option<Box<Map<str, u64>>> = .None
+    // Open addressing: position + 1, or 0 for a free slot. Boxed, because every `Json` has the
+    // size of its largest case. The library's map would add 4 KB of code to each tool.
+    priv index: Option<Box<Vec<u32>>> = .None
 }
 
 pub fn JsonObj.new() -> JsonObj { JsonObj {} }
@@ -27,13 +28,30 @@ pub fn JsonObj.len(o: JsonObj) -> u64 { o.items.len() }
 
 priv const INDEX_FROM: u64 = 24
 
+/// 32-bit FNV-1a.
+priv fn hash(key: str) -> u64 {
+    let h: u64 = 2166136261
+    for i in 0..key.len() { h = ((h ^ key.byte(i).to_u64()) * 16777619) % 4294967296 }
+    h ^ (h >> 15)
+}
+
+/// The slot that holds `key`, or the free slot where it belongs. There always is a free one.
+priv fn slot_of(slots: [u32], items: [(str, Json)], key: str) -> u64 {
+    let at = hash(key) % slots.len()
+    while slots[at] != 0 && items[slots[at].to_u64() - 1].0 != key { at = (at + 1) % slots.len() }
+    at
+}
+
 /// Position of `key` in `items`.
 pub fn JsonObj.find(o: JsonObj, key: str) -> Option<u64> {
     if o.items.len() < INDEX_FROM {
         for i in 0..o.items.len() { if o.items[i].0 == key { return .Some(i) } }
         return .None
     }
-    if o.index is .Some(map) { map.view().lookup(key) } else { .None }
+    let .Some(boxed) = o.index else { return .None }
+    let slots = boxed.view()
+    let n = slots[slot_of(slots[0..slots.len()], o.items, key)]
+    if n == 0 { .None } else { .Some(n.to_u64() - 1) }
 }
 
 pub fn JsonObj.has(o: JsonObj, key: str) -> bool { o.find(key).is_some() }
@@ -76,14 +94,38 @@ priv fn JsonObj.put(mut o: JsonObj, move key: str, move value: Json) -> bool {
         o.items[i].1 = move value
         return false
     }
-    if move std.mem.take(mut o.index) is .Some(map) {
-        let m = map.into_inner()
-        m.insert(key.clone(), o.items.len())
-        o.index = .Some(Box.new(move m))
+    let n = o.items.len()
+    let room = false
+    if move std.mem.take(mut o.index) is .Some(boxed) {
+        let slots = boxed.into_inner()
+        if slots.len() > n * 2 {
+            slots[slot_of(slots, o.items, key)] = (n + 1).to_u32()
+            o.index = .Some(Box.new(move slots))
+            room = true
+        }
     }
     o.items.push((move key, move value))
-    if o.items.len() == INDEX_FROM { o.reindex() }
+    if !room && n + 1 >= INDEX_FROM { o.reindex() }
     true
+}
+
+/// Heap sort: the library's sort is several times the code.
+pub fn sort_numbers(mut v: Vec<u64>) {
+    let n = v.len()
+    let start = n / 2
+    let end = n
+    while end > 1 {
+        if start > 0 { start -= 1 } else { end -= 1; v.swap(0, end) }
+        let root = start
+        loop {
+            let child = root * 2 + 1
+            if child >= end { break }
+            if child + 1 < end && v[child + 1] > v[child] { child += 1 }
+            if v[root] >= v[child] { break }
+            v.swap(root, child)
+            root = child
+        }
+    }
 }
 
 /// Moves integer-like keys to the front in numeric order.
@@ -98,7 +140,7 @@ priv fn JsonObj.order(mut o: JsonObj) {
         }
     }
     if sorted { return }
-    numbers.sort()
+    sort_numbers(mut numbers)
     let old = std.mem.take(mut o.items)
     for slot in numbers { o.items.push(std.mem.replace(mut old[slot % 4294967296], ("0", .Null))) }
     for pair in move old { if array_index(pair.0).is_none() { o.items.push(move pair) } }
@@ -128,9 +170,11 @@ pub fn JsonObj.remove(mut o: JsonObj, key: str) -> Option<Json> {
 priv fn JsonObj.reindex(mut o: JsonObj) {
     o.index = .None
     if o.items.len() < INDEX_FROM { return }
-    let map: Map<str, u64> = Map.new()
-    for i in 0..o.items.len() { map.insert(o.items[i].0.clone(), i) }
-    o.index = .Some(Box.new(move map))
+    let size: u64 = 64
+    while size < o.items.len() * 4 { size *= 2 }
+    let slots: Vec<u32> = Vec.filled(size, 0)
+    for i in 0..o.items.len() { slots[slot_of(slots, o.items, o.items[i].0)] = (i + 1).to_u32() }
+    o.index = .Some(Box.new(move slots))
 }
 
 /// Canonical array-index keys (`"0"`, `"17"`, not `"01"`), which JavaScript orders numerically.

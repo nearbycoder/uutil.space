@@ -92,6 +92,27 @@ test "many integer-like keys stay ordered and fast" {
     assert json_text(.Obj(move p), "") == "{\"1\":null,\"2\":null,\"3\":null,\"10\":null,\"11\":null,\"b\":null,\"\":null,\"a\":null}"
 }
 
+test "sorting numbers" {
+    let v: Vec<u64> = []
+    sort_numbers(mut v)
+    assert v.is_empty()
+    let x: u64 = 7
+    for _i in 0..1000 { x = (x * 48271) % 2147483647; v.push(x % 500) }
+    sort_numbers(mut v)
+    for i in 1..v.len() { assert v[i - 1] <= v[i] }
+}
+
+test "large objects find, replace and lose keys" {
+    let o = JsonObj.new()
+    for i in 0..5000 { o.set("k${(i * 7) % 5000}", .Num(i.to_f64())) }
+    assert o.len() == 5000
+    for i in 0..5000 { assert o.find("k${(i * 7) % 5000}") == .Some(i) }
+    assert !o.has("k5000") && !o.has("")
+    o.set("k7", .Null)
+    assert o.len() == 5000 && o.find("k7") == .Some(1)
+    assert o.remove("k0").is_some() && o.find("k7") == .Some(0) && !o.has("k0")
+}
+
 test "UTF-16 lengths and offsets" {
     assert js_len("a😀é") == 4
     assert js_offset("a😀é", 3) == 5
